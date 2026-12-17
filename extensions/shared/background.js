@@ -36,15 +36,21 @@ async function send(command) {
     }
 }
 
-// Depois que o RBDM atualiza a pasta da extensão, recarrega uma única vez para aplicar a nova versão.
+// Depois que o RBDM atualiza a pasta da extensão, recarrega para aplicar a nova versão. Se a pasta
+// ainda não tinha sido atualizada na hora (o RBDM copia ao abrir), tenta de novo algumas vezes.
 async function followApp() {
     try {
         const reply = await api.runtime.sendNativeMessage(host, { command: "version" });
         const current = api.runtime.getManifest().version;
         if (!reply?.ok || !/^\d+\.\d+\.\d+$/.test(reply.message) || reply.message === current) return;
-        const { reloadedFor } = await api.storage.local.get("reloadedFor");
-        if (reloadedFor === reply.message) return;
-        await api.storage.local.set({ reloadedFor: reply.message });
+        const { reloadedFor, reloadTries = 0 } = await api.storage.local.get(["reloadedFor", "reloadTries"]);
+        const tries = reloadedFor === reply.message ? reloadTries : 0;
+        if (tries >= 3) return;
+        await api.storage.local.set({ reloadedFor: reply.message, reloadTries: tries + 1 });
+        // Extensão assinada (Firefox): pede a atualização ao navegador quando ele oferece essa função.
+        if (api.runtime.requestUpdateCheck) {
+            try { await api.runtime.requestUpdateCheck(); } catch { /* sem canal de atualização */ }
+        }
         api.runtime.reload();
     } catch {
         // Ponte ausente: a extensão continua funcionando com a versão carregada.
@@ -52,9 +58,9 @@ async function followApp() {
 }
 
 api.runtime.onStartup.addListener(() => { void followApp(); });
-// O service worker acorda várias vezes: consulta a ponte no máximo a cada 30 minutos.
+// O service worker acorda várias vezes: consulta a ponte no máximo a cada 2 minutos (resposta local e rápida).
 api.storage.local.get("versionCheckedAt").then(({ versionCheckedAt }) => {
-    if (Date.now() - (versionCheckedAt ?? 0) < 30 * 60 * 1000) return;
+    if (Date.now() - (versionCheckedAt ?? 0) < 2 * 60 * 1000) return;
     void api.storage.local.set({ versionCheckedAt: Date.now() }).then(followApp);
 });
 

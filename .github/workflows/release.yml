@@ -1,13 +1,21 @@
 name: Release
 
 # Publica uma versão ao enviar uma tag vX.Y.Z (use scripts/nova-versao.ps1).
-# O ZIP universal e o .sha256 anexados aqui são o que o atualizador do RBDM baixa.
+# A release da versão traz só o instalador e o ZIP portátil (o atualizador confere o SHA-256 pelo
+# digest que o GitHub calcula). A extensão assinada do Firefox e o firefox-updates.json ficam na
+# release fixa "extensao-firefox", que o Firefox consulta para se atualizar sozinho.
 on:
   push:
     tags: ['v*.*.*']
 
 permissions:
   contents: write
+
+env:
+  # Até esta versão a release também leva os .sha256 e o firefox-updates.json: é o que as versões
+  # 0.5.9 e anteriores (atualizador e extensão do Firefox já instalados) sabem ler.
+  LEGADO_ATE: '0.5.10'
+  CANAL_FIREFOX: extensao-firefox
 
 jobs:
   release:
@@ -22,6 +30,11 @@ jobs:
         run: |
           $version = ([xml](Get-Content -Raw Directory.Build.props)).Project.PropertyGroup.Version
           if ("v$version" -ne $env:GITHUB_REF_NAME) { throw "A tag $env:GITHUB_REF_NAME não corresponde à versão $version em Directory.Build.props." }
+          # App e extensões sempre com a mesma versão, para o navegador nunca ficar com a extensão antiga.
+          foreach ($browser in 'chromium', 'firefox') {
+            $ext = (Get-Content -Raw "extensions/$browser/manifest.json" | ConvertFrom-Json).version
+            if ($ext -ne $version) { throw "A extensão $browser está na versão $ext e o RBDM na $version." }
+          }
       - name: Assinar extensão do Firefox
         shell: pwsh
         env:
@@ -43,8 +56,7 @@ jobs:
             exit 0
           }
           if (-not $env:AMO_JWT_ISSUER -or -not $env:AMO_JWT_SECRET) {
-            Write-Warning 'Chave da Mozilla não configurada: a extensão do Firefox não será assinada.'
-            exit 0
+            throw 'Chave da Mozilla não configurada: sem ela a extensão do Firefox não acompanha esta versão.'
           }
           $source = 'dist/firefox-src'
           New-Item -ItemType Directory -Path $source -Force | Out-Null
@@ -72,28 +84,48 @@ jobs:
           git fetch --force --depth 1 origin "+refs/tags/$($env:GITHUB_REF_NAME):refs/tags/$($env:GITHUB_REF_NAME)"
           $version = $env:GITHUB_REF_NAME.TrimStart('v')
           $repo = $env:GITHUB_REPOSITORY
+          $legado = [version]$version -le [version]$env:LEGADO_ATE
           $ext = (Get-Content -Raw extensions/firefox/manifest.json | ConvertFrom-Json).version
           $xpiName = "RBDM-Firefox-$ext.xpi"
+          $canal = "dist/canal-firefox"
           if (Test-Path dist/rbdm-firefox.xpi) {
-            # Arquivo que o Firefox consulta (update_url do manifesto) para atualizar a extensão sozinho.
-            Copy-Item dist/rbdm-firefox.xpi "dist/Entrega/$xpiName"
-            $hash = (Get-FileHash "dist/Entrega/$xpiName" -Algorithm SHA256).Hash.ToLowerInvariant()
-            "$($hash.ToUpperInvariant())  $xpiName" | Set-Content "dist/Entrega/$xpiName.sha256" -Encoding ascii
+            # Canal de atualização do Firefox (update_url do manifesto): release fixa, fora da lista de versões.
+            New-Item -ItemType Directory -Path $canal -Force | Out-Null
+            Copy-Item dist/rbdm-firefox.xpi "$canal/$xpiName"
+            $hash = (Get-FileHash "$canal/$xpiName" -Algorithm SHA256).Hash.ToLowerInvariant()
             @{ addons = @{ 'rbdm@rbdownloadmanager.local' = @{ updates = @(@{
                 version = $ext
-                update_link = "https://github.com/$repo/releases/download/$env:GITHUB_REF_NAME/$xpiName"
-                update_hash = "sha256:$hash" }) } } } | ConvertTo-Json -Depth 6 | Set-Content dist/Entrega/firefox-updates.json -Encoding utf8
+                update_link = "https://github.com/$repo/releases/download/$env:CANAL_FIREFOX/$xpiName"
+                update_hash = "sha256:$hash" }) } } } | ConvertTo-Json -Depth 6 | Set-Content "$canal/firefox-updates.json" -Encoding utf8
+            gh release view $env:CANAL_FIREFOX --repo $repo *> $null
+            if ($LASTEXITCODE -ne 0) {
+              gh release create $env:CANAL_FIREFOX --repo $repo --title 'Extensão do Firefox (canal de atualização)' `
+                --notes 'Usado pelo Firefox para atualizar a extensão do RBDM sozinho. Baixe o RBDM na release mais recente.' `
+                --prerelease --latest=false
+              if ($LASTEXITCODE -ne 0) { throw 'Falha ao criar o canal da extensão do Firefox.' }
+            }
+            gh release upload $env:CANAL_FIREFOX "$canal/$xpiName" "$canal/firefox-updates.json" --repo $repo --clobber
+            if ($LASTEXITCODE -ne 0) { throw 'Falha ao publicar a extensão do Firefox.' }
+            # Mantém no canal só a extensão atual.
+            gh release view $env:CANAL_FIREFOX --repo $repo --json assets --jq '.assets[].name' |
+              Where-Object { $_ -like 'RBDM-Firefox-*.xpi*' -and $_ -ne $xpiName } |
+              ForEach-Object { gh release delete-asset $env:CANAL_FIREFOX $_ --repo $repo --yes }
           }
-          $assets = Get-ChildItem dist/Entrega -File | Where-Object { $_.Name -like "*$version*" -or $_.Name -like "$xpiName*" -or $_.Name -eq 'firefox-updates.json' } | ForEach-Object FullName
+          $assets = @("dist/Entrega/RBDM-Setup-$version.exe", "dist/Entrega/RBDM-$version-win-x86-x64-autonomo.zip")
+          if ($legado) {
+            $assets += "dist/Entrega/RBDM-Setup-$version.exe.sha256", "dist/Entrega/RBDM-$version-win-x86-x64-autonomo.zip.sha256"
+            if (Test-Path "$canal/firefox-updates.json") { $assets += "$canal/firefox-updates.json" }
+          }
+          foreach ($asset in $assets) { if (-not (Test-Path $asset)) { throw "Arquivo da release ausente: $asset" } }
           $summary = git tag -l --format='%(contents)' $env:GITHUB_REF_NAME
           @(
             "## Baixar"
             ""
             "- **RBDM-Setup-$version.exe**: instalador para Windows 10 e 11 (recomendado)."
             "- **RBDM-$version-win-x86-x64-autonomo.zip**: versão portátil, sem instalação."
-            $(if (Test-Path dist/rbdm-firefox.xpi) { "- **$xpiName**: extensão do Firefox assinada pela Mozilla (o RBDM instala com um clique em Navegadores)." })
             ""
-            "Quem já usa o RBDM recebe o aviso no aplicativo e atualiza com um clique."
+            "As extensões dos navegadores vêm dentro do RBDM e se atualizam junto com ele. Quem já usa o RBDM recebe o aviso no aplicativo e atualiza com um clique."
+            "Os arquivos Source code são gerados pelo GitHub automaticamente e não são necessários para usar o RBDM."
             ""
             "## Novidades"
             ""

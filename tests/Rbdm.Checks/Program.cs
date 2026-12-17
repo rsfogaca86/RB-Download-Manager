@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+﻿using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Security.Cryptography;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -81,6 +81,29 @@ Check(DownloadQueue.InSchedule(22,22,6) && DownloadQueue.InSchedule(2,22,6) &&
         }
         catch (InvalidDataException) { Check(!ok, "SHA-256 válido rejeitado"); }
     }
+    // Release nova: sem .sha256 anexado, o SHA-256 vem do campo digest calculado pelo GitHub.
+    var zipHash = Convert.ToHexString(SHA256.HashData(zipBytes)).ToLowerInvariant();
+    foreach (var (digest, ok) in new[] { (zipHash, true), (new string('0', 64), false) })
+    {
+        using var digestRelease = System.Text.Json.JsonDocument.Parse($$"""
+            {"tag_name":"v0.5.1","assets":[{"name":"{{name}}","digest":"sha256:{{digest}}",
+              "browser_download_url":"https://github.com/o/r/releases/download/v0.5.1/{{name}}"}]}
+            """);
+        var withDigest = AppUpdates.Parse(digestRelease.RootElement);
+        Check(withDigest is { Package: { ChecksumUrl: null, Checksum: not null } }, "release só com digest");
+        using var client = new HttpClient(new StubHandler(url => url.EndsWith(".sha256") ? throw new InvalidOperationException() : zipBytes));
+        try
+        {
+            var staged = await AppUpdates.DownloadAsync(client, withDigest!, Path.Combine(work, "updates"), null, CancellationToken.None);
+            Check(ok && File.ReadAllText(Path.Combine(staged, "app", "x64", "RBDM.exe")) == "novo", "pacote conferido pelo digest");
+        }
+        catch (InvalidDataException) { Check(!ok, "digest válido rejeitado"); }
+    }
+    using (var noHash = System.Text.Json.JsonDocument.Parse($$"""
+        {"tag_name":"v0.5.1","assets":[{"name":"{{name}}","digest":"md5:abc",
+          "browser_download_url":"https://github.com/o/r/releases/download/v0.5.1/{{name}}"}]}
+        """))
+        Check(AppUpdates.Parse(noHash.RootElement) is null, "release sem SHA-256 recusada");
     var setupBytes = new byte[] { 0x4D, 0x5A, 1, 2, 3 };
     using (var client = new HttpClient(new StubHandler(url => url.EndsWith(".sha256")
                ? System.Text.Encoding.ASCII.GetBytes(Convert.ToHexString(SHA256.HashData(setupBytes))) : setupBytes)))

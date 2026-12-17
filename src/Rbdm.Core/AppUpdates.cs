@@ -1,12 +1,15 @@
-using System.IO.Compression;
+﻿using System.IO.Compression;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text.Json;
 
 namespace Rbdm.Core;
 
-/// <summary>Arquivo publicado na release com o .sha256 correspondente.</summary>
-public sealed record ReleaseAsset(string Name, string Url, string ChecksumUrl);
+/// <summary>
+/// Arquivo publicado na release. O SHA-256 vem do campo digest que o GitHub calcula para cada arquivo
+/// (Checksum) ou, em releases antigas, de um arquivo .sha256 anexado (ChecksumUrl).
+/// </summary>
+public sealed record ReleaseAsset(string Name, string Url, string? ChecksumUrl, string? Checksum = null);
 
 /// <summary>Release publicada no GitHub: pacote universal (ZIP) e, quando houver, instalador.</summary>
 public sealed record AppRelease(Version Version, string Tag, ReleaseAsset Package, ReleaseAsset? Setup,
@@ -50,13 +53,21 @@ public static class AppUpdates
         var tag = root.TryGetProperty("tag_name", out var t) ? t.GetString() : null;
         if (!TryParseVersion(tag, out var version)) return null;
         var files = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var digests = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         if (root.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
             foreach (var asset in assets.EnumerateArray())
                 if (asset.TryGetProperty("name", out var n) && n.GetString() is { } name &&
                     asset.TryGetProperty("browser_download_url", out var u) && u.GetString() is { } url && IsTrustedUrl(url))
+                {
                     files[name] = url;
-        ReleaseAsset? Find(string name) =>
-            files.TryGetValue(name, out var url) && files.TryGetValue(name + ".sha256", out var sum) ? new ReleaseAsset(name, url, sum) : null;
+                    if (asset.TryGetProperty("digest", out var d) && ReadDigest(d.GetString()) is { } digest) digests[name] = digest;
+                }
+        ReleaseAsset? Find(string name)
+        {
+            if (!files.TryGetValue(name, out var url)) return null;
+            if (digests.TryGetValue(name, out var digest)) return new ReleaseAsset(name, url, null, digest);
+            return files.TryGetValue(name + ".sha256", out var sum) ? new ReleaseAsset(name, url, sum) : null;
+        }
         var package = files.Keys.Where(k => k.EndsWith(PackageSuffix, StringComparison.OrdinalIgnoreCase))
             .Select(Find).FirstOrDefault(a => a != null);
         if (package is null) return null;
@@ -92,6 +103,11 @@ public static class AppUpdates
         using var json = await JsonDocument.ParseAsync(stream, cancellationToken: cancel).ConfigureAwait(false);
         return (Parse(json.RootElement), response.Headers.ETag?.ToString(), false);
     }
+
+    /// <summary>Campo digest do GitHub ("sha256:hex"). Outros algoritmos são ignorados.</summary>
+    public static string? ReadDigest(string? digest) =>
+        digest is { Length: 71 } && digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase) &&
+        digest[7..].All(Uri.IsHexDigit) ? digest[7..].ToUpperInvariant() : null;
 
     /// <summary>Primeiro campo hexadecimal de 64 caracteres no arquivo .sha256 (formato de sha256sum ou Get-FileHash).</summary>
     public static string? ReadChecksum(string text)
@@ -150,7 +166,8 @@ public static class AppUpdates
     private static async Task DownloadVerifiedAsync(HttpClient client, ReleaseAsset asset, string target,
         IProgress<double>? progress, CancellationToken cancel)
     {
-        var expected = ReadChecksum(await client.GetStringAsync(asset.ChecksumUrl, cancel).ConfigureAwait(false))
+        var expected = asset.Checksum ?? (asset.ChecksumUrl is { } sumUrl
+                ? ReadChecksum(await client.GetStringAsync(sumUrl, cancel).ConfigureAwait(false)) : null)
             ?? throw new InvalidDataException("O arquivo de verificação da atualização é inválido.");
         using var response = await client.GetAsync(asset.Url, HttpCompletionOption.ResponseHeadersRead, cancel)
             .ConfigureAwait(false);

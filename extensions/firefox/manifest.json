@@ -6,7 +6,7 @@
   "browser_specific_settings": {
     "gecko": {
       "id": "rbdm@rbdownloadmanager.local",
-      "update_url": "https://github.com/rsfogaca86/RB-Download-Manager/releases/latest/download/firefox-updates.json",
+      "update_url": "https://github.com/rsfogaca86/RB-Download-Manager/releases/download/extensao-firefox/firefox-updates.json",
       "strict_min_version": "140.0",
       "data_collection_permissions": { "required": ["none"] }
     }
