@@ -26,12 +26,33 @@ jobs:
         run: |
           dotnet build RBDM.sln -c Release
           dotnet run --project tests/Rbdm.Checks -c Release --no-build
+      - name: Assinar extensão do Firefox
+        shell: pwsh
+        env:
+          AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
+          AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+        run: |
+          if (-not $env:AMO_JWT_ISSUER -or -not $env:AMO_JWT_SECRET) {
+            Write-Warning 'Chave da Mozilla não configurada: a extensão do Firefox não será assinada.'
+            exit 0
+          }
+          $source = 'dist/firefox-src'
+          New-Item -ItemType Directory -Path $source -Force | Out-Null
+          Copy-Item extensions/shared/* $source
+          Copy-Item extensions/firefox/manifest.json $source
+          npx --yes web-ext@8 sign --channel=unlisted --source-dir $source --artifacts-dir dist/firefox-signed `
+            --api-key $env:AMO_JWT_ISSUER --api-secret $env:AMO_JWT_SECRET --approval-timeout 1500000
+          if ($LASTEXITCODE -ne 0) { throw 'A Mozilla não assinou a extensão.' }
+          $xpi = Get-ChildItem dist/firefox-signed/*.xpi | Select-Object -First 1
+          if (-not $xpi) { throw 'A Mozilla não devolveu a extensão assinada.' }
+          Move-Item $xpi.FullName dist/rbdm-firefox.xpi -Force
       - name: Instalar Inno Setup
         run: choco install innosetup -y --no-progress
       - name: Gerar pacote universal e instalador
         shell: pwsh
         run: |
-          ./scripts/publicar.ps1
+          if (Test-Path dist/rbdm-firefox.xpi) { ./scripts/publicar.ps1 -FirefoxXpi dist/rbdm-firefox.xpi }
+          else { ./scripts/publicar.ps1 }
           if (-not (Test-Path dist/Entrega/RBDM-Setup-*.exe)) { throw 'Instalador não gerado.' }
       - name: Publicar release
         shell: pwsh
@@ -40,13 +61,26 @@ jobs:
         run: |
           git fetch --force --depth 1 origin "+refs/tags/$($env:GITHUB_REF_NAME):refs/tags/$($env:GITHUB_REF_NAME)"
           $version = $env:GITHUB_REF_NAME.TrimStart('v')
-          $assets = Get-ChildItem dist/Entrega -File | Where-Object Name -like "*$version*" | ForEach-Object FullName
+          $repo = $env:GITHUB_REPOSITORY
+          if (Test-Path dist/rbdm-firefox.xpi) {
+            # Arquivo que o Firefox consulta (update_url do manifesto) para atualizar a extensão sozinho.
+            $xpiName = "RBDM-Firefox-$version.xpi"
+            Copy-Item dist/rbdm-firefox.xpi "dist/Entrega/$xpiName"
+            $hash = (Get-FileHash "dist/Entrega/$xpiName" -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$($hash.ToUpperInvariant())  $xpiName" | Set-Content "dist/Entrega/$xpiName.sha256" -Encoding ascii
+            @{ addons = @{ 'rbdm@rbdownloadmanager.local' = @{ updates = @(@{
+                version = $version
+                update_link = "https://github.com/$repo/releases/download/$env:GITHUB_REF_NAME/$xpiName"
+                update_hash = "sha256:$hash" }) } } } | ConvertTo-Json -Depth 6 | Set-Content dist/Entrega/firefox-updates.json -Encoding utf8
+          }
+          $assets = Get-ChildItem dist/Entrega -File | Where-Object { $_.Name -like "*$version*" -or $_.Name -eq 'firefox-updates.json' } | ForEach-Object FullName
           $summary = git tag -l --format='%(contents)' $env:GITHUB_REF_NAME
           @(
             "## Baixar"
             ""
             "- **RBDM-Setup-$version.exe**: instalador para Windows 10 e 11 (recomendado)."
             "- **RBDM-$version-win-x86-x64-autonomo.zip**: versão portátil, sem instalação."
+            $(if (Test-Path dist/rbdm-firefox.xpi) { "- **RBDM-Firefox-$version.xpi**: extensão do Firefox assinada pela Mozilla (o RBDM instala com um clique em Navegadores)." })
             ""
             "Quem já usa o RBDM recebe o aviso no aplicativo e atualiza com um clique."
             ""

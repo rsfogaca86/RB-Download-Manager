@@ -3,7 +3,9 @@
     [string]$Architecture = 'universal',
     [switch]$FrameworkDependent,
     [string]$Dotnet = 'dotnet',
-    [string]$Iscc
+    [string]$Iscc,
+    # Extensão do Firefox assinada pela Mozilla: entra no pacote para instalar com um clique.
+    [string]$FirefoxXpi
 )
 
 $ErrorActionPreference = 'Stop'
@@ -43,6 +45,10 @@ foreach ($browser in 'chromium', 'firefox') {
     Copy-Item -LiteralPath (Join-Path $project "extensions/$browser/manifest.json") -Destination $output -Force
 }
 
+if ($FirefoxXpi) {
+    if (-not (Test-Path -LiteralPath $FirefoxXpi)) { throw "Extensão assinada não encontrada: $FirefoxXpi" }
+    Copy-Item -LiteralPath $FirefoxXpi -Destination (Join-Path $package 'extensions/rbdm-firefox.xpi') -Force
+}
 Copy-Item -LiteralPath (Join-Path $project 'docs/LEIA-ME.html') -Destination $package -Force
 Copy-Item -LiteralPath (Join-Path $project 'scripts/instalar-video.ps1') -Destination $package -Force
 $delivery = if ($universal) { Join-Path $base 'Entrega' } else { $base }

@@ -87,9 +87,12 @@ public partial class IntegrationDialog : Window
         foreach (var (target, status, action) in rows)
         {
             var installed = state[target];
+            var temporary = !installed && target.Family == "firefox" && BrowserSetup.FirefoxState(target, geckoId) == "temporary";
             status.Text = installed
                 ? (bridge ? Ui.T("Extensão instalada e conectada ao RBDM.") : Ui.T("Extensão instalada. Clique em Reconectar."))
-                : target == current ? Ui.T("Aguardando você carregar a extensão…") : Ui.T("Extensão não instalada.");
+                : target == current ? Ui.T("Aguardando você carregar a extensão…")
+                : temporary ? Ui.T("Extensão temporária: sai ao fechar o Firefox. Clique em Instalar para deixá-la permanente.")
+                : Ui.T("Extensão não instalada.");
             status.Foreground = (Brush)FindResource(installed && bridge ? "Accent" : "Muted");
             action.Content = Ui.T(installed ? "Reconectar" : "Instalar");
         }
@@ -132,8 +135,16 @@ public partial class IntegrationDialog : Window
         current = pending.Dequeue();
         BrowserSetup.Open(current);
         Steps.Visibility = Visibility.Visible;
-        StepsTitle.Text = string.Format(Ui.T("Siga os passos que abriram no {0}."), current.Name);
-        StepsText.Text = Ui.T("O endereço da página de extensões já está copiado: cole na barra de endereço. A página tem botões para copiar o caminho. Quando a extensão for carregada, o RBDM passa para o próximo navegador.");
+        if (current.Family == "firefox" && BrowserSetup.HasSignedFirefox)
+        {
+            StepsTitle.Text = Ui.T("Confirme no Firefox.");
+            StepsText.Text = Ui.T("Clique em Adicionar na janela do Firefox. A extensão fica instalada de vez e se atualiza sozinha.");
+        }
+        else
+        {
+            StepsTitle.Text = string.Format(Ui.T("Siga os passos que abriram no {0}."), current.Name);
+            StepsText.Text = Ui.T("O endereço da página de extensões já está copiado: cole na barra de endereço. A página tem botões para copiar o caminho. Quando a extensão for carregada, o RBDM passa para o próximo navegador.");
+        }
         Result.Text = "";
         Refresh();
     }

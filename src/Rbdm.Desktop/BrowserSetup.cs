@@ -26,6 +26,11 @@ internal static class BrowserSetup
 
     public static string FolderFor(string family) => Path.Combine(ExtensionsRoot, family);
 
+    /// <summary>Extensão do Firefox assinada pela Mozilla, quando o pacote a trouxer: instala com um clique e permanece.</summary>
+    public static string SignedFirefox => Path.Combine(ExtensionsRoot, "rbdm-firefox.xpi");
+
+    public static bool HasSignedFirefox => File.Exists(SignedFirefox);
+
     /// <summary>Caminho que o usuário cola no navegador: a pasta no Chromium, o manifest.json no Firefox.</summary>
     public static string PathToPaste(BrowserTarget target) => target.Family == "firefox"
         ? Path.Combine(FolderFor("firefox"), "manifest.json") : FolderFor("chromium");
@@ -33,6 +38,14 @@ internal static class BrowserSetup
     /// <summary>Copia as extensões do pacote para a pasta fixa quando o conteúdo mudou.</summary>
     public static void SyncExtensions()
     {
+        var xpi = Path.Combine(PackageRoot, "extensions", "rbdm-firefox.xpi");
+        Directory.CreateDirectory(ExtensionsRoot);
+        if (File.Exists(xpi))
+        {
+            if (!File.Exists(SignedFirefox) || !File.ReadAllBytes(SignedFirefox).AsSpan().SequenceEqual(File.ReadAllBytes(xpi)))
+                File.Copy(xpi, SignedFirefox, overwrite: true);
+        }
+        else if (File.Exists(SignedFirefox)) File.Delete(SignedFirefox);
         foreach (var family in new[] { "chromium", "firefox" })
         {
             var source = Path.Combine(PackageRoot, "extensions", family);
@@ -108,12 +121,39 @@ internal static class BrowserSetup
     }
 
     /// <summary>Procura o ID da extensão nos perfis do navegador (somente leitura).</summary>
-    public static bool IsInstalled(BrowserTarget target, string chromiumId, string geckoId)
+    public static bool IsInstalled(BrowserTarget target, string chromiumId, string geckoId) =>
+        target.Family == "firefox" ? FirefoxState(target, geckoId) == "permanent" : ChromiumInstalled(target, chromiumId);
+
+    /// <summary>"permanent", "temporary" ou null, lido do extensions.json dos perfis do Firefox.</summary>
+    public static string? FirefoxState(BrowserTarget target, string geckoId)
     {
-        var (files, id) = target.Family == "firefox"
-            ? (target.ProfileRoots.SelectMany(root => Profiles(root).Select(p => Path.Combine(p, "extensions.json"))), geckoId)
-            : (target.ProfileRoots.SelectMany(root => Profiles(root).Append(root))
-                .SelectMany(p => new[] { Path.Combine(p, "Secure Preferences"), Path.Combine(p, "Preferences") }), chromiumId);
+        string? found = null;
+        foreach (var file in target.ProfileRoots.SelectMany(root => Profiles(root).Select(p => Path.Combine(p, "extensions.json"))))
+        {
+            try
+            {
+                if (!File.Exists(file)) continue;
+                using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var json = JsonDocument.Parse(stream);
+                if (!json.RootElement.TryGetProperty("addons", out var addons)) continue;
+                foreach (var addon in addons.EnumerateArray())
+                {
+                    if (!addon.TryGetProperty("id", out var id) || id.GetString() != geckoId) continue;
+                    if (addon.TryGetProperty("active", out var active) && active.ValueKind == JsonValueKind.False) continue;
+                    var temporary = addon.TryGetProperty("location", out var location) && location.GetString() == "app-temporary";
+                    if (!temporary) return "permanent";
+                    found = "temporary";
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException) { }
+        }
+        return found;
+    }
+
+    private static bool ChromiumInstalled(BrowserTarget target, string id)
+    {
+        var files = target.ProfileRoots.SelectMany(root => Profiles(root).Append(root))
+            .SelectMany(p => new[] { Path.Combine(p, "Secure Preferences"), Path.Combine(p, "Preferences") });
         foreach (var file in files)
         {
             try
@@ -143,6 +183,14 @@ internal static class BrowserSetup
     public static void Open(BrowserTarget target)
     {
         Directory.CreateDirectory(ExtensionsRoot);
+        if (target.Family == "firefox" && HasSignedFirefox)
+        {
+            // O Firefox abre a confirmação nativa "Adicionar RB Download Manager?" para o XPI assinado.
+            var install = new ProcessStartInfo(target.Executable) { UseShellExecute = false };
+            install.ArgumentList.Add(new Uri(SignedFirefox).AbsoluteUri);
+            Process.Start(install)?.Dispose();
+            return;
+        }
         var slug = new string(target.Name.Where(char.IsLetterOrDigit).ToArray()).ToLowerInvariant();
         var page = Path.Combine(ExtensionsRoot, $"instalar-{slug}.html");
         File.WriteAllText(page, GuidePage(target), System.Text.Encoding.UTF8);
