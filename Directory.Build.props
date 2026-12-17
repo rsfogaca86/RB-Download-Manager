@@ -2,7 +2,7 @@
   <PropertyGroup>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Version>0.5.0</Version>
+    <Version>0.5.1</Version>
     <Company>RB</Company>
     <Product>RB Download Manager</Product>
     <!-- Repositório GitHub (dono/nome) cujas Releases alimentam o atualizador automático. -->
