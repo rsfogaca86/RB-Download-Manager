@@ -49,10 +49,10 @@
         panel.hidden = true;
         trigger.setAttribute("aria-expanded", "false");
     }
-    // Até 1023 MB mostra MB; a partir de 1 GB mostra GB. Sempre em números inteiros.
+    // Até 1023 MB mostra MB inteiro; a partir de 1 GB mostra GB com uma casa (ex.: 2,3 GB).
     function size(bytes) {
         const mb = Math.max(1, Math.round(bytes / 1048576));
-        return mb >= 1024 ? Math.round(bytes / 1073741824) + " GB" : mb + " MB";
+        return mb >= 1024 ? (bytes / 1073741824).toLocaleString("pt-BR", { maximumFractionDigits: 1 }) + " GB" : mb + " MB";
     }
     function message(text) {
         const p = document.createElement("p");

@@ -110,7 +110,7 @@ public sealed class TransferRow(Transfer entry, double sampledAt) : INotifyPrope
             value /= 1024;
             index++;
         }
-        // Até MB em números inteiros; a partir de GB uma casa, para o progresso não parecer parado.
+        // Até MB em números inteiros; a partir de GB uma casa decimal (ex.: 2,3 GB).
         return index < 3 ? $"{value:0} {units[index]}" : $"{value:0.#} {units[index]}";
     }
 
