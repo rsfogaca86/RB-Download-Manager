@@ -14,7 +14,7 @@ namespace Rbdm.Desktop;
 internal sealed class Updater : IDisposable
 {
     private static readonly TimeSpan FirstCheck = TimeSpan.FromSeconds(20);
-    private static readonly TimeSpan Interval = TimeSpan.FromHours(6);
+    private static readonly TimeSpan Interval = TimeSpan.FromHours(1);
 
     private readonly HttpClient client = AppUpdates.CreateClient();
     private readonly DispatcherTimer timer = new();

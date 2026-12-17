@@ -28,7 +28,12 @@ try {
     $utf8 = [System.Text.UTF8Encoding]::new($false)
     $text = [IO.File]::ReadAllText($props) -replace "<Version>$([regex]::Escape($atual))</Version>", "<Version>$Versao</Version>"
     [IO.File]::WriteAllText($props, $text, $utf8)
-    foreach ($browser in 'chromium', 'firefox') {
+    # A versão da extensão só muda quando a pasta extensions/ mudou desde a última tag. Sem mudança, o
+    # Release reaproveita o XPI já assinado e não espera a Mozilla (a etapa mais lenta da publicação).
+    $ultima = git describe --tags --abbrev=0 --match 'v*.*.*' 2>$null
+    $extensaoMudou = -not $ultima -or [bool](git diff --name-only $ultima HEAD -- extensions)
+    if (-not $extensaoMudou) { Write-Host 'Extensão sem mudanças desde a última versão: o XPI assinado será reaproveitado.' }
+    foreach ($browser in @(if ($extensaoMudou) { 'chromium', 'firefox' })) {
         $manifest = Join-Path $project "extensions/$browser/manifest.json"
         $json = [IO.File]::ReadAllText($manifest) -replace '"version":\s*"[^"]+"', "`"version`": `"$Versao`""
         [IO.File]::WriteAllText($manifest, $json, $utf8)

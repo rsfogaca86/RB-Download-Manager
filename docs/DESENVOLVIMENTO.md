@@ -48,7 +48,7 @@ O pacote usa URLs diretas HTTP/HTTPS. Links que dependem de cookies, tokens de s
 
 ## Atualizações automáticas
 
-O RBDM consulta as releases do repositório no GitHub 20 segundos depois de abrir e a cada seis horas. Quando há versão nova, a barra lateral mostra **Nova versão disponível** e a bandeja exibe um aviso. **Atualizar agora** baixa o arquivo da release e confere o SHA-256 publicado, pausa e salva a fila e reabre o aplicativo já atualizado. Na instalação feita pelo instalador, roda o novo `RBDM-Setup` em modo silencioso. Na versão portátil, substitui os arquivos na pasta atual do pacote. Downloads pausados pela atualização podem ser retomados em seguida. Se a pasta exigir permissão de administrador, o Windows pede a confirmação. O registro da última troca fica em `%LOCALAPPDATA%\RBDM\updates\atualizacao.log`. Depois de atualizar, recarregue a extensão do navegador se a versão dela mudou.
+O RBDM consulta as releases do repositório no GitHub 20 segundos depois de abrir e a cada hora. Quando há versão nova, a barra lateral mostra **Nova versão disponível** e a bandeja exibe um aviso. **Atualizar agora** baixa o arquivo da release e confere o SHA-256 publicado, pausa e salva a fila e reabre o aplicativo já atualizado. Na instalação feita pelo instalador, roda o novo `RBDM-Setup` em modo silencioso. Na versão portátil, substitui os arquivos na pasta atual do pacote. Downloads pausados pela atualização podem ser retomados em seguida. Se a pasta exigir permissão de administrador, o Windows pede a confirmação. O registro da última troca fica em `%LOCALAPPDATA%\RBDM\updates\atualizacao.log`. Depois de atualizar, recarregue a extensão do navegador se a versão dela mudou.
 
 ## Publicar uma nova versão
 

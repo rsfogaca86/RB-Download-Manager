@@ -191,12 +191,12 @@
           <ComboBox x:Name="SpeedLimit" Width="112" FontSize="13" VerticalContentAlignment="Center" Padding="7,6" AutomationProperties.Name="Limite de velocidade total"
                     SelectionChanged="LimitChanged" SelectedIndex="0">
             <ComboBoxItem Content="{DynamicResource Ui.Unlimited}" Tag="0"/>
-            <ComboBoxItem Content="1 MiB/s" Tag="1"/>
-            <ComboBoxItem Content="2 MiB/s" Tag="2"/>
-            <ComboBoxItem Content="5 MiB/s" Tag="5"/>
-            <ComboBoxItem Content="10 MiB/s" Tag="10"/>
-            <ComboBoxItem Content="20 MiB/s" Tag="20"/>
-            <ComboBoxItem Content="50 MiB/s" Tag="50"/>
+            <ComboBoxItem Content="1 MB/s" Tag="1"/>
+            <ComboBoxItem Content="2 MB/s" Tag="2"/>
+            <ComboBoxItem Content="5 MB/s" Tag="5"/>
+            <ComboBoxItem Content="10 MB/s" Tag="10"/>
+            <ComboBoxItem Content="20 MB/s" Tag="20"/>
+            <ComboBoxItem Content="50 MB/s" Tag="50"/>
           </ComboBox>
         </StackPanel>
       </DockPanel>

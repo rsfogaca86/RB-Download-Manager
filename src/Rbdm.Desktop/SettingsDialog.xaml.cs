@@ -20,7 +20,7 @@ public partial class SettingsDialog : Window
         Concurrent.ItemsSource = Enumerable.Range(1, 8);
         Connections.ItemsSource = Enumerable.Range(1, 16);
         StartHour.ItemsSource = EndHour.ItemsSource = Enumerable.Range(0, 24).Select(h => $"{h:00}:00").ToArray();
-        Speed.ItemsSource = new[] { Ui.T("Sem limite"), "1 MiB/s", "2 MiB/s", "5 MiB/s", "10 MiB/s", "20 MiB/s", "50 MiB/s" };
+        Speed.ItemsSource = new[] { Ui.T("Sem limite"), "1 MB/s", "2 MB/s", "5 MB/s", "10 MB/s", "20 MB/s", "50 MB/s" };
         Speed.SelectedIndex = speed;
         Fill(UserSettings.Current);
         try

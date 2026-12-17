@@ -103,14 +103,15 @@ public sealed class TransferRow(Transfer entry, double sampledAt) : INotifyPrope
 
     internal static string Bytes(double value)
     {
-        string[] units = ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"];
+        string[] units = ["B", "KB", "MB", "GB", "TB", "PB", "EB"];
         var index = 0;
         while (value >= 1024 && index < units.Length - 1)
         {
             value /= 1024;
             index++;
         }
-        return index == 0 ? $"{value:0} B" : $"{value:0.#} {units[index]}";
+        // Até MB em números inteiros; a partir de GB uma casa, para o progresso não parecer parado.
+        return index < 3 ? $"{value:0} {units[index]}" : $"{value:0.#} {units[index]}";
     }
 
     private static string Duration(double seconds)

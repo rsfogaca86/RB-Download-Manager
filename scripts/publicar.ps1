@@ -53,7 +53,10 @@ Copy-Item -LiteralPath (Join-Path $project 'docs/LEIA-ME.html') -Destination $pa
 $delivery = if ($universal) { Join-Path $base 'Entrega' } else { $base }
 New-Item -ItemType Directory -Path $delivery -Force | Out-Null
 $archive = Join-Path $delivery "$packageName.zip"
-Compress-Archive -LiteralPath $package -DestinationPath $archive -Force
+# ZipFile é várias vezes mais rápido que Compress-Archive; mantém a pasta do pacote na raiz do ZIP.
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+if (Test-Path -LiteralPath $archive) { Remove-Item -LiteralPath $archive -Force }
+[IO.Compression.ZipFile]::CreateFromDirectory($package, $archive, [IO.Compression.CompressionLevel]::Optimal, $true)
 # Cada arquivo publicado leva um .sha256, conferido pelo atualizador automático antes de instalar.
 function Write-Checksum([string]$Path) {
     $hash = Get-FileHash -LiteralPath $Path -Algorithm SHA256

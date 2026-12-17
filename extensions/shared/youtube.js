@@ -49,6 +49,11 @@
         panel.hidden = true;
         trigger.setAttribute("aria-expanded", "false");
     }
+    // Até 1023 MB mostra MB; a partir de 1 GB mostra GB. Sempre em números inteiros.
+    function size(bytes) {
+        const mb = Math.max(1, Math.round(bytes / 1048576));
+        return mb >= 1024 ? Math.round(bytes / 1073741824) + " GB" : mb + " MB";
+    }
     function message(text) {
         const p = document.createElement("p");
         p.textContent = text;
@@ -117,8 +122,7 @@
                 button.textContent = Math.min(video.width, video.height) + "p" + (video.fps > 30 ? " · " + video.fps + " fps" : "");
                 button.title = video.width + " × " + video.height;
                 const detail = document.createElement("span");
-                detail.textContent = video.ext.toUpperCase() + (video.bytes ? " · ≈ " +
-                    (video.bytes / 1048576).toLocaleString("pt-BR",{maximumFractionDigits:1}) + " MiB" : "");
+                detail.textContent = video.ext.toUpperCase() + (video.bytes ? " · ≈ " + size(video.bytes) : "");
                 button.append(detail);
                 button.addEventListener("click", async event => {
                     if (!event.isTrusted || version !== generation || id !== videoId()) return;
