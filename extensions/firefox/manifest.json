@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "RB Download Manager",
-  "version": "0.5.3",
+  "version": "0.5.4",
   "description": "Envie downloads HTTP e HTTPS para o RBDM no Windows.",
   "browser_specific_settings": {
     "gecko": {
