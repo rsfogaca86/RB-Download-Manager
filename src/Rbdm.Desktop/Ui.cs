@@ -83,6 +83,7 @@ internal static class Ui
         ["Instalando a nova versão…"] = ("", "Installing the new version…", "Instalando la nueva versión…"),
         ["Abrindo o RBDM…"] = ("", "Opening RBDM…", "Abriendo RBDM…"),
         ["O RB Download Manager está sendo atualizado. Aguarde: ele abre sozinho quando terminar."] = ("", "RB Download Manager is being updated. Please wait: it reopens by itself when done.", "RB Download Manager se está actualizando. Espera: se abre solo al terminar."),
+        ["Já baixada e conferida. Instala e reabre o RBDM em segundos."] = ("", "Already downloaded and verified. Installs and reopens RBDM in seconds.", "Ya descargada y verificada. Instala y reabre RBDM en segundos."),
         ["Nova versão disponível"] = ("", "New version available", "Nueva versión disponible"),
         ["Baixa, instala e reabre o RBDM."] = ("", "Downloads, installs and reopens RBDM.", "Descarga, instala y vuelve a abrir RBDM."),
         ["Abra a página da versão para baixar."] = ("", "Open the release page to download.", "Abre la página de la versión para descargarla."),

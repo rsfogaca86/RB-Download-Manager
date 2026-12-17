@@ -18,11 +18,11 @@
     <Label Content="{DynamicResource Ui.SaveTo}" Target="{Binding ElementName=Folder}" Padding="0,0,0,4"/>
     <DockPanel Margin="0,0,0,10">
       <Button Content="{DynamicResource Ui.ChooseFolder}" DockPanel.Dock="Right" Click="Browse" Margin="8,0,0,0"/>
-      <TextBox x:Name="Folder"/>
+      <TextBox x:Name="Folder" ToolTip="{Binding RelativeSource={RelativeSource Self}, Path=Text}"/>
     </DockPanel>
     <StackPanel x:Name="NamePanel">
     <Label Content="{DynamicResource Ui.FileNameOptional}" Target="{Binding ElementName=FileName}" Padding="0,0,0,4"/>
-    <TextBox x:Name="FileName" TextChanged="NameChanged" Margin="0,0,0,12"/>
+    <TextBox x:Name="FileName" ToolTip="{Binding RelativeSource={RelativeSource Self}, Path=Text}" TextChanged="NameChanged" Margin="0,0,0,12"/>
     </StackPanel>
     <Expander x:Name="Advanced" Header="{DynamicResource Ui.MirrorsVerificationAndConnections}" FontWeight="SemiBold">
       <StackPanel Margin="0,9,0,4" TextElement.FontWeight="Normal">

@@ -20,7 +20,7 @@
                     Stroke="{TemplateBinding Foreground}" StrokeThickness="1.45" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
               <TextBlock DockPanel.Dock="Right" VerticalAlignment="Center" FontSize="12" Foreground="{StaticResource Muted}"
                          Text="{Binding (TextSearch.Text), RelativeSource={RelativeSource TemplatedParent}}"/>
-              <TextBlock Text="{TemplateBinding Content}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+              <TextBlock Text="{TemplateBinding Content}" ToolTip="{TemplateBinding Content}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
             </DockPanel>
           </Border>
           <ControlTemplate.Triggers>
@@ -235,12 +235,12 @@
                   </Grid>
                   <StackPanel Grid.Column="1" Margin="0,0,22,0" VerticalAlignment="Center">
                     <TextBlock Text="{Binding Title}" ToolTip="{Binding Title}" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" FontSize="15"/>
-                    <TextBlock Text="{Binding Origin}" TextTrimming="CharacterEllipsis" Foreground="{StaticResource Muted}" Margin="0,4,0,0" FontSize="13"/>
+                    <TextBlock Text="{Binding Origin}" ToolTip="{Binding Origin}" TextTrimming="CharacterEllipsis" Foreground="{StaticResource Muted}" Margin="0,4,0,0" FontSize="13"/>
                   </StackPanel>
                   <StackPanel Grid.Column="2" Margin="0,0,24,0" VerticalAlignment="Center">
                     <DockPanel>
                       <TextBlock DockPanel.Dock="Right" Text="{Binding ProgressText}" FontWeight="SemiBold"/>
-                      <TextBlock Text="{Binding Status}" TextTrimming="CharacterEllipsis" FontSize="13" Foreground="{Binding StatusBrush}" FontWeight="SemiBold"/>
+                      <TextBlock Text="{Binding Status}" ToolTip="{Binding Status}" TextTrimming="CharacterEllipsis" FontSize="13" Foreground="{Binding StatusBrush}" FontWeight="SemiBold"/>
                     </DockPanel>
                     <ProgressBar Value="{Binding Percent,Mode=OneWay}" Height="4" Margin="0,8,0,6" Foreground="{Binding StatusBrush}">
                       <ProgressBar.Template>

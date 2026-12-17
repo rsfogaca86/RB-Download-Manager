@@ -71,16 +71,26 @@ public static class AppUpdates
         (uri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase) ||
          uri.Host.EndsWith(".github.com", StringComparison.OrdinalIgnoreCase));
 
-    public static async Task<AppRelease?> LatestAsync(HttpClient client, string repository, CancellationToken cancel)
+    public static async Task<AppRelease?> LatestAsync(HttpClient client, string repository, CancellationToken cancel) =>
+        (await LatestConditionalAsync(client, repository, null, cancel).ConfigureAwait(false)).Release;
+
+    /// <summary>
+    /// Consulta condicional (ETag): se nada mudou o GitHub responde 304, que não consome a cota de requisições.
+    /// NotModified indica que o chamador deve manter a release que já tinha.
+    /// </summary>
+    public static async Task<(AppRelease? Release, string? ETag, bool NotModified)> LatestConditionalAsync(
+        HttpClient client, string repository, string? etag, CancellationToken cancel)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, $"https://api.github.com/repos/{repository}/releases/latest");
         request.Headers.Accept.ParseAdd("application/vnd.github+json");
+        if (etag != null) request.Headers.TryAddWithoutValidation("If-None-Match", etag);
         using var response = await client.SendAsync(request, cancel).ConfigureAwait(false);
-        if (response.StatusCode == System.Net.HttpStatusCode.NotFound) return null;
+        if (response.StatusCode == System.Net.HttpStatusCode.NotModified) return (null, etag, true);
+        if (response.StatusCode == System.Net.HttpStatusCode.NotFound) return (null, null, false);
         response.EnsureSuccessStatusCode();
         await using var stream = await response.Content.ReadAsStreamAsync(cancel).ConfigureAwait(false);
         using var json = await JsonDocument.ParseAsync(stream, cancellationToken: cancel).ConfigureAwait(false);
-        return Parse(json.RootElement);
+        return (Parse(json.RootElement), response.Headers.ETag?.ToString(), false);
     }
 
     /// <summary>Primeiro campo hexadecimal de 64 caracteres no arquivo .sha256 (formato de sha256sum ou Get-FileHash).</summary>

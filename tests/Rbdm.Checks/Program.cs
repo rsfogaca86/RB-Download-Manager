@@ -118,6 +118,14 @@ Check(DownloadQueue.InSchedule(22,22,6) && DownloadQueue.InSchedule(2,22,6) &&
     Console.WriteLine("Ferramentas de vídeo: detecção, SHA-256 e recusa: OK.");
 }
 {
+    // Consulta condicional: com ETag o GitHub responde 304 e o atualizador mantém o que já sabia.
+    using var client = new HttpClient(new EtagHandler());
+    var first = await AppUpdates.LatestConditionalAsync(client, "dono/repo", null, CancellationToken.None);
+    var second = await AppUpdates.LatestConditionalAsync(client, "dono/repo", first.ETag, CancellationToken.None);
+    Check(!first.NotModified && first.ETag == "\"v1\"" && second.NotModified && second.Release is null, "ETag e 304");
+    Console.WriteLine("Atualizador: consulta condicional com ETag: OK.");
+}
+{
     var pastas = Path.Combine(Path.GetTempPath(), "rbdm-pastas-" + Guid.NewGuid().ToString("N"));
     DownloadFolders.Prepare(pastas);
     Check(DownloadFolders.Names.All(n => Directory.Exists(Path.Combine(pastas, n))), "subpastas criadas");
@@ -381,6 +389,19 @@ static async Task<Transfer> WaitAsync(DownloadQueue queue, Guid id, TransferStat
     });
     Check(value!.State == expected, $"Esperado {expected}, encontrado {value.State}. {value.Error}");
     return value;
+}
+
+sealed class EtagHandler : HttpMessageHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        if (request.Headers.IfNoneMatch.Any(tag => tag.Tag == "\"v1\""))
+            return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.NotModified));
+        var response = new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+            { Content = new StringContent("""{"tag_name":"v9.9.9","draft":false,"prerelease":false,"html_url":"https://github.com/dono/repo","assets":[]}""") };
+        response.Headers.ETag = new System.Net.Http.Headers.EntityTagHeaderValue("\"v1\"");
+        return Task.FromResult(response);
+    }
 }
 
 sealed class StubHandler(Func<string, byte[]> body) : HttpMessageHandler

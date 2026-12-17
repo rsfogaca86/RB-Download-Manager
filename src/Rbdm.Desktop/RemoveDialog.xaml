@@ -4,7 +4,7 @@
         WindowStartupLocation="CenterOwner" ResizeMode="NoResize">
   <StackPanel Margin="24">
     <TextBlock Text="{DynamicResource Ui.RemoveDownload}" FontSize="21" FontWeight="SemiBold"/>
-    <TextBlock x:Name="Target" TextWrapping="Wrap" MaxHeight="96" TextTrimming="CharacterEllipsis"
+    <TextBlock x:Name="Target" ToolTip="{Binding RelativeSource={RelativeSource Self}, Path=Text}" TextWrapping="Wrap" MaxHeight="96" TextTrimming="CharacterEllipsis"
                Foreground="{StaticResource Muted}" Margin="0,8,0,20"/>
     <Button x:Name="Keep" Content="{DynamicResource Ui.RemoveFromListOnly}" Click="RemoveOnly" Style="{StaticResource Primary}"/>
     <Button x:Name="Delete" Content="{DynamicResource Ui.RemoveFromListAndMoveFileToRecycleBin}" Click="RemoveFile"

@@ -15,7 +15,7 @@
         </Border>
         <StackPanel Grid.Column="1">
           <TextBlock Text="{DynamicResource Ui.ConfirmDownload}" FontSize="21" FontWeight="SemiBold" Foreground="{StaticResource Ink}"/>
-          <TextBlock x:Name="Summary" Foreground="{StaticResource Muted}" TextTrimming="CharacterEllipsis" Margin="0,3,0,0"/>
+          <TextBlock x:Name="Summary" ToolTip="{Binding RelativeSource={RelativeSource Self}, Path=Text}" Foreground="{StaticResource Muted}" TextTrimming="CharacterEllipsis" Margin="0,3,0,0"/>
         </StackPanel>
       </Grid>
     </Border>
@@ -43,14 +43,14 @@
           <TextBlock x:Name="Amount" Foreground="{StaticResource Muted}"/>
         </DockPanel>
         <Label Content="{DynamicResource Ui.FileName}" Target="{Binding ElementName=FileName}" Padding="0,18,0,5" FontWeight="SemiBold"/>
-        <TextBox x:Name="FileName" MaxLength="160" SpellCheck.IsEnabled="False"/>
+        <TextBox x:Name="FileName" MaxLength="160" SpellCheck.IsEnabled="False" ToolTip="{Binding RelativeSource={RelativeSource Self}, Path=Text}"/>
         <Label Content="{DynamicResource Ui.SaveTo}" Target="{Binding ElementName=Folder}" Padding="0,14,0,5" FontWeight="SemiBold"/>
         <DockPanel>
           <Button Content="{DynamicResource Ui.Change}" DockPanel.Dock="Right" Margin="9,0,0,0" Click="Browse"/>
           <TextBox x:Name="Folder" TextWrapping="Wrap" MaxHeight="64" VerticalScrollBarVisibility="Auto" ToolTip="{Binding RelativeSource={RelativeSource Self}, Path=Text}"/>
         </DockPanel>
         <Label Content="{DynamicResource Ui.SourceUrl}" Target="{Binding ElementName=Url}" Padding="0,14,0,5" FontWeight="SemiBold"/>
-        <TextBox x:Name="Url" IsReadOnly="True" Background="{StaticResource Canvas}" Foreground="{StaticResource Muted}"
+        <TextBox x:Name="Url" ToolTip="{Binding RelativeSource={RelativeSource Self}, Path=Text}" IsReadOnly="True" Background="{StaticResource Canvas}" Foreground="{StaticResource Muted}"
                  FontSize="13" TextWrapping="Wrap" MaxHeight="64" VerticalScrollBarVisibility="Auto"/>
         <TextBlock x:Name="Error" TextWrapping="Wrap" Foreground="#A02618" AutomationProperties.LiveSetting="Assertive"/>
       </StackPanel>

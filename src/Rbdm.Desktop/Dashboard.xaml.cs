@@ -1,4 +1,4 @@
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
@@ -69,6 +69,11 @@ public partial class Dashboard : Window
             _ = Task.Delay(TimeSpan.FromSeconds(4)).ContinueWith(_ => VideoSupport.Start(), TaskScheduler.Default);
             updater = new Updater(stateFolder);
             updater.Found += ShowUpdate;
+            updater.Ready += release =>
+            {
+                if (closing || updateCancel != null || updater.Available?.Version != release.Version) return;
+                UpdateStatus.Text = Ui.T("Já baixada e conferida. Instala e reabre o RBDM em segundos.");
+            };
             Closed += (_, _) => updater.Dispose();
             updater.Start();
         }
@@ -93,6 +98,7 @@ public partial class Dashboard : Window
             {
                 CheckUpdatesResult.Visibility = Visibility.Collapsed;
                 ShowUpdate(release, notify: false);
+                updater.StartPrefetch(release);
             }
         }
         catch (Exception)
@@ -110,7 +116,9 @@ public partial class Dashboard : Window
         UpdateBanner.Visibility = Visibility.Visible;
         UpdateTitle.Text = $"{Ui.T("Nova versão disponível")} · v{release.Version.ToString(3)}";
         var automatic = Updater.PackageRoot != null;
-        UpdateStatus.Text = Ui.T(automatic ? "Baixa, instala e reabre o RBDM." : "Abra a página da versão para baixar.");
+        UpdateStatus.Text = Ui.T(!automatic ? "Abra a página da versão para baixar." :
+            updater?.IsReady(release) == true ? "Já baixada e conferida. Instala e reabre o RBDM em segundos." :
+            "Baixa, instala e reabre o RBDM.");
         UpdateButton.Content = Ui.T(automatic ? "Atualizar agora" : "Ver versão");
         UpdateButton.IsEnabled = true;
         if (notify) tray?.ShowBalloonTip(5000, Ui.T("Atualização do RBDM disponível"),
@@ -138,7 +146,7 @@ public partial class Dashboard : Window
         UpdateStatus.Text = Ui.T("Baixando atualização…");
         try
         {
-            var installer = await updater.PrepareAsync(release, progress, updateCancel.Token);
+            var installer = await updater.GetInstallerAsync(release, progress, updateCancel.Token);
             UpdateStatus.Text = Ui.T("Instalando… o RBDM será reaberto.");
             UpdateButton.IsEnabled = false;
             Process.Start(installer);
@@ -197,16 +205,25 @@ public partial class Dashboard : Window
         SpeedMetric.Text = TransferRow.Bytes(rows.Values.Sum(row => row.BytesPerSecond)) + "/s";
 
         var search = Search.Text.Trim();
-        var target = snapshot.Reverse().Select(entry => rows[entry.Id]).Where(row =>
+        // Ordem de chegada: o download mais novo fica sempre embaixo.
+        var target = snapshot.Select(entry => rows[entry.Id]).Where(row =>
             FilterMatches(row.Entry.State) && (category == "any" || CategoryOf(row.Title) == category) && (row.Title.Contains(search, StringComparison.CurrentCultureIgnoreCase) ||
                                                row.Origin.Contains(search, StringComparison.CurrentCultureIgnoreCase))).ToArray();
         var shown = target.ToHashSet();
+        var before = visible.ToHashSet();
         for (var i = visible.Count - 1; i >= 0; i--)
             if (!shown.Contains(visible[i]))
                 visible.RemoveAt(i);
         for (var i = 0; i < target.Length; i++)
-            if (i == visible.Count || visible[i] != target[i])
-                visible.Insert(i, target[i]);
+        {
+            if (i < visible.Count && visible[i] == target[i]) continue;
+            var at = visible.IndexOf(target[i]);
+            if (at >= 0) visible.Move(at, i);
+            else visible.Insert(i, target[i]);
+        }
+        // Chegou download novo no fim da lista: rola até ele.
+        if (before.Count > 0 && target.Length > 0 && !before.Contains(target[^1]))
+            TransferList.ScrollIntoView(target[^1]);
 
         Empty.Visibility = target.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         EmptyTitle.Text = rows.Count == 0 ? Ui.T("Nenhum download na fila") : Ui.T("Nenhuma transferência nesta seleção");

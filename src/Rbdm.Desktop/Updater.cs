@@ -13,13 +13,26 @@ namespace Rbdm.Desktop;
 /// </summary>
 internal sealed class Updater : IDisposable
 {
+    // Padrão de mercado: confere logo após abrir, depois a cada hora com variação aleatória (evita que todos
+    // os computadores consultem no mesmo minuto), ao voltar da suspensão e quando a rede volta. Falhas usam
+    // espera crescente. A consulta usa ETag (resposta 304 não gasta cota) e a versão nova é baixada e conferida
+    // em segundo plano, para a instalação ser imediata no clique.
     private static readonly TimeSpan FirstCheck = TimeSpan.FromSeconds(20);
     private static readonly TimeSpan Interval = TimeSpan.FromHours(1);
+    private static readonly TimeSpan MinimumGap = TimeSpan.FromMinutes(10);
 
     private readonly HttpClient client = AppUpdates.CreateClient();
     private readonly DispatcherTimer timer = new();
     private readonly string workFolder;
     private bool checking;
+    private string? etag;
+    private AppRelease? latest;
+    private DateTime lastCheck = DateTime.MinValue;
+    private int failures;
+    private CancellationTokenSource? prefetchCancel;
+    private Task<ProcessStartInfo>? prefetch;
+    private Version? prefetchVersion;
+    private readonly ProgressRelay prefetchProgress = new();
 
     public static string? Repository { get; } = typeof(Updater).Assembly
         .GetCustomAttributes<AssemblyMetadataAttribute>()
@@ -29,6 +42,10 @@ internal sealed class Updater : IDisposable
 
     public AppRelease? Available { get; private set; }
     public event Action<AppRelease>? Found;
+    /// <summary>A versão nova já foi baixada e conferida; a instalação começa sem esperar download.</summary>
+    public event Action<AppRelease>? Ready;
+    public bool IsReady(AppRelease release) =>
+        prefetchVersion == release.Version && prefetch is { IsCompletedSuccessfully: true };
 
     public Updater(string stateFolder)
     {
@@ -36,8 +53,14 @@ internal sealed class Updater : IDisposable
         timer.Interval = FirstCheck;
         timer.Tick += async (_, _) =>
         {
-            timer.Interval = Interval;
-            await CheckAsync();
+            timer.Stop();
+            var ok = await CheckAsync();
+            failures = ok ? 0 : Math.Min(failures + 1, 3);
+            // Sucesso: 1 h ± 10 min. Falha: 15, 30 e 60 min.
+            timer.Interval = ok
+                ? Interval + TimeSpan.FromMinutes(Random.Shared.Next(-10, 11))
+                : TimeSpan.FromMinutes(15 * (1 << (failures - 1)));
+            timer.Start();
         };
     }
 
@@ -45,15 +68,82 @@ internal sealed class Updater : IDisposable
     {
         if (Repository is null) return;
         CleanLeftovers();
+        Microsoft.Win32.SystemEvents.PowerModeChanged += OnPowerModeChanged;
+        System.Net.NetworkInformation.NetworkChange.NetworkAvailabilityChanged += OnNetworkChanged;
         timer.Start();
     }
 
-    /// <summary>Verificação automática: falhas de rede são ignoradas e repetidas no próximo ciclo.</summary>
-    public async Task<AppRelease?> CheckAsync()
+    private void OnPowerModeChanged(object? sender, Microsoft.Win32.PowerModeChangedEventArgs e)
     {
-        try { return await CheckNowAsync(); }
+        if (e.Mode == Microsoft.Win32.PowerModes.Resume) CheckSoon();
+    }
+
+    private void OnNetworkChanged(object? sender, System.Net.NetworkInformation.NetworkAvailabilityEventArgs e)
+    {
+        if (e.IsAvailable) CheckSoon();
+    }
+
+    /// <summary>Antecipa a próxima verificação (30 s), sem repetir se a última foi há menos de 10 min.</summary>
+    private void CheckSoon() => timer.Dispatcher.BeginInvoke(() =>
+    {
+        if (DateTime.UtcNow - lastCheck < MinimumGap || checking) return;
+        timer.Stop();
+        timer.Interval = TimeSpan.FromSeconds(30);
+        timer.Start();
+    });
+
+    /// <summary>Verificação automática: falhas de rede não incomodam o usuário e são repetidas depois.</summary>
+    private async Task<bool> CheckAsync()
+    {
+        try
+        {
+            if (await CheckNowAsync() is { } release) StartPrefetch(release);
+            return true;
+        }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException or System.Text.Json.JsonException)
-        { return Available; }
+        { return false; }
+    }
+
+    /// <summary>Baixa e confere a versão nova em segundo plano (só no pacote com atualização automática).</summary>
+    public void StartPrefetch(AppRelease release)
+    {
+        if (PackageRoot is null || prefetchVersion == release.Version &&
+            prefetch is { IsFaulted: false, IsCanceled: false }) return;
+        prefetchCancel?.Cancel();
+        prefetchCancel = new CancellationTokenSource();
+        prefetchVersion = release.Version;
+        prefetchProgress.Value = 0;
+        var task = prefetch = PrepareAsync(release, prefetchProgress, prefetchCancel.Token);
+        _ = task.ContinueWith(t =>
+        {
+            if (t.IsCompletedSuccessfully && prefetch == t) Ready?.Invoke(release);
+        }, TaskScheduler.FromCurrentSynchronizationContext());
+    }
+
+    /// <summary>Instalação pedida pelo usuário: aproveita o download em segundo plano, se houver.</summary>
+    public async Task<ProcessStartInfo> GetInstallerAsync(AppRelease release, IProgress<double> progress, CancellationToken cancel)
+    {
+        if (prefetchVersion == release.Version && prefetch is { IsFaulted: false, IsCanceled: false } running)
+        {
+            prefetchProgress.Listener = progress;
+            progress.Report(prefetchProgress.Value);
+            try
+            {
+                using var link = cancel.Register(() => prefetchCancel?.Cancel());
+                return await running.WaitAsync(cancel);
+            }
+            catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException && !cancel.IsCancellationRequested)
+            { /* download em segundo plano falhou: tenta de novo abaixo */ }
+            finally { prefetchProgress.Listener = null; }
+        }
+        return await PrepareAsync(release, progress, cancel);
+    }
+
+    private sealed class ProgressRelay : IProgress<double>
+    {
+        public double Value;
+        public IProgress<double>? Listener;
+        public void Report(double value) { Value = value; Listener?.Report(value); }
     }
 
     /// <summary>Verificação pedida pelo usuário: devolve a versão nova ou null se já está atualizado; repassa falhas.</summary>
@@ -65,7 +155,10 @@ internal sealed class Updater : IDisposable
         try
         {
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-            var release = await AppUpdates.LatestAsync(client, Repository, deadline.Token);
+            var answer = await AppUpdates.LatestConditionalAsync(client, Repository, etag, deadline.Token);
+            lastCheck = DateTime.UtcNow;
+            if (!answer.NotModified) { latest = answer.Release; etag = answer.ETag; }
+            var release = latest;
             if (release != null && AppUpdates.TryParseVersion(App.CurrentVersion, out var current) &&
                 AppUpdates.IsNewer(release.Version, current))
             {
@@ -136,6 +229,9 @@ internal sealed class Updater : IDisposable
     public void Dispose()
     {
         timer.Stop();
+        Microsoft.Win32.SystemEvents.PowerModeChanged -= OnPowerModeChanged;
+        System.Net.NetworkInformation.NetworkChange.NetworkAvailabilityChanged -= OnNetworkChanged;
+        prefetchCancel?.Cancel();
         client.Dispose();
     }
 
