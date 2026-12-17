@@ -1,0 +1,166 @@
+(() => {
+    const api = globalThis.browser ?? chrome;
+    if (window !== window.top || api.extension?.inIncognitoContext) return;
+    const host = document.createElement("div");
+    host.id = "rbdm-video";
+    const root = host.attachShadow({ mode: "open" });
+    root.innerHTML = `
+    <style>
+      :host { all:initial; display:block; position:absolute; top:54px; right:14px; z-index:2147483000;
+        font:14px/1.4 "Segoe UI",sans-serif; color:#13243d; color-scheme:light; }
+      button { font:inherit; cursor:pointer; border:0; }
+      button:focus-visible {outline:3px solid #609bfa;outline-offset:2px}
+      #trigger { display:flex;align-items:center;justify-content:center; width:39px;height:39px;
+        border-radius:11px;background:#103930;color:#adf3d9;box-shadow:0 3px 12px #0005; margin-left:auto; }
+      #trigger:hover,#trigger[aria-expanded=true] {background:#006b54}
+      section { margin-top:8px; width:min(310px,80vw); background:white; border-radius:12px;
+        box-shadow:0 8px 30px #06192e40; overflow:hidden }
+      header {background:#13243d;color:white; padding:12px 15px;font-weight:600;display:flex;justify-content:space-between}
+      header button {background:none;color:white; padding:0 3px;display:grid;place-items:center}
+      #choices {max-height:min(42vh,330px);overflow:auto;padding:6px;scrollbar-color:#adb9cb white}
+      label { display:block; margin:6px 8px 10px; color:#50617a; font-size:13px; }
+      select {display:block; margin-top:5px; width:100%; padding:8px; color:#13243d; background:white;
+        border:1px solid #9cacbf; border-radius:6px; font: 600 14px "Segoe UI",sans-serif; }
+      select:focus-visible {outline:2px solid #006b54}
+      #choices button {background:white;display:flex;width:100%;align-items:center;justify-content:space-between;
+        border-radius:7px; padding:10px; color:#006b54; font-weight:600;font-variant-numeric:tabular-nums;}
+      #choices button:hover { background:#d9f7ed }
+      #choices span {font-size:12px;color:#50617a;font-weight:400}
+      p {margin:9px 10px;color:#50617a;white-space:normal}
+    </style>
+    <button id="trigger" type="button" title="Baixar com RBDM" aria-label="Baixar com RBDM" aria-expanded="false" aria-controls="panel">
+      <svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 3v13m-6-6 6 6 6-6M4 21h16"/>
+      </svg>
+    </button>
+    <section id="panel" hidden aria-label="Resoluções do vídeo">
+      <header>Baixar com RBDM<button type="button" aria-label="Fechar"><svg width="16" height="16" viewBox="0 0 16 16" stroke="currentColor" stroke-width="1.6"><path d="M3 3l10 10M13 3L3 13"/></svg></button></header>
+      <div id="choices" aria-live="polite"></div>
+    </section>`;
+    const trigger = root.querySelector("#trigger");
+    const panel = root.querySelector("#panel");
+    const choices = root.querySelector("#choices");
+    let current, generation = 0;
+    const videoId = () => location.pathname === "/watch" ? new URL(location.href).searchParams.get("v") :
+        location.pathname.match(/^\/shorts\/([\w-]{11})$/)?.[1];
+    function close() {
+        generation++;
+        panel.hidden = true;
+        trigger.setAttribute("aria-expanded", "false");
+    }
+    function message(text) {
+        const p = document.createElement("p");
+        p.textContent = text;
+        choices.replaceChildren(p);
+    }
+    async function open() {
+        const id = videoId(), version = ++generation;
+        current = id;
+        trigger.setAttribute("aria-expanded", "true");
+        panel.hidden = false;
+        message("Consultando resoluções disponíveis…");
+        try {
+            const result = await api.runtime.sendMessage({ command: "formats", id });
+            if (version !== generation || id !== videoId()) return;
+            if (!result?.ok || !result.formats?.length) return message(result?.message || "Nenhuma resolução disponível.");
+            choices.replaceChildren();
+            const tracks = result.tracks || [];
+            const languages = [...new Set([...tracks, ...result.formats].map(t => t.language || "und"))];
+            const names = new Intl.DisplayNames(["pt-BR"], { type: "language" });
+            const label = document.createElement("label");
+            label.textContent = "Idioma do áudio";
+            const select = document.createElement("select");
+            for (const code of languages) {
+                let name = "Idioma não informado";
+                if (code !== "und") {
+                    try { name = names.of(code) || code; } catch { name = code; }
+                    name = name.charAt(0).toUpperCase() + name.slice(1);
+                }
+                if (tracks.some(t => t.language === code && t.original)) name += " · Original";
+                select.add(new Option(name, code));
+            }
+            label.append(select);
+            const list = document.createElement("div");
+            choices.append(label, list);
+            function render() {
+                list.replaceChildren();
+                const language = select.value;
+                const matches = tracks.filter(t => t.language === language);
+                for (const source of result.formats) {
+                    const video = { ...source };
+                    if (source.format.includes("+") && tracks.length) {
+                        const target = source.videoExt === "mp4" ? "m4a" : "webm";
+                        const track = matches.find(t => t.ext === target) || matches[0];
+                        if (!track) continue;
+                        video.format = source.format.split("+")[0] + "+" + track.id;
+                        video.language = language;
+                        video.ext = track.ext === target ? source.videoExt : "mkv";
+                        video.bytes = source.videoBytes && track.bytes ? source.videoBytes + track.bytes : null;
+                    } else if ((source.language || "und") !== language) continue;
+                    addOption(video);
+                }
+            }
+            select.addEventListener("change", render);
+            render();
+            function addOption(video) {
+                const button = document.createElement("button");
+                button.type = "button";
+                button.textContent = Math.min(video.width, video.height) + "p" + (video.fps > 30 ? " · " + video.fps + " fps" : "");
+                button.title = video.width + " × " + video.height;
+                const detail = document.createElement("span");
+                detail.textContent = video.ext.toUpperCase() + (video.bytes ? " · ≈ " +
+                    (video.bytes / 1048576).toLocaleString("pt-BR",{maximumFractionDigits:1}) + " MiB" : "");
+                button.append(detail);
+                button.addEventListener("click", async event => {
+                    if (!event.isTrusted || version !== generation || id !== videoId()) return;
+                    message("Abrindo confirmação…");
+                    try {
+                        const reply = await api.runtime.sendMessage({ command: "video", id, title: video.language && video.language !== "und" ? "[" + video.language + "] " + result.title : result.title, video });
+                        if (version === generation) message(reply.message);
+                    } catch { if (version === generation) message("Confira a conexão com o RBDM."); }
+                });
+                list.append(button);
+            }
+        } catch { if (version === generation) message("Não foi possível consultar o RBDM. Teste a conexão na extensão."); }
+    }
+    trigger.addEventListener("click", e => { if (e.isTrusted) panel.hidden ? open() : close(); });
+    root.querySelector("header button").addEventListener("click", close);
+    for (const type of ["mousedown", "pointerdown", "click", "dblclick", "keydown", "wheel"]) {
+        host.addEventListener(type, event => {
+            event.stopPropagation();
+            if (event.key === "Escape" && event.composedPath()[0].tagName !== "SELECT") { close(); trigger.focus(); }
+        });
+    }
+    document.addEventListener("pointerdown", e => { if (!panel.hidden && !e.composedPath().includes(host)) close(); }, true);
+    const playerMode = new MutationObserver(() => attach());
+    let observedPlayer;
+    function attach() {
+        const id = videoId();
+        if (id !== current) { close(); current = id; }
+        const player = document.querySelector("ytd-reel-video-renderer[is-active] #movie_player") ||
+            document.querySelector("#movie_player, #player-container-id, #player-container");
+        if (player !== observedPlayer) {
+            playerMode.disconnect();
+            observedPlayer = player;
+            if (player) playerMode.observe(player, { attributes: true, attributeFilter: ["class"] });
+        }
+        if (document.fullscreenElement || document.webkitFullscreenElement ||
+            player?.classList.contains("ytp-fullscreen")) {
+            if (!panel.hidden) close();
+            host.remove();
+            return;
+        }
+        if (!id || !/^[\w-]{11}$/.test(id) || !player || !player.querySelector("video") || player.classList.contains("ad-showing")) {
+            host.remove();
+            return;
+        }
+        if (host.parentElement !== player) player.append(host);
+    }
+    document.addEventListener("fullscreenchange", attach);
+    document.addEventListener("webkitfullscreenchange", attach);
+    document.addEventListener("yt-navigate-start", close);
+    document.addEventListener("yt-navigate-finish", attach);
+    window.addEventListener("popstate", attach);
+    setInterval(attach, 1200);
+    attach();
+})();

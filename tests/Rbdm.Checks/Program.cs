@@ -1,0 +1,357 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Security.Cryptography;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
+using Rbdm.Core;
+
+using (var sample = System.Text.Json.JsonDocument.Parse("""
+    {"title":"Teste de áudio","formats":[
+        {"format_id":"18","ext":"mp4","protocol":"https","height":360,"width":640,"vcodec":"avc1","acodec":"aac","language":"es"},
+        {"format_id":"134","ext":"mp4","protocol":"https","height":360,"width":640,"vcodec":"avc1","acodec":"none","filesize":1000},
+        {"format_id":"140-1","ext":"m4a","protocol":"https","vcodec":"none","acodec":"aac","language":"es","abr":320},
+        {"format_id":"140-2","ext":"m4a","protocol":"https","vcodec":"none","acodec":"aac","language":"en","format_note":"English original (default)"},
+        {"format_id":"140-3","ext":"m4a","protocol":"https","vcodec":"none","acodec":"aac","language":"pt","abr":192},
+        {"format_id":"140-4","ext":"m4a","protocol":"https","vcodec":"none","acodec":"aac","language":"pt-BR","abr":128,"filesize":100}
+    ]}
+    """))
+{
+    var result = YouTube.ReadFormats(sample.RootElement);
+    Check(result.Tracks!.Select(t => t.Language).SequenceEqual(["pt-BR", "pt", "en", "es"]), "prioridade dos idiomas");
+    Check(result.Formats!.Single() is { Language: "pt-BR", Format: "134+140-4", Bytes: 1100 }, "áudio da resolução");
+    Console.WriteLine("Áudio pt-BR, português, original e demais faixas: OK.");
+}
+
+Check(DownloadQueue.InSchedule(22,22,6) && DownloadQueue.InSchedule(2,22,6) &&
+    !DownloadQueue.InSchedule(6,22,6) && !DownloadQueue.InSchedule(21,22,6) &&
+    DownloadQueue.InSchedule(8,8,17) && !DownloadQueue.InSchedule(17,8,17), "horários diurnos e noturnos");
+{
+    // Atualizador: leitura da release, comparação de versões, checksum e pacote verificado.
+    Check(AppUpdates.TryParseVersion("v0.5.1", out var newer) && AppUpdates.TryParseVersion("0.5.0", out var older) &&
+        AppUpdates.IsNewer(newer, older) && !AppUpdates.IsNewer(older, newer) && !AppUpdates.IsNewer(older, older) &&
+        AppUpdates.TryParseVersion("v1.10.0", out var ten) && AppUpdates.IsNewer(ten, new Version(1, 9, 9)) &&
+        !AppUpdates.TryParseVersion("v0.6.0-beta", out _), "comparação de versões");
+    var name = "RBDM-0.5.1" + AppUpdates.PackageSuffix;
+    using var release = System.Text.Json.JsonDocument.Parse($$"""
+        {"tag_name":"v0.5.1","draft":false,"prerelease":false,"html_url":"https://github.com/o/r/releases/tag/v0.5.1","body":"notas",
+         "assets":[{"name":"{{name}}","browser_download_url":"https://github.com/o/r/releases/download/v0.5.1/{{name}}"},
+                   {"name":"{{name}}.sha256","browser_download_url":"https://github.com/o/r/releases/download/v0.5.1/{{name}}.sha256"}]}
+        """);
+    Check(AppUpdates.Parse(release.RootElement) is { Tag: "v0.5.1", Package.Name: var pn, Setup: null } && pn == name, "release válida");
+    using var evil = System.Text.Json.JsonDocument.Parse($$"""
+        {"tag_name":"v0.5.1","assets":[{"name":"{{name}}","browser_download_url":"https://evil.example/{{name}}"},
+                   {"name":"{{name}}.sha256","browser_download_url":"https://evil.example/x.sha256"}]}
+        """);
+    Check(AppUpdates.Parse(evil.RootElement) is null, "release com host não confiável");
+    using var withSetup = System.Text.Json.JsonDocument.Parse($$"""
+        {"tag_name":"v0.5.1","assets":[
+          {"name":"{{name}}","browser_download_url":"https://github.com/o/r/releases/download/v0.5.1/{{name}}"},
+          {"name":"{{name}}.sha256","browser_download_url":"https://github.com/o/r/releases/download/v0.5.1/{{name}}.sha256"},
+          {"name":"RBDM-Setup-0.5.1.exe","browser_download_url":"https://github.com/o/r/releases/download/v0.5.1/RBDM-Setup-0.5.1.exe"},
+          {"name":"RBDM-Setup-0.5.1.exe.sha256","browser_download_url":"https://github.com/o/r/releases/download/v0.5.1/RBDM-Setup-0.5.1.exe.sha256"}]}
+        """);
+    var setupRelease = AppUpdates.Parse(withSetup.RootElement);
+    Check(setupRelease?.Setup?.Name == "RBDM-Setup-0.5.1.exe", "instalador da release");
+    Check(AppUpdates.ReadChecksum("ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789  x.zip") ==
+        "ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789", "leitura do checksum");
+
+    var work = Path.Combine(Path.GetTempPath(), "rbdm-update-check-" + Guid.NewGuid().ToString("N"));
+    var package = Path.Combine(work, "instalado");
+    Directory.CreateDirectory(Path.Combine(package, "app", "x64"));
+    File.WriteAllText(Path.Combine(package, "RBDM.exe"), "");
+    Check(AppUpdates.PackageRoot(Path.Combine(package, "app", "x64") + Path.DirectorySeparatorChar) == package &&
+        AppUpdates.PackageRoot(work) is null, "raiz do pacote universal");
+
+    using var zipStream = new MemoryStream();
+    using (var zip = new System.IO.Compression.ZipArchive(zipStream, System.IO.Compression.ZipArchiveMode.Create, true))
+    {
+        using (var w = new StreamWriter(zip.CreateEntry("RBDM-0.5.1-win-x86-x64-autonomo/RBDM.exe").Open())) w.Write("novo");
+        using (var w = new StreamWriter(zip.CreateEntry("RBDM-0.5.1-win-x86-x64-autonomo/app/x64/RBDM.exe").Open())) w.Write("novo");
+    }
+    var zipBytes = zipStream.ToArray();
+    var good = Convert.ToHexString(SHA256.HashData(zipBytes)) + "  " + name;
+    var parsed = AppUpdates.Parse(release.RootElement)!;
+    foreach (var (checksum, ok) in new[] { (good, true), (new string('0', 64), false) })
+    {
+        using var client = new HttpClient(new StubHandler(url => url.EndsWith(".sha256") ? System.Text.Encoding.ASCII.GetBytes(checksum) : zipBytes));
+        try
+        {
+            var staged = await AppUpdates.DownloadAsync(client, parsed, Path.Combine(work, "updates"), null, CancellationToken.None);
+            Check(ok && File.ReadAllText(Path.Combine(staged, "app", "x64", "RBDM.exe")) == "novo", "pacote extraído");
+        }
+        catch (InvalidDataException) { Check(!ok, "SHA-256 válido rejeitado"); }
+    }
+    var setupBytes = new byte[] { 0x4D, 0x5A, 1, 2, 3 };
+    using (var client = new HttpClient(new StubHandler(url => url.EndsWith(".sha256")
+               ? System.Text.Encoding.ASCII.GetBytes(Convert.ToHexString(SHA256.HashData(setupBytes))) : setupBytes)))
+    {
+        var exe = await AppUpdates.DownloadSetupAsync(client, setupRelease!, Path.Combine(work, "updates"), null, CancellationToken.None);
+        Check(File.ReadAllBytes(exe).SequenceEqual(setupBytes) && exe.EndsWith("RBDM-Setup-0.5.1.exe"), "instalador baixado");
+    }
+    File.WriteAllText(Path.Combine(package, "unins000.exe"), "");
+    Check(AppUpdates.IsInstalled(package), "detecção da instalação");
+    Directory.Delete(work, true);
+    Console.WriteLine("Atualizador: versões, release, instalador, SHA-256 e extração: OK.");
+}
+const int MiB = 1024 * 1024;
+var bytes = new byte[12 * MiB];
+new Random(12).NextBytes(bytes);
+var wrong = (byte[])bytes.Clone();
+wrong[0] ^= 0xff;
+var hash = Convert.ToHexString(SHA256.HashData(bytes));
+var requests = new ConcurrentBag<(string Name, long Start, bool Complete)>();
+var running = 0;
+var peak = 0;
+var concurrency = new object();
+var host = WebApplication.CreateBuilder(args);
+host.Logging.ClearProviders();
+host.WebHost.UseUrls("http://127.0.0.1:0");
+await using var server = host.Build();
+server.Run(async context =>
+{
+    var file = context.Request.Path.Value!.Trim('/');
+    if (file == "preview")
+        context.Response.Headers.ContentDisposition = "attachment; filename*=UTF-8''Servidor%20final.iso";
+    var data = file == "wrong" ? wrong : bytes;
+    var tag = $"\"{file}-1\"";
+    context.Response.Headers.ETag = tag;
+    context.Response.ContentType = file == "html" ? "text/html" : "application/octet-stream";
+    if (context.Request.Headers.IfMatch.Count != 0 && context.Request.Headers.IfMatch != tag)
+    {
+        context.Response.StatusCode = 412;
+        return;
+    }
+    if (file == "empty")
+    {
+        if (context.Request.Headers.ContainsKey("Range"))
+        {
+            context.Response.StatusCode = 416;
+            context.Response.Headers.ContentRange = "bytes */0";
+        }
+        context.Response.ContentLength = 0;
+        return;
+    }
+    var range = context.Request.Headers.Range.ToString().Replace("bytes=", "").Split('-');
+    if (range.Length == 2 && long.TryParse(range[0], out var start) && long.TryParse(range[1], out var end)
+        && file != "plain" && (file != "liar" || end == 0))
+    {
+        var size = checked((int)(end - start + 1));
+        context.Response.StatusCode = 206;
+        context.Response.Headers.ContentRange = $"bytes {start}-{end}/{data.Length}";
+        context.Response.ContentLength = size;
+        if (size == 1)
+        {
+            await context.Response.Body.WriteAsync(data.AsMemory((int)start, size), context.RequestAborted);
+            return;
+        }
+        if (file.StartsWith("mirror", StringComparison.Ordinal))
+        {
+            lock (concurrency) peak = Math.Max(peak, ++running);
+        }
+        requests.Add((file, start, false));
+        try
+        {
+            if (file == "offline")
+            {
+                context.Abort();
+                return;
+            }
+            await Task.Delay(file == "resume" && start >= 2 * MiB ? 1300 : 90, context.RequestAborted);
+            await context.Response.Body.WriteAsync(data.AsMemory((int)start, size), context.RequestAborted);
+            requests.Add((file, start, true));
+        }
+        finally
+        {
+            if (file.StartsWith("mirror", StringComparison.Ordinal))
+                lock (concurrency) running--;
+        }
+        return;
+    }
+    context.Response.ContentLength = data.Length;
+    await context.Response.Body.WriteAsync(data, context.RequestAborted);
+});
+await server.StartAsync();
+var address = server.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
+var root = Directory.CreateTempSubdirectory("rbdm-check-").FullName;
+var output = Path.Combine(root, "output");
+var store = Path.Combine(root, "store");
+
+try
+{
+    using var inspector = new TransferEngine();
+    var info = await inspector.PreviewAsync($"{address}/preview", CancellationToken.None);
+    Check(info is { Name: "Servidor final.iso", SuggestedConnections: 8, StrongTag: true } &&
+        info.Length == bytes.Length, "prévia de arquivo com nome UTF-8");
+    var single = await inspector.PreviewAsync($"{address}/plain", CancellationToken.None);
+    Check((info with { Length = 32 * 1024 * 1024 }).SuggestConnections(16) == 16 && info.SuggestConnections(2) == 2, "limite personalizado");
+    Check(single.SuggestedConnections == 1 && single.SuggestConnections(16) == 1, "prévia de fluxo único");
+    Console.WriteLine("Prévia, nome, tamanho e conexões sugeridas: OK.");
+    Guid resume;
+    string[] saved;
+    await using (var scheduled = new DownloadQueue(Path.Combine(root, "scheduled")))
+    {
+        scheduled.Configure(1, false);
+        var ids = scheduled.AddBatch([$"{address}/empty", $"{address}/plain"], Path.Combine(root,"schedule-output"), 1);
+        Check(scheduled.Snapshot().All(t => t.State == TransferState.Queued), "início bloqueado");
+        scheduled.Configure(1, true);
+        Check(scheduled.Snapshot().Count(t => t.State == TransferState.Running) <= 1, "limite da fila");
+        await WaitAsync(scheduled, ids.Last(), TransferState.Completed);
+        Console.WriteLine("Agendamento e concorrência da fila OK.");
+    }
+    await using (var queue = new DownloadQueue(store))
+    {
+        try
+        {
+            queue.AddBatch([$"{address}/empty", "invalid"], output, 2);
+            throw new InvalidOperationException("lote inválido aceito");
+        }
+        catch (ArgumentException) { Check(queue.Snapshot().Length == 0, "lote inválido parcial"); }
+        var batch = queue.AddBatch([$"{address}/empty", $"{address}/empty", $"{address}/empty?x=1"], output, 2);
+        Check(batch.Length == 2, "deduplicação do lote");
+        await Task.WhenAll(batch.Select(id => WaitAsync(queue, id, TransferState.Completed)));
+        Console.WriteLine("Lote, validação e deduplicação: OK.");
+        var timed = Stopwatch.StartNew();
+        var serial = await queue.AddAsync(new($"{address}/mirror-a", output, "serial.bin", Connections: 1));
+        VerifyFile(await WaitAsync(queue, serial, TransferState.Completed));
+        var serialTime = timed.Elapsed;
+
+        timed.Restart();
+        var mixed = await queue.AddAsync(new($"{address}/mirror-a", output, "mixed.bin",
+            [$"{address}/mirror-b"], hash));
+        var finished = await WaitAsync(queue, mixed, TransferState.Completed);
+        VerifyFile(finished);
+        Check(finished.Sources is { Length: 2 } stats && stats.Sum(s => s.Bytes) == bytes.Length &&
+            stats.All(s => s.Bytes > 0 && s.Seconds > 0 && s.Connections == 0), "estatísticas por fonte");
+        Check(finished.Connections is { Length: 8 } connections &&
+            connections.Select(c => c.Number).Distinct().Count() == 8 &&
+            connections.Sum(c => c.Traffic) == bytes.Length &&
+            connections.All(c => c.Status == "Concluída" && c.Received == c.Length),
+            "detalhamento das oito conexões");
+        var parallelTime = timed.Elapsed;
+        var renamed = await queue.AddAsync(new($"{address}/original.iso?test=1", output, "tiny"));
+        var iso = await WaitAsync(queue, renamed, TransferState.Completed);
+        VerifyFile(iso);
+        Check(Path.GetFileName(iso.Output) == "tiny.iso", "nome personalizado preserva extensão");
+        Check(DownloadRequest.ResolveName("novo", "relatorio.pdf", address, address, null) == "novo.pdf" &&
+            DownloadRequest.ResolveName("novo", "stream", address, address, "application/zip") == "novo.zip" &&
+            DownloadRequest.ResolveName("novo.img", "original.iso", address, address, null) == "novo.img",
+            "extensão explícita, cabeçalho e MIME");
+        Check(peak >= 2 && requests.Any(item => item.Name == "mirror-b" && item.Complete), "fontes simultâneas");
+        Console.WriteLine($"HTTP paralelo e SHA-256: OK (pico {peak}; serial {serialTime.TotalMilliseconds:F0} ms; espelhos {parallelTime.TotalMilliseconds:F0} ms).");
+
+        var failover = await queue.AddAsync(new($"{address}/offline", output, "failover.bin", [$"{address}/mirror-b"], hash));
+        VerifyFile(await WaitAsync(queue, failover, TransferState.Completed));
+        Check(requests.Any(item => item.Name == "offline" && !item.Complete), "fonte indisponível exercitada");
+        Console.WriteLine("Troca de fonte após falha: OK.");
+
+        var existing = Path.Combine(output, "file.bin");
+        await File.WriteAllTextAsync(existing, "arquivo anterior");
+        var plain = await queue.AddAsync(new($"{address}/plain", output, "file.bin"));
+        var plainResult = await WaitAsync(queue, plain, TransferState.Completed);
+        VerifyFile(plainResult);
+        Check(Path.GetFileName(plainResult.Output) == "file (1).bin" && File.ReadAllText(existing) == "arquivo anterior",
+            "colisão preserva arquivo");
+        var liar = await queue.AddAsync(new($"{address}/liar", output, "lied.bin"));
+        VerifyFile(await WaitAsync(queue, liar, TransferState.Completed));
+        var empty = await queue.AddAsync(new($"{address}/empty", output, "empty.bin"));
+        Check(new FileInfo((await WaitAsync(queue, empty, TransferState.Completed)).Output!).Length == 0, "arquivo vazio");
+        Console.WriteLine("Fluxo único, Range recusado, arquivo vazio e colisão de nome: OK.");
+
+        queue.Remove(plain);
+        Check(File.Exists(plainResult.Output), "remoção da lista preserva arquivo");
+        try
+        {
+            queue.Remove(liar, _ => throw new IOException("indisponível"));
+            throw new InvalidOperationException("esperava falha de exclusão");
+        }
+        catch (IOException) { }
+        Check(queue.Snapshot().Any(t => t.Id == liar), "falha de exclusão mantém registro");
+        var fileToDelete = queue.Snapshot().Single(t => t.Id == liar).Output!;
+        queue.Remove(liar, File.Delete);
+        Check(!File.Exists(fileToDelete) && File.Exists(existing), "exclusão dirigida somente ao destino");
+        Console.WriteLine("Remoção da lista, falha e exclusão no destino temporário: OK.");
+
+        var broken = await queue.AddAsync(new($"{address}/wrong", output, "wrong.bin", Sha256: hash));
+        var failed = await WaitAsync(queue, broken, TransferState.Failed);
+        Check(failed.Error!.Contains("SHA-256") && !File.Exists(Path.Combine(output, "wrong.bin")), "integridade rejeitada");
+        await RejectAsync(() => queue.AddAsync(new($"{address}/plain", output, Mirrors: [$"{address}/mirror-b"])));
+        await RejectAsync(() => queue.AddAsync(new($"{address}/html", output, ExpectedSize: bytes.Length)));
+        Console.WriteLine("SHA-256 inválido e transferência automática de HTML rejeitados: OK.");
+
+        resume = await queue.AddAsync(new($"{address}/resume", output, "resume.bin", Connections: 4));
+        var stage = queue.Snapshot().Single(item => item.Id == resume).WorkDirectory;
+        await UntilAsync(() => File.Exists(Path.Combine(stage, "0000.chunk")));
+        Check(queue.Snapshot().Single(t => t.Id == resume).Connections is { Length: 4 }, "conexões em tempo real");
+        queue.PauseAll();
+        await WaitAsync(queue, resume, TransferState.Paused);
+        saved = Directory.GetFiles(stage, "*.chunk");
+        Check(saved.Length is > 0 and < 12, "segmentos persistidos antes de reiniciar");
+    }
+
+    await using (var reopened = new DownloadQueue(store))
+    {
+        Check(reopened.Snapshot().Single(item => item.Id == resume).State == TransferState.Paused, "fila persistida");
+        var before = requests.Count(item => item.Name == "resume" && !item.Complete && item.Start == 0);
+        reopened.SetLimit(6 * MiB);
+        var watch = Stopwatch.StartNew();
+        reopened.ResumeAll();
+        var result = await WaitAsync(reopened, resume, TransferState.Completed);
+        VerifyFile(result);
+        Check(watch.Elapsed.TotalSeconds >= 1.5, "limite de tráfego agregado");
+        Check(before == 1 && requests.Count(item => item.Name == "resume" && !item.Complete && item.Start == 0) == before,
+            "retomada sem pedir novamente o segmento concluído");
+        Console.WriteLine($"Pausa, reinício e retomada de {saved.Length} segmento(s): OK.");
+        if (OperatingSystem.IsWindows())
+        {
+            Check(File.ReadAllText(result.Output + ":Zone.Identifier").Contains("ZoneId=3"), "zona gravada no NTFS");
+            Console.WriteLine("Marcação de zona do Windows: OK.");
+        }
+    }
+}
+finally
+{
+    Directory.Delete(root, recursive: true);
+}
+
+void VerifyFile(Transfer result)
+{
+    using var file = File.OpenRead(result.Output!);
+    Check(Convert.ToHexString(SHA256.HashData(file)) == hash, result.DisplayName + " íntegro");
+}
+
+static void Check(bool condition, string detail)
+{
+    if (!condition) throw new InvalidOperationException(detail);
+}
+
+static async Task RejectAsync(Func<Task<Guid>> action)
+{
+    try { await action(); }
+    catch (Exception ex) when (ex is ArgumentException or IOException) { return; }
+    throw new InvalidOperationException("A solicitação inválida foi aceita.");
+}
+
+static async Task UntilAsync(Func<bool> condition)
+{
+    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+    while (!condition()) await Task.Delay(25, timeout.Token);
+}
+
+static async Task<Transfer> WaitAsync(DownloadQueue queue, Guid id, TransferState expected)
+{
+    Transfer? value = null;
+    await UntilAsync(() =>
+    {
+        value = queue.Snapshot().Single(item => item.Id == id);
+        return value.State == expected || value.State == TransferState.Failed;
+    });
+    Check(value!.State == expected, $"Esperado {expected}, encontrado {value.State}. {value.Error}");
+    return value;
+}
+
+sealed class StubHandler(Func<string, byte[]> body) : HttpMessageHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+        Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+            { Content = new ByteArrayContent(body(request.RequestUri!.ToString())) });
+}

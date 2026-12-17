@@ -1,0 +1,8 @@
+**/bin/
+**/obj/
+/dist/
+/.dotnet-local/
+.vs/
+*.user
+*.zip
+.claude/

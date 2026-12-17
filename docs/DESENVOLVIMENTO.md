@@ -1,0 +1,75 @@
+# RB Download Manager — guia detalhado
+
+Gerenciador de downloads para Windows 10 e Windows 11, com interface nativa em português. O RBDM acelera links HTTP/HTTPS dividindo arquivos em segmentos e distribuindo o trabalho entre até 16 conexões por transferência. Os trabalhadores livres assumem o próximo segmento disponível. O ganho depende da origem e do limite da conexão.
+
+- Consulte a versão em execução abaixo de **Navegadores** na barra lateral ou passe o mouse sobre o ícone do RBDM na bandeja.
+- Ao colar uma URL, o aplicativo consulta o servidor, sugere nome e conexões e mostra tamanho e suporte a paralelismo. Campos alterados manualmente têm prioridade.
+- Para baixar vários arquivos, cole um link por linha em Novo download. A fila valida o lote e elimina links repetidos. Para combinar fontes do mesmo arquivo, use o campo Espelhos.
+- Use a barra lateral para combinar estado e tipo de arquivo. Pausar todos e Retomar todos operam sobre a fila completa. O limite de velocidade da fila HTTP é agregado e fica salvo entre sessões.
+- O aplicativo lembra posição, tamanho e estado normal ou maximizado da janela. Se você sair com a janela minimizada, ela volta no último estado visível. As preferências ficam em `preferences.json` na pasta de dados da conta, separadas de `queue.json`.
+- **Fechar (X)** envia o RBDM para a bandeja do Windows e mantém os downloads em andamento. Dê dois cliques no ícone para voltar. Com o botão direito, escolha **Abrir** ou **Sair**. Sair pausa as transferências e salva a fila. Abrir o executável de novo restaura a janela existente.
+- A lixeira de uma transferência concluída permite remover somente da lista ou enviar também o arquivo à Lixeira do Windows. Para transferências incompletas, a remoção descarta as partes temporárias.
+- Expanda **fontes e conexões** para comparar velocidade atual, média durante conexões ativas, tráfego e falhas. Cada linha numerada acompanha uma conexão lógica que recebe segmentos sucessivos. A barra representa o segmento atual e o tráfego acumula todos os segmentos dessa conexão. Passe o mouse na barra para consultar o intervalo de bytes. As estatísticas cobrem a execução mais recente e incluem novas tentativas. A retomada começa uma nova medição.
+- Se o nome personalizado vier sem extensão, o RBDM procura a extensão nos metadados, nos links e nos tipos MIME reconhecidos. Uma extensão explícita tem prioridade.
+- De uma a oito transferências simultâneas, três por padrão, com fila persistente, pausa, retomada e histórico.
+- Espelhos simultâneos e troca de fonte em novas tentativas. Para combinar espelhos, informe o SHA-256 confiável publicado para o arquivo.
+- A retomada reutiliza segmentos completos quando o servidor aceita HTTP Range e fornece ETag forte, ou quando há um SHA-256 esperado. No modo de fluxo único, retomar reinicia a transferência.
+- Extensões para Chrome, Edge, Firefox e Opera. Use o menu de contexto ou cole o link no painel da extensão. A captura automática começa ativa, sem tamanho mínimo, e respeita as preferências salvas. Ao colar o link na barra de endereços, pressione Enter. Uma captura abre a confirmação com URL, tamanho, progresso e destino. A janela principal pode ficar na bandeja. Para links que abrem uma prévia, use o painel da extensão. A transferência automática exige tamanho conhecido e classificação segura pelo navegador.
+
+## Configurações
+
+Abra **Configurações** na barra lateral. Escolha português do Brasil, inglês ou espanhol para a interface principal do Windows. A extensão, o guia e algumas mensagens de diagnóstico continuam em português. Defina pasta, subpastas, avisos de conclusão, limite HTTP, número de downloads simultâneos e máximo de conexões sugeridas. Reduzir a concorrência não interrompe transferências já iniciadas.
+
+O horário diário controla o início de tarefas, inclusive ao cruzar meia-noite. Deixe o RBDM em execução, inclusive na bandeja. Fora do intervalo, os itens ficam aguardando. Trabalhos interrompidos por uma saída completa continuam sujeitos à retomada manual. **Restaurar padrões** só altera as opções após salvar. Opções gerais ficam em `settings.json` na pasta da fila.
+
+Marque **Iniciar com o Windows na bandeja do sistema** e salve para abrir o RBDM no logon, direto na bandeja. A opção vale só para a conta atual. Se mover ou atualizar a pasta do pacote, abra Configurações na nova cópia e salve de novo para atualizar o caminho.
+
+## Confirmar e organizar
+
+O RBDM começa a baixar em uma pasta temporária e aguarda **Confirmar e salvar** antes de entregar o arquivo. É possível trocar a pasta e o nome, preservando a extensão. **Cancelar**, fechar a confirmação ou sair do aplicativo descarta a captura pendente. O navegador pode mostrar a cópia original como cancelada. A extensão preserva esse registro e tenta retomar no navegador se a verificação inicial falhar.
+
+Em Downloads, o aplicativo cria **RBDM Downloads**. Documentos e vídeos vão para **Documentos** e **Videos**. Os demais formatos, incluindo ZIP e ISO, vão para **Programas**. Uma pasta escolhida manualmente prevalece. Lotes usam a extensão do link.
+
+## YouTube
+
+Use apenas vídeos que você tem autorização para baixar. Para outro computador, instale [Node.js 22+](https://nodejs.org/), [FFmpeg e FFprobe](https://ffmpeg.org/download.html) no PATH e execute `instalar-video.ps1` no PowerShell na pasta do pacote. O script verifica o SHA-256 do [yt-dlp](https://github.com/yt-dlp/yt-dlp) e o instala só para a conta atual. Reabra o aplicativo e carregue a extensão 0.5.0. Autorize o acesso ao YouTube e recarregue a página do vídeo.
+
+Clique na seta do RBDM sobre o player. Em **Idioma do áudio**, escolha a faixa e depois a resolução. O RBDM prioriza pt-BR, outras variantes de português e depois a faixa marcada como original. Confira o código do idioma no nome e confirme o destino. O menu mostra estimativas de tamanho. O RBDM combina as faixas originais sem ampliar a imagem. A consulta usa o endereço do vídeo sem cookies. Vídeos privados, com DRM, transmissões ao vivo e conteúdos que exigem login ficam fora deste fluxo. A disponibilidade depende do YouTube. O limite de velocidade da fila HTTP não controla o processo externo de vídeo.
+
+Em tela cheia, o RBDM oculta a seta e fecha o menu. Ao sair, a seta reaparece. O menu acompanha trocas de vídeo e Shorts sem recarregar a página. A confirmação do vídeo permanece à frente até o primeiro clique, toque ou comando do teclado na janela. O RBDM tenta baixar áudio e vídeo em paralelo e usa até quatro fragmentos simultâneos por faixa quando o formato permite. Se a tentativa falhar, repete pelo modo tradicional mantendo a seleção. A velocidade depende do servidor e da conexão.
+
+## Usar o pacote
+
+1. Extraia o ZIP completo em uma pasta que você pretende manter.
+2. Abra `RBDM.exe` na raiz. O pacote universal escolhe x86 ou x64 automaticamente. Se tiver escolhido gerar o pacote dependente do runtime, instale o [.NET Desktop Runtime 10 para Windows](https://dotnet.microsoft.com/download/dotnet/10.0) na mesma arquitetura.
+3. Para integrar um navegador, selecione **Navegadores**, depois **Reparar integração**. Abra o [guia de instalação local](LEIA-ME.html) e carregue a extensão correspondente. No Firefox comum, o carregamento local é temporário. Instalação permanente exige assinatura da Mozilla.
+
+O pacote usa URLs diretas HTTP/HTTPS. Links que dependem de cookies, tokens de sessão ou cabeçalhos específicos do navegador podem exigir que o download continue pelo próprio navegador. O motor HTTP direto não trata URLs `blob:`, listas de reprodução HLS/DASH ou DRM. O RBDM guarda a fila no perfil local do usuário, inclusive os links inseridos. Remova a entrada do histórico se o link for temporário ou sensível. Para armazenar a fila em outra pasta, defina `RBDM_DATA_DIR` antes de abrir o aplicativo. Para escolher outra raiz para a pasta RBDM Downloads, defina um caminho absoluto em `RBDM_DOWNLOAD_DIR`.
+
+## Atualizações automáticas
+
+O RBDM consulta as releases do repositório no GitHub 20 segundos depois de abrir e a cada seis horas. Quando há versão nova, a barra lateral mostra **Nova versão disponível** e a bandeja exibe um aviso. **Atualizar agora** baixa o arquivo da release e confere o SHA-256 publicado, pausa e salva a fila e reabre o aplicativo já atualizado. Na instalação feita pelo instalador, roda o novo `RBDM-Setup` em modo silencioso. Na versão portátil, substitui os arquivos na pasta atual do pacote. Downloads pausados pela atualização podem ser retomados em seguida. Se a pasta exigir permissão de administrador, o Windows pede a confirmação. O registro da última troca fica em `%LOCALAPPDATA%\RBDM\updates\atualizacao.log`. Depois de atualizar, recarregue a extensão do navegador se a versão dela mudou.
+
+## Publicar uma nova versão
+
+1. Faça o commit das alterações.
+2. Execute `.\scripts\nova-versao.ps1 -Versao 0.5.1 -Notas "Resumo das mudanças"`. O script atualiza a versão do aplicativo e das extensões, compila, roda os testes, cria o commit e a tag `v0.5.1` e envia ao GitHub.
+3. O workflow **Release** gera o pacote universal e o instalador (Inno Setup, `installer/rbdm.iss`), anexa os dois com os `.sha256` e publica a release. A partir daí os aplicativos instalados oferecem a atualização.
+
+O repositório usado pelo atualizador fica em `RbdmRepository`, no `Directory.Build.props`.
+
+## Compilar e validar
+
+Execute os comandos em PowerShell no Windows com o SDK .NET 10.
+
+```powershell
+dotnet build RBDM.sln -c Release
+dotnet run --project tests/Rbdm.Checks -c Release
+.\scripts\publicar.ps1
+```
+
+Para testar a bandeja no Windows, primeiro escolha **Sair** no RBDM. Execute `dotnet run --project tests/Rbdm.TrayChecks -c Release`. Para incluir o teste de segunda abertura, acrescente `-- dist/RBDM-0.5.0-win-x86-x64-autonomo/RBDM.exe`. Para testar também o Edge com perfil temporário, registre o pacote x64, disponibilize o módulo Node.js `playwright-core` e acrescente `--edge` após o caminho do executável. A opção adicional `--video` testa um vídeo aberto da Blender Foundation e verifica resolução e áudio com FFprobe.
+
+O script gera um único ZIP x86 e x64 em `dist/Entrega/`. Aceita `-Architecture win-x64|win-x86|win-arm64` e `-FrameworkDependent` para usar o runtime instalado no Windows. A configuração padrão gera o pacote autônomo universal para Windows de 32 e 64 bits.
+
+As extensões usam a ponte Native Messaging e um named pipe restrito à conta do Windows. O guia inclui instruções de instalação local e referências oficiais. [Chrome Native Messaging](https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging) · [Microsoft Edge Native Messaging](https://learn.microsoft.com/en-us/microsoft-edge/extensions/developer-guide/native-messaging) · [Mozilla Native Manifests](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/Native_manifests) · [Opera Testing and Debugging](https://help.opera.com/en/extensions/testing/)

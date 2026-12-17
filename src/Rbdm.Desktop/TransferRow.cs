@@ -1,0 +1,152 @@
+using System.ComponentModel;
+using Rbdm.Core;
+
+namespace Rbdm.Desktop;
+
+public sealed class TransferRow(Transfer entry, double sampledAt) : INotifyPropertyChanged
+{
+    private double sample = sampledAt;
+    private long[] previous = [];
+    private double[] rates = [];
+    public bool Expanded { get; set; }
+    public string Format => System.IO.Path.GetExtension(Title).TrimStart('.').ToUpperInvariant() switch
+    {
+        "" => "ARQ",
+        { Length: > 5 } => "ARQ",
+        var ext => ext
+    };
+    public string ProgressText => Entry.Total is null ? "—" : $"{Percent:0.#}%";
+    public string DetailBrush => Entry.Error is null ? "#50617A" : "#AD3424";
+    public string Location => Entry.Error ?? Entry.Output ?? Entry.Request.Folder;
+    public string SourceLabel => (Sources.Length == 1 ? Ui.T("1 fonte") : $"{Sources.Length}{Ui.T(" fontes")}") +
+        (Connections.Length == 0 ? "" : Connections.Length == 1 ? Ui.T(" · 1 conexão") : $" · {Connections.Length}{Ui.T(" conexões")}");
+    public ConnectionLine[] Connections { get; private set; } = [];
+    private readonly Dictionary<int, (long Traffic, double Time, double Speed)> samples = [];
+    public SourceLine[] Sources { get; private set; } = [];
+    public string ActionText => Entry.State switch
+    {
+        TransferState.Completed => Ui.T("Mostrar arquivo"),
+        TransferState.Running or TransferState.Queued => Ui.T("Pausar"),
+        TransferState.Pausing => Ui.T("Pausando…"),
+        TransferState.Failed => Ui.T("Tentar de novo"),
+        _ => Ui.T("Retomar")
+    };
+    public bool CanRemove => Entry.State is not (TransferState.Running or TransferState.Pausing);
+    public bool CanAct => Entry.State != TransferState.Pausing;
+    public string StatusBrush => Entry.State switch
+    {
+        TransferState.Failed => "#AD3424",
+        TransferState.Completed => "#007457",
+        TransferState.Running => "#245CB9",
+        _ => "#506078"
+    };
+    public Transfer Entry { get; private set; } = entry;
+    public double BytesPerSecond { get; private set; }
+    public event PropertyChangedEventHandler? PropertyChanged;
+    public string Title => Entry.Output is { } output ? System.IO.Path.GetFileName(output) : Entry.DisplayName;
+    public string Origin => new Uri(Entry.Request.Url).Host;
+    public string Status => Entry.State switch
+    {
+        TransferState.Queued => Ui.T(UserSettings.Current.AllowStart ? "Na fila" : "Aguardando horário"),
+        TransferState.Running when Entry.Total == Entry.Received => Ui.T("Finalizando"),
+        TransferState.Running => Ui.T("Baixando"),
+        TransferState.Paused => Ui.T("Pausado"), TransferState.Pausing => Ui.T("Pausando"),
+        TransferState.Completed => Ui.T("Concluído"), TransferState.Failed => Ui.T("Falha"), _ => ""
+    };
+    public string Amount => Entry.Total is { } total ? $"{Bytes(Entry.Received)} / {Bytes(total)}" : Bytes(Entry.Received);
+    public double Percent => Entry.State == TransferState.Completed ? 100 :
+        Entry.Total is > 0 ? Math.Clamp(Entry.Received * 100.0 / Entry.Total.Value, 0, 99.9) : 0;
+    public string Rate => BytesPerSecond >= 1 ? Bytes(BytesPerSecond) + "/s" : "—";
+    public string Remaining => Eta == "—" ? "" : $"{Ui.T("Restam")} {Eta}";
+    public string Eta => BytesPerSecond > 0 && Entry.Total > Entry.Received
+        ? Duration((Entry.Total.Value - Entry.Received) / BytesPerSecond) : "—";
+
+    internal void Update(Transfer value, double now)
+    {
+        var stats = value.Sources ?? new[] { value.Request.Url }.Concat(value.Request.Mirrors ?? [])
+            .Select(url => new SourceStats(new Uri(url).Host, 0, 0, 0, 0,
+                value.State == TransferState.Completed ? Ui.T("Sem histórico") : Ui.T("Aguardando"))).ToArray();
+        var elapsed = now - sample;
+        if (previous.Length != stats.Length || value.State != Entry.State)
+        {
+            previous = stats.Select(source => source.Bytes).ToArray();
+            rates = new double[stats.Length];
+            sample = now;
+        }
+        else if (elapsed >= 0.4)
+        {
+            for (var i = 0; i < stats.Length; i++)
+            {
+                rates[i] = value.State == TransferState.Running
+                    ? Math.Max(0, stats[i].Bytes - previous[i]) / elapsed : 0;
+                previous[i] = stats[i].Bytes;
+            }
+            sample = now;
+        }
+        BytesPerSecond = rates.Sum();
+        Sources = stats.Select((source, i) => new SourceLine(source, i, rates[i], value.State)).ToArray();
+        if (Entry.State != value.State)
+            samples.Clear();
+        Connections = (value.Connections ?? []).Select(connection =>
+        {
+            if (!samples.TryGetValue(connection.Number, out var last))
+                samples[connection.Number] = last = (connection.Traffic, now, 0);
+            var interval = now - last.Time;
+            if (interval >= 0.4)
+                samples[connection.Number] = last = (connection.Traffic, now,
+                    Math.Max(0, connection.Traffic - last.Traffic) / interval);
+            return new ConnectionLine(connection, last.Speed, value.State);
+        }).ToArray();
+        Entry = value;
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(null));
+    }
+
+    internal static string Bytes(double value)
+    {
+        string[] units = ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"];
+        var index = 0;
+        while (value >= 1024 && index < units.Length - 1)
+        {
+            value /= 1024;
+            index++;
+        }
+        return index == 0 ? $"{value:0} B" : $"{value:0.#} {units[index]}";
+    }
+
+    private static string Duration(double seconds)
+    {
+        var s = Math.Max(1, Math.Ceiling(seconds));
+        if (s >= 86400) return $"{s / 86400:0.#} d";
+        if (s >= 3600) return $"{s / 3600:0.#} h";
+        if (s >= 60) return $"{s / 60:0.#} min";
+        return $"{s:0} s";
+    }
+}
+
+
+public sealed class SourceLine(SourceStats source, int index, double rate, TransferState state)
+{
+    public string Name => (index == 0 ? Ui.T("Principal") : $"{Ui.T("Espelho")} {index}") + "  ·  " + source.Host;
+    public string Speed => state == TransferState.Running ? TransferRow.Bytes(rate) + "/s" : "—";
+    public string Average => source.Seconds > 0 ? TransferRow.Bytes(source.Bytes / source.Seconds) + "/s" : "—";
+    public string Traffic => source.State == Ui.T("Sem histórico") ? "—" : TransferRow.Bytes(source.Bytes);
+    public string Activity => source.Connections > 0
+        ? (source.Connections == 1 ? "1 conexão" : $"{source.Connections}{Ui.T(" conexões")}")
+        : source.Failures > 0 ? $"{source.Failures} falha(s)"
+        : source.Bytes > 0 ? (state == TransferState.Completed ? Ui.T("Concluída") : Ui.T("Inativa")) : Ui.T(source.State);
+}
+
+public sealed class ConnectionLine(ConnectionStats data, double rate, TransferState state)
+{
+    public string Number => data.Number.ToString("D2");
+    public string Host => data.Host;
+    public string Status => state == TransferState.Paused && data.Status != "Concluída" ? Ui.T("Pausada") : Ui.T(data.Status);
+    public string Speed => state == TransferState.Running && data.Status == "Baixando"
+        ? TransferRow.Bytes(rate) + "/s" : "—";
+    public string Average => data.Seconds > 0 ? TransferRow.Bytes(data.Traffic / data.Seconds) + "/s" : "—";
+    public string Traffic => TransferRow.Bytes(data.Traffic);
+    public double Percent => data.Length > 0 ? Math.Clamp(100d * data.Received / data.Length.Value, 0, 100)
+        : data.Status == "Concluída" ? 100 : 0;
+    public string Range => data.Length is > 0 ? $"Bytes {data.Start:N0} – {data.Start + data.Length - 1:N0}" : Ui.T("Fluxo único");
+    public string Progress => data.Length is > 0 ? $"{Percent:0.#}%" : TransferRow.Bytes(data.Received);
+}

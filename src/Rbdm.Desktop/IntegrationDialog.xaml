@@ -1,0 +1,32 @@
+<Window x:Class="Rbdm.Desktop.IntegrationDialog" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="{DynamicResource Ui.BrowserIntegration}" Width="590"
+        SizeToContent="Height" ResizeMode="NoResize" WindowStartupLocation="CenterOwner"
+        Background="White" Style="{StaticResource {x:Type Window}}">
+  <DockPanel Background="White" MaxHeight="{Binding Source={x:Static SystemParameters.WorkArea}, Path=Height}">
+    <Border DockPanel.Dock="Top" Background="White" Padding="24,20,24,4">
+      <StackPanel>
+        <TextBlock Text="{DynamicResource Ui.BrowserIntegration}" Foreground="{StaticResource Ink}" FontSize="21" FontWeight="SemiBold"/>
+        <TextBlock Text="{DynamicResource Ui.ChromeEdgeFirefoxAndOpera}" Foreground="{StaticResource Muted}" TextWrapping="Wrap" FontSize="13" Margin="0,5,0,0"/>
+      </StackPanel>
+    </Border>
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+    <StackPanel Margin="24,18,24,22">
+    <TextBlock Text="{DynamicResource Ui.1RegisterThisVersionOfTheBridgeInWindows}"
+               TextWrapping="Wrap" Margin="0,0,0,14"/>
+    <StackPanel Orientation="Horizontal">
+      <Button Content="{DynamicResource Ui.RepairIntegration}" Style="{StaticResource Primary}" Click="Register" Margin="0,0,8,0"/>
+      <Button Content="{DynamicResource Ui.OpenGuide}" Click="Guide" Margin="0,0,8,0"/>
+      <Button Content="{DynamicResource Ui.Unregister}" Click="Unregister"/>
+    </StackPanel>
+    <TextBlock x:Name="Result" AutomationProperties.LiveSetting="Polite" TextWrapping="Wrap" Margin="0,11,0,0"/>
+    <Separator Margin="0,16"/>
+    <TextBlock Text="{DynamicResource Ui.2LoadTheBrowserExtension}" FontWeight="SemiBold" FontSize="16"/>
+    <TextBlock TextWrapping="Wrap" Margin="0,10" Text="{DynamicResource Ui.ChromeEdgeAndOperaOpenChromeExtensionsEdgeExtensionsOrO}"/>
+    <Button Content="{DynamicResource Ui.OpenChromiumFolderAndCopyPath}" Foreground="{StaticResource Accent}" Click="OpenFolder" Tag="chromium" HorizontalAlignment="Left"/>
+    <TextBlock TextWrapping="Wrap" Margin="0,12,0,10" Text="{DynamicResource Ui.FirefoxLoadManifestJsonAsATemporaryExtensionInAboutDebu}"/>
+    <Button Content="{DynamicResource Ui.OpenFirefoxFolderAndCopyPath}" Foreground="{StaticResource Accent}" Click="OpenFolder" Tag="firefox" HorizontalAlignment="Left"/>
+    <TextBlock Text="{DynamicResource Ui.3TestTheConnectionInTheExtensionCheckAutomaticCaptureAn}" TextWrapping="Wrap" FontWeight="SemiBold" Margin="0,20,0,0"/>
+  </StackPanel>
+    </ScrollViewer>
+  </DockPanel>
+</Window>

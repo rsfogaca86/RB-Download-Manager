@@ -1,0 +1,41 @@
+using System.Buffers.Binary;
+using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+
+namespace Rbdm.Core;
+
+public sealed record BrowserCommand(string Command, string? Url = null, string? FileName = null, long? Size = null, VideoSelection? Video = null);
+public sealed record BrowserReply(bool Ok, string Message, VideoSelection[]? Formats = null, string? Title = null,
+    AudioTrack[]? Tracks = null);
+
+public static class BrowserWire
+{
+    private const int MaxMessage = 32768;
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    public static string PipeName { get; } = "rbdownloadmanager.v1." + Convert.ToHexString(SHA256.HashData(
+        Encoding.UTF8.GetBytes($"{Environment.UserDomainName}\\{Environment.UserName}:{Process.GetCurrentProcess().SessionId}")))[..24];
+
+    public static async Task<T> ReadAsync<T>(Stream stream, CancellationToken token)
+    {
+        var header = new byte[4];
+        await stream.ReadExactlyAsync(header, token);
+        var size = BinaryPrimitives.ReadInt32LittleEndian(header);
+        if (size is <= 0 or > MaxMessage)
+            throw new IOException("Tamanho inválido da mensagem.");
+        var bytes = new byte[size];
+        await stream.ReadExactlyAsync(bytes, token);
+        return JsonSerializer.Deserialize<T>(bytes, Json) ?? throw new IOException("Mensagem inválida.");
+    }
+
+    public static async Task WriteAsync<T>(Stream stream, T value, CancellationToken token)
+    {
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(value, Json);
+        var header = new byte[4];
+        BinaryPrimitives.WriteInt32LittleEndian(header, bytes.Length);
+        await stream.WriteAsync(header, token);
+        await stream.WriteAsync(bytes, token);
+        await stream.FlushAsync(token);
+    }
+}

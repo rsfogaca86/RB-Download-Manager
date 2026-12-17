@@ -1,0 +1,57 @@
+name: Release
+
+# Publica uma versão ao enviar uma tag vX.Y.Z (use scripts/nova-versao.ps1).
+# O ZIP universal e o .sha256 anexados aqui são o que o atualizador do RBDM baixa.
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - name: Conferir versão da tag
+        shell: pwsh
+        run: |
+          $version = ([xml](Get-Content -Raw Directory.Build.props)).Project.PropertyGroup.Version
+          if ("v$version" -ne $env:GITHUB_REF_NAME) { throw "A tag $env:GITHUB_REF_NAME não corresponde à versão $version em Directory.Build.props." }
+      - name: Testes
+        run: |
+          dotnet build RBDM.sln -c Release
+          dotnet run --project tests/Rbdm.Checks -c Release --no-build
+      - name: Instalar Inno Setup
+        run: choco install innosetup -y --no-progress
+      - name: Gerar pacote universal e instalador
+        shell: pwsh
+        run: |
+          ./scripts/publicar.ps1
+          if (-not (Test-Path dist/Entrega/RBDM-Setup-*.exe)) { throw 'Instalador não gerado.' }
+      - name: Publicar release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git fetch --force --depth 1 origin "+refs/tags/$($env:GITHUB_REF_NAME):refs/tags/$($env:GITHUB_REF_NAME)"
+          $version = $env:GITHUB_REF_NAME.TrimStart('v')
+          $assets = Get-ChildItem dist/Entrega -File | Where-Object Name -like "*$version*" | ForEach-Object FullName
+          $summary = git tag -l --format='%(contents)' $env:GITHUB_REF_NAME
+          @(
+            "## Baixar"
+            ""
+            "- **RBDM-Setup-$version.exe**: instalador para Windows 10 e 11 (recomendado)."
+            "- **RBDM-$version-win-x86-x64-autonomo.zip**: versão portátil, sem instalação."
+            ""
+            "Quem já usa o RBDM recebe o aviso no aplicativo e atualiza com um clique."
+            ""
+            "## Novidades"
+            ""
+            ($summary ? $summary : "RB Download Manager $env:GITHUB_REF_NAME")
+          ) | Set-Content -LiteralPath notas.md -Encoding utf8
+          gh release create $env:GITHUB_REF_NAME @assets --title "RBDM $env:GITHUB_REF_NAME" --notes-file notas.md --latest

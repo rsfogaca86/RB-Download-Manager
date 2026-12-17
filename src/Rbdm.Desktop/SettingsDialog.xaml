@@ -1,0 +1,52 @@
+<Window x:Class="Rbdm.Desktop.SettingsDialog" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="{DynamicResource Ui.Settings}" Width="610" SizeToContent="Height"
+ Style="{StaticResource {x:Type Window}}" ResizeMode="NoResize" Background="White" WindowStartupLocation="CenterOwner"
+ MaxHeight="{Binding Source={x:Static SystemParameters.WorkArea}, Path=Height}">
+ <Window.Resources>
+  <Style TargetType="ComboBox" BasedOn="{StaticResource {x:Type ComboBox}}">
+   <Setter Property="Height" Value="32"/><Setter Property="VerticalContentAlignment" Value="Center"/>
+   <Setter Property="Padding" Value="8,3"/><Setter Property="MinWidth" Value="78"/>
+  </Style>
+  <Style TargetType="CheckBox"><Setter Property="Margin" Value="0,10,0,0"/></Style>
+ </Window.Resources>
+ <DockPanel Background="White">
+  <Border DockPanel.Dock="Top" Background="White" Padding="24,20,24,4">
+   <TextBlock Text="{DynamicResource Ui.Settings}" Foreground="{StaticResource Ink}" FontWeight="SemiBold" FontSize="21"/>
+  </Border>
+  <Border DockPanel.Dock="Bottom" Background="{StaticResource Canvas}" Padding="24,14">
+   <DockPanel>
+    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+     <Button Content="{DynamicResource Ui.Cancel}" IsCancel="True" Margin="0,0,8,0"/>
+     <Button x:Name="Apply" Content="{DynamicResource Ui.Save}" Click="Save" IsDefault="True" Style="{StaticResource Primary}" MinWidth="100"/>
+    </StackPanel>
+    <Button HorizontalAlignment="Left" Content="{DynamicResource Ui.ResetToDefaults}" Click="Reset"/>
+   </DockPanel>
+  </Border>
+  <ScrollViewer VerticalScrollBarVisibility="Auto">
+   <StackPanel Margin="24,18,24,18">
+    <DockPanel><ComboBox x:Name="Locale" DockPanel.Dock="Right" Width="196">
+     <ComboBoxItem Tag="pt-BR" Content="Português (Brasil)"/><ComboBoxItem Tag="en" Content="English"/><ComboBoxItem Tag="es" Content="Español"/>
+    </ComboBox><Label Content="{DynamicResource Ui.AppLanguage}" Target="{Binding ElementName=Locale}" Padding="0,5"/></DockPanel>
+    <CheckBox x:Name="StartWithWindows" Content="{DynamicResource Ui.StartWithWindows}"/>
+    <CheckBox x:Name="Remember" Content="{DynamicResource Ui.RememberWindowPositionSizeAndMaximizedState}"/>
+    <CheckBox x:Name="Notify" Content="{DynamicResource Ui.NotifyMeWhenADownloadFinishes}"/>
+    <Separator Margin="0,16"/>
+    <Label Content="{DynamicResource Ui.DownloadFolder}" FontWeight="SemiBold" Padding="0,0,0,6" Target="{Binding ElementName=Folder}"/>
+    <DockPanel><Button DockPanel.Dock="Right" Content="{DynamicResource Ui.Change}" Click="Browse" Margin="8,0,0,0"/><TextBox x:Name="Folder"/></DockPanel>
+    <CheckBox x:Name="Categorize" Content="{DynamicResource Ui.OrganizeDocumentsVideosAndProgramsInSubfolders}"/>
+    <Separator Margin="0,16"/>
+    <DockPanel><ComboBox x:Name="Concurrent" DockPanel.Dock="Right"/><Label Content="{DynamicResource Ui.SimultaneousDownloads}" Padding="0,5" Target="{Binding ElementName=Concurrent}"/></DockPanel>
+    <DockPanel Margin="0,8,0,0"><ComboBox x:Name="Connections" DockPanel.Dock="Right"/><Label Content="{DynamicResource Ui.MaxSuggestedConnectionsPerFile}" Padding="0,5" Target="{Binding ElementName=Connections}"/></DockPanel>
+    <DockPanel Margin="0,8,0,0"><ComboBox x:Name="Speed" DockPanel.Dock="Right" Width="130"/><Label Content="{DynamicResource Ui.HttpSpeedLimit}" Padding="0,5" Target="{Binding ElementName=Speed}"/></DockPanel>
+    <CheckBox x:Name="Schedule" Content="{DynamicResource Ui.StartDownloadsOnlyDuringTheseHours}"/>
+    <StackPanel Orientation="Horizontal" Margin="0,10,0,0" IsEnabled="{Binding IsChecked,ElementName=Schedule}">
+     <Label Content="{DynamicResource Ui.From}" Target="{Binding ElementName=StartHour}" Padding="0,6,8,0"/><ComboBox x:Name="StartHour"/>
+     <Label Content="{DynamicResource Ui.To}" Target="{Binding ElementName=EndHour}" Padding="10,6,10,0"/><ComboBox x:Name="EndHour"/>
+    </StackPanel>
+    <TextBlock Foreground="{StaticResource Muted}" FontSize="13" TextWrapping="Wrap" Margin="0,8,0,0"
+      Text="{DynamicResource Ui.LocalTimeEveryDayKeepRbdmOpenOrInTheTrayActiveDownloads}"/>
+    <TextBlock x:Name="Error" Foreground="#A02618" TextWrapping="Wrap"/>
+   </StackPanel>
+  </ScrollViewer>
+ </DockPanel>
+</Window>

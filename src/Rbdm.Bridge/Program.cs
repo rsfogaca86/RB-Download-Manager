@@ -1,0 +1,98 @@
+using System.IO.Pipes;
+using System.Runtime.InteropServices;
+using Rbdm.Core;
+
+using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(55));
+var input = Console.OpenStandardInput();
+var output = Console.OpenStandardOutput();
+try
+{
+    var command = await BrowserWire.ReadAsync<BrowserCommand>(input, deadline.Token);
+    if (command is { Command: "formats", Url: not null })
+    {
+        BrowserReply result;
+        try { result = await YouTube.FormatsAsync(command.Url, deadline.Token); }
+        catch (Exception ex) { result = new(false, ex is IOException or ArgumentException ? ex.Message :
+            "Não foi possível consultar os formatos. Tente novamente."); }
+        await BrowserWire.WriteAsync(output, result, CancellationToken.None);
+        return;
+    }
+    using var client = new NamedPipeClientStream(".", BrowserWire.PipeName, PipeDirection.InOut,
+        PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+    try { await client.ConnectAsync(450, deadline.Token); }
+    catch (TimeoutException) when (command.Command is "ping" or "add" or "video")
+    {
+        DesktopLauncher.Start(command.Command != "ping");
+        await client.ConnectAsync(6500, deadline.Token);
+    }
+    if (command.Command == "video")
+        DesktopLauncher.GrantForeground(client);
+    await BrowserWire.WriteAsync(client, command, deadline.Token);
+    var reply = await BrowserWire.ReadAsync<BrowserReply>(client, deadline.Token);
+    await BrowserWire.WriteAsync(output, reply, deadline.Token);
+}
+catch (Exception ex)
+{
+    Console.Error.WriteLine($"RBDM Native Messaging: {ex.GetType().Name} (0x{ex.HResult:X8}).");
+    try
+    {
+        await BrowserWire.WriteAsync(output, new BrowserReply(false,
+            "Abra o RB Download Manager e confira a integração do navegador."), CancellationToken.None);
+    }
+    catch (IOException) { }
+}
+
+internal static class DesktopLauncher
+{
+    public static void GrantForeground(NamedPipeClientStream pipe)
+    {
+        // Windows can decline the handoff. The prompt also sets Topmost until input.
+        if (GetNamedPipeServerProcessId(pipe.SafePipeHandle, out var pid) && pid != 0 && pid != uint.MaxValue)
+            AllowSetForegroundWindow(pid);
+    }
+
+    [DllImport("kernel32.dll")]
+    private static extern bool GetNamedPipeServerProcessId(Microsoft.Win32.SafeHandles.SafePipeHandle pipe, out uint pid);
+
+    [DllImport("user32.dll")]
+    private static extern bool AllowSetForegroundWindow(uint pid);
+
+    public static void Start(bool background)
+    {
+        var app = Path.Combine(AppContext.BaseDirectory, "RBDM.exe");
+        var startup = new StartupInfo { Size = Marshal.SizeOf<StartupInfo>() };
+        // Native hosts can be placed in a browser job that is terminated when messaging ends.
+        const uint breakawayFromJob = 0x01000000;
+        if (!CreateProcess(app, background ? $"\"{app}\" --background" : null, IntPtr.Zero, IntPtr.Zero, false, breakawayFromJob, IntPtr.Zero,
+            AppContext.BaseDirectory, ref startup, out var process))
+            throw new IOException("Não foi possível iniciar o RBDM.");
+        CloseHandle(process.Process);
+        CloseHandle(process.Thread);
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CreateProcess(string application, string? commandLine, IntPtr processAttributes,
+        IntPtr threadAttributes, bool inheritHandles, uint flags, IntPtr environment, string currentDirectory,
+        ref StartupInfo startup, out ProcessInfo process);
+
+    [DllImport("kernel32.dll")]
+    private static extern bool CloseHandle(IntPtr handle);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct StartupInfo
+    {
+        public int Size;
+        public IntPtr Reserved, Desktop, Title;
+        public uint X, Y, Width, Height, Columns, Rows, Fill, Flags;
+        public ushort ShowWindow, ReservedSize;
+        public IntPtr ReservedBytes, Input, Output, Error;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ProcessInfo
+    {
+        public IntPtr Process, Thread;
+        public uint ProcessId, ThreadId;
+    }
+}

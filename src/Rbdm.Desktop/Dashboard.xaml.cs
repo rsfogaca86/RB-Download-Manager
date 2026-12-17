@@ -1,0 +1,486 @@
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Threading;
+using Rbdm.Core;
+using Forms = System.Windows.Forms;
+
+namespace Rbdm.Desktop;
+
+public partial class Dashboard : Window
+{
+    private readonly DownloadQueue queue;
+    private readonly ObservableCollection<TransferRow> visible = [];
+    private readonly Dictionary<Guid, TransferRow> rows = [];
+    private readonly CancellationTokenSource listenerStop = new();
+    private readonly Task listener;
+    private readonly DispatcherTimer timer;
+    private readonly Stopwatch clock = Stopwatch.StartNew();
+    private string filter = "all";
+    private string category = "any";
+    private bool closing;
+    private double lastPoint;
+    private readonly Queue<double> history = new(Enumerable.Repeat(0d, 51));
+
+    private readonly DispatcherTimer scheduleTimer = new() { Interval = TimeSpan.FromSeconds(5) };
+    private readonly WindowPreferences? preferences;
+
+    public Dashboard(DownloadQueue queue, string? stateFolder = null)
+    {
+        this.queue = queue;
+        InitializeComponent();
+        if (stateFolder != null)
+        {
+            preferences = new WindowPreferences(this, stateFolder,
+                () => (SpeedLimit.SelectedItem as ComboBoxItem)?.Tag as string, message => Notice.Text = message);
+            if (preferences.Speed is { } limit &&
+                SpeedLimit.Items.OfType<ComboBoxItem>().FirstOrDefault(item => Equals(item.Tag, limit)) is { } item)
+                SpeedLimit.SelectedItem = item;
+            SpeedLimit.SelectionChanged += (_, _) => preferences.Schedule();
+        }
+        VersionLabel.Text = $"{Ui.T("Versão")} {App.CurrentVersion}";
+        TransferList.ItemsSource = visible;
+        try { BrowserListener.DownloadsFolder(); }
+        catch (Exception ex) { Notice.Text = ex.Message; }
+        ApplyQueueSettings();
+        scheduleTimer.Tick += (_, _) => ApplyQueueSettings();
+        scheduleTimer.Start();
+        queue.Completed += NotifyCompletion;
+        listener = Task.Run(() => BrowserListener.ListenAsync(queue,
+            id => Dispatcher.InvokeAsync(() => OnBrowserRequest(id)), listenerStop.Token));
+        timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(600) };
+        timer.Tick += (_, _) => Refresh();
+        InputBindings.Add(new System.Windows.Input.KeyBinding(
+            new ActionCommand(() => AddDownload(this, new RoutedEventArgs())),
+            System.Windows.Input.Key.N, System.Windows.Input.ModifierKeys.Control));
+        SetFilter(Navigation.Children[0], new RoutedEventArgs());
+        SetCategory(Categories.Children[0], new RoutedEventArgs());
+        timer.Start();
+        if (stateFolder != null)
+        {
+            updater = new Updater(stateFolder);
+            updater.Found += ShowUpdate;
+            Closed += (_, _) => updater.Dispose();
+            updater.Start();
+        }
+    }
+
+    private readonly Updater? updater;
+    private CancellationTokenSource? updateCancel;
+
+    private void ShowUpdate(AppRelease release)
+    {
+        if (closing) return;
+        UpdateBanner.Visibility = Visibility.Visible;
+        UpdateTitle.Text = $"{Ui.T("Nova versão disponível")} · v{release.Version.ToString(3)}";
+        var automatic = Updater.PackageRoot != null;
+        UpdateStatus.Text = Ui.T(automatic ? "Baixa, instala e reabre o RBDM." : "Abra a página da versão para baixar.");
+        UpdateButton.Content = Ui.T(automatic ? "Atualizar agora" : "Ver versão");
+        UpdateButton.IsEnabled = true;
+        tray?.ShowBalloonTip(5000, Ui.T("Atualização do RBDM disponível"),
+            $"v{release.Version.ToString(3)} · {Ui.T("Abra o RBDM e clique em Atualizar agora.")}", Forms.ToolTipIcon.Info);
+    }
+
+    private async void ApplyUpdate(object sender, RoutedEventArgs e)
+    {
+        if (updater?.Available is not { } release || closing) return;
+        if (Updater.PackageRoot is null)
+        {
+            Process.Start(new ProcessStartInfo(release.PageUrl) { UseShellExecute = true });
+            return;
+        }
+        if (updateCancel != null) { updateCancel.Cancel(); return; }
+        var active = queue.Snapshot().Count(t => t.State is TransferState.Running or TransferState.Pausing);
+        if (active > 0 && MessageBox.Show(this,
+                Ui.T("Os downloads em andamento serão pausados e poderão ser retomados após a atualização. Continuar?"),
+                "RB Download Manager", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK)
+            return;
+        updateCancel = new CancellationTokenSource();
+        UpdateButton.Content = Ui.T("Cancelar");
+        var progress = new Progress<double>(value =>
+            UpdateStatus.Text = $"{Ui.T("Baixando atualização…")} {value:P0}");
+        UpdateStatus.Text = Ui.T("Baixando atualização…");
+        try
+        {
+            var installer = await updater.PrepareAsync(release, progress, updateCancel.Token);
+            UpdateStatus.Text = Ui.T("Instalando… o RBDM será reaberto.");
+            UpdateButton.IsEnabled = false;
+            Process.Start(installer);
+            await ExitAsync();
+        }
+        catch (OperationCanceledException)
+        {
+            UpdateStatus.Text = Ui.T("Atualização cancelada.");
+            UpdateButton.Content = Ui.T("Atualizar agora");
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception { NativeErrorCode: 1223 })
+        {
+            UpdateStatus.Text = Ui.T("A permissão de administrador foi negada.");
+            UpdateButton.Content = Ui.T("Atualizar agora");
+            UpdateButton.IsEnabled = true;
+        }
+        catch (Exception ex)
+        {
+            UpdateStatus.Text = $"{Ui.T("Falha na atualização.")} {ex.Message}";
+            UpdateButton.Content = Ui.T("Tentar novamente");
+            UpdateButton.IsEnabled = true;
+        }
+        finally
+        {
+            updateCancel?.Dispose();
+            updateCancel = null;
+        }
+    }
+
+    private static void SetMetric(Button button, string label, int count)
+    {
+        button.Content = label;
+        TextSearch.SetText(button, count.ToString());
+        System.Windows.Automation.AutomationProperties.SetName(button, $"{label} {count}");
+    }
+
+    private void Refresh()
+    {
+        var snapshot = queue.Snapshot().Where(item => !item.Pending).ToArray();
+        var ids = snapshot.Select(entry => entry.Id).ToHashSet();
+        foreach (var id in rows.Keys.Where(id => !ids.Contains(id)).ToArray())
+            rows.Remove(id);
+        foreach (var entry in snapshot)
+        {
+            if (!rows.TryGetValue(entry.Id, out var row))
+                rows[entry.Id] = row = new TransferRow(entry, clock.Elapsed.TotalSeconds);
+            if (row.Entry != entry || row.Sources.Length == 0)
+                row.Update(entry, clock.Elapsed.TotalSeconds);
+        }
+        SetMetric(ActiveMetric, Ui.T("Em andamento"), snapshot.Count(entry => IsTransferring(entry.State)));
+        SetMetric(DoneMetric, Ui.T("Concluídos"), snapshot.Count(entry => entry.State == TransferState.Completed));
+        SetMetric(PausedMetric, Ui.T("Pausados"), snapshot.Count(entry => entry.State == TransferState.Paused));
+        SetMetric(ErrorMetric, Ui.T("Falhas"), snapshot.Count(entry => entry.State == TransferState.Failed));
+        PauseGroup.IsEnabled = snapshot.Any(entry => entry.State is TransferState.Queued or TransferState.Running);
+        ResumeGroup.IsEnabled = snapshot.Any(entry => entry.State == TransferState.Paused);
+        SpeedMetric.Text = TransferRow.Bytes(rows.Values.Sum(row => row.BytesPerSecond)) + "/s";
+
+        var search = Search.Text.Trim();
+        var target = snapshot.Reverse().Select(entry => rows[entry.Id]).Where(row =>
+            FilterMatches(row.Entry.State) && (category == "any" || CategoryOf(row.Title) == category) && (row.Title.Contains(search, StringComparison.CurrentCultureIgnoreCase) ||
+                                               row.Origin.Contains(search, StringComparison.CurrentCultureIgnoreCase))).ToArray();
+        var shown = target.ToHashSet();
+        for (var i = visible.Count - 1; i >= 0; i--)
+            if (!shown.Contains(visible[i]))
+                visible.RemoveAt(i);
+        for (var i = 0; i < target.Length; i++)
+            if (i == visible.Count || visible[i] != target[i])
+                visible.Insert(i, target[i]);
+
+        Empty.Visibility = target.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        EmptyTitle.Text = rows.Count == 0 ? Ui.T("Nenhum download na fila") : Ui.T("Nenhuma transferência nesta seleção");
+        EmptyNote.Text = rows.Count == 0 ? Ui.T("Adicione um link para iniciar uma transferência.") : "";
+        CountLabel.Text = target.Length == 1 ? Ui.T("1 item") : $"{target.Length} {Ui.T("itens")}";
+        if (queue.StorageError is { } problem)
+            Notice.Text = "Falha de armazenamento. " + problem;
+        if (listener.IsFaulted && !closing)
+            Notice.Text = "A integração com o navegador não pôde ser iniciada. " + listener.Exception!.GetBaseException().Message;
+        if (clock.Elapsed.TotalSeconds - lastPoint >= 0.55)
+        {
+            lastPoint = clock.Elapsed.TotalSeconds;
+            history.Dequeue();
+            history.Enqueue(rows.Values.Sum(row => row.BytesPerSecond));
+            var peak = Math.Max(1, history.Max());
+            Trend.Visibility = history.Any(rate => rate > 0) ? Visibility.Visible : Visibility.Hidden;
+            Trend.Points = new PointCollection(history.Select((rate, i) => new Point(i * 3, 32 - 30 * rate / peak)));
+        }
+    }
+
+    private static bool IsTransferring(TransferState state) =>
+        state is TransferState.Running or TransferState.Queued or TransferState.Pausing;
+
+    private bool FilterMatches(TransferState state) => filter switch
+    {
+        "active" => IsTransferring(state),
+        "paused" => state == TransferState.Paused,
+        "failed" => state == TransferState.Failed,
+        "completed" => state == TransferState.Completed,
+        _ => true
+    };
+
+    private void SetFilter(object sender, RoutedEventArgs e)
+    {
+        var selected = (Button)sender;
+        filter = (string)selected.Tag;
+
+        foreach (Button button in Navigation.Children)
+        {
+            button.FontWeight = button == selected ? FontWeights.SemiBold : FontWeights.Normal;
+            button.Background = button == selected ? (Brush)FindResource("Mint") : Brushes.Transparent;
+            button.Foreground = (Brush)FindResource(button == selected ? "Accent" : "Ink");
+        }
+        Refresh();
+    }
+
+    private static string CategoryOf(string name) => Path.GetExtension(name).ToLowerInvariant() switch
+    {
+        ".iso" or ".img" or ".vhd" or ".vhdx" or ".dmg" => "disk",
+        ".zip" or ".7z" or ".rar" or ".tar" or ".gz" or ".xz" or ".bz2" => "archive",
+        ".exe" or ".msi" or ".msix" or ".apk" or ".appx" => "app",
+        ".mp3" or ".wav" or ".flac" or ".mp4" or ".mkv" or ".mov" or ".webm" or
+            ".png" or ".jpg" or ".jpeg" or ".webp" or ".gif" => "media",
+        ".pdf" or ".doc" or ".docx" or ".xlsx" or ".pptx" or ".txt" or ".csv" or ".epub" => "document",
+        _ => "other"
+    };
+
+    private void SetCategory(object sender, RoutedEventArgs e)
+    {
+        var selected = (Button)sender;
+        category = (string)selected.Tag;
+        foreach (Button button in Categories.Children)
+        {
+            button.FontWeight = button == selected ? FontWeights.SemiBold : FontWeights.Normal;
+            button.Background = button == selected ? (Brush)FindResource("Mint") : Brushes.Transparent;
+            button.Foreground = (Brush)FindResource(button == selected ? "Accent" : "Ink");
+        }
+        Refresh();
+    }
+
+    private void PauseGroupClick(object sender, RoutedEventArgs e) => RunAction(queue.PauseAll);
+    private void ResumeGroupClick(object sender, RoutedEventArgs e) => RunAction(queue.ResumeAll);
+
+    private void LimitChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (((ComboBox)sender).SelectedItem is ComboBoxItem { Tag: string value })
+            queue.SetLimit(long.Parse(value) * 1024 * 1024);
+    }
+
+    private void OpenDownloads(object sender, RoutedEventArgs e) => RunAction(() =>
+    {
+        var path = BrowserListener.DownloadsFolder();
+        Directory.CreateDirectory(path);
+        Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+    });
+
+    private void SearchChanged(object sender, TextChangedEventArgs e)
+    {
+        if (IsInitialized && timer is not null)
+            Refresh();
+    }
+
+    private async void AddDownload(object sender, RoutedEventArgs e)
+    {
+        var dialog = new NewDownload { Owner = this };
+        if (dialog.ShowDialog() != true)
+            return;
+        try
+        {
+            var request = dialog.Request!;
+            var id = dialog.Links.Length > 1
+                ? queue.AddBatch(dialog.Links, request.Folder, request.Connections, dialog.AutoFolder)[^1]
+                : await queue.AddAsync(request);
+            SelectDownload(id);
+            Notice.Text = "";
+        }
+        catch (Exception ex) { Notice.Text = ex.Message; }
+    }
+
+    private void PrimaryAction(object sender, RoutedEventArgs e) => Act(sender, entry =>
+    {
+        if (entry.State is TransferState.Running or TransferState.Queued)
+        {
+            queue.Pause(entry.Id);
+            return;
+        }
+        if (entry.State != TransferState.Completed)
+        {
+            queue.Resume(entry.Id);
+            return;
+        }
+        if (!File.Exists(entry.Output))
+            throw new IOException("O arquivo foi movido ou removido.");
+        Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{entry.Output}\"") { UseShellExecute = true });
+    });
+
+    private void Remove(object sender, RoutedEventArgs e) => Act(sender, entry =>
+    {
+        var dialog = new RemoveDialog(entry) { Owner = this };
+        if (dialog.ShowDialog() != true)
+            return;
+        queue.Remove(entry.Id, dialog.DeleteFile ? Recycle : null);
+    });
+
+    private void Act(object sender, Action<Transfer> action)
+    {
+        if (sender is not FrameworkElement { DataContext: TransferRow row })
+            return;
+        RunAction(() => action(row.Entry));
+    }
+
+    private static void Recycle(string path)
+    {
+        Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(path,
+            Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs,
+            Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin,
+            Microsoft.VisualBasic.FileIO.UICancelOption.ThrowException);
+    }
+
+    private void RunAction(Action action)
+    {
+        try { action(); Notice.Text = ""; Refresh(); }
+        catch (Exception ex) { Notice.Text = ex.Message; }
+    }
+
+    private void ApplyQueueSettings()
+    {
+        var options = UserSettings.Current;
+        queue.Configure(options.Concurrent, options.AllowStart);
+    }
+
+    private void NotifyCompletion(string name)
+    {
+        if (!UserSettings.Current.Notify || closing) return;
+        Dispatcher.InvokeAsync(() =>
+        {
+            if (!closing) tray?.ShowBalloonTip(3500, Ui.T("Download concluído"), name, Forms.ToolTipIcon.Info);
+        });
+    }
+
+    private void ShowSettings(object sender, RoutedEventArgs e)
+    {
+        var settings = new SettingsDialog(SpeedLimit.SelectedIndex) { Owner = this };
+        if (settings.ShowDialog() != true) return;
+        SpeedLimit.SelectedIndex = settings.SpeedIndex;
+        preferences?.Save();
+        ApplyQueueSettings();
+        VersionLabel.Text = $"{Ui.T("Versão")} {App.CurrentVersion}";
+        if (tray?.ContextMenuStrip is { } menu)
+        {
+            menu.Items[0].Text = Ui.T("Abrir");
+            menu.Items[1].Text = Ui.T("Sair");
+        }
+        foreach (var row in rows.Values) row.Update(row.Entry, clock.Elapsed.TotalSeconds);
+        Refresh();
+    }
+
+    private void ShowIntegration(object sender, RoutedEventArgs e)
+    {
+        new IntegrationDialog { Owner = this }.ShowDialog();
+    }
+
+    private Forms.NotifyIcon? tray;
+    private bool trayHintShown;
+
+    internal void CreateTrayIcon()
+    {
+        var menu = new Forms.ContextMenuStrip();
+        menu.Items.Add(Ui.T("Abrir"), null, (_, _) => RestoreWindow());
+        menu.Items.Add(Ui.T("Sair"), null, async (_, _) => await ExitAsync());
+        // Read the branded frame for the current taskbar size, including when hosted by dotnet.
+        var resource = new Uri("pack://application:,,,/RBDM;component/Rbdm.ico");
+        using var stream = Application.GetResourceStream(resource).Stream;
+        var icon = new System.Drawing.Icon(stream, Forms.SystemInformation.SmallIconSize);
+        tray = new Forms.NotifyIcon
+        {
+            Text = $"RB Download Manager · v{App.CurrentVersion}",
+            Icon = icon,
+            ContextMenuStrip = menu,
+            Visible = true
+        };
+        tray.MouseDoubleClick += (_, e) =>
+        {
+            if (e.Button == Forms.MouseButtons.Left) RestoreWindow();
+        };
+        tray.BalloonTipClicked += (_, _) => RestoreWindow();
+        Closed += (_, _) =>
+        {
+            tray.Visible = false;
+            tray.Dispose();
+            menu.Dispose();
+            icon.Dispose();
+        };
+    }
+
+    private void SelectDownload(Guid id)
+    {
+        Search.Clear();
+        SetFilter(Navigation.Children[0], new RoutedEventArgs());
+        SetCategory(Categories.Children[0], new RoutedEventArgs());
+        if (rows.TryGetValue(id, out var row))
+        {
+            TransferList.SelectedItem = row;
+            TransferList.ScrollIntoView(row);
+        }
+    }
+
+    private void OnBrowserRequest(Guid? id)
+    {
+        if (closing) return;
+        if (id == null) { RestoreWindow(); return; }
+        if (queue.Snapshot().FirstOrDefault(t => t.Id == id) is not { } entry) return;
+        var dialog = new CaptureDialog(queue, entry);
+        dialog.Closed += (_, _) =>
+        {
+            if (dialog.Accepted && IsVisible && !closing) SelectDownload(entry.Id);
+        };
+        dialog.Show();
+        dialog.Activate();
+    }
+
+    private void RestoreWindow()
+    {
+        if (closing) return;
+        Refresh();
+        timer.Start();
+        if (!IsVisible) Show();
+        if (WindowState == WindowState.Minimized)
+            WindowState = preferences?.VisibleState ?? WindowState.Normal;
+        Activate();
+        foreach (Window dialog in OwnedWindows)
+            if (dialog.IsVisible) dialog.Activate();
+    }
+
+    private void OnClosing(object? sender, CancelEventArgs e)
+    {
+        e.Cancel = true;
+        if (closing || tray is null) return;
+        preferences?.Save();
+        timer.Stop();
+        Hide();
+        if (!trayHintShown)
+        {
+            trayHintShown = true;
+            tray.ShowBalloonTip(3500, Ui.T("RBDM em segundo plano"),
+                Ui.T("Os downloads continuam. Clique com o botão direito no ícone para abrir ou sair."), Forms.ToolTipIcon.Info);
+        }
+    }
+
+    private async Task ExitAsync()
+    {
+        if (closing)
+            return;
+        closing = true;
+        scheduleTimer.Stop();
+        queue.Completed -= NotifyCompletion;
+        preferences?.Save();
+        if (tray?.ContextMenuStrip is { } menu) menu.Enabled = false;
+        timer.Stop();
+        IsEnabled = false;
+        Notice.Text = "Salvando a fila e pausando as transferências…";
+        await listenerStop.CancelAsync();
+        try { await listener; }
+        catch (Exception) { }
+        foreach (var capture in Application.Current.Windows.OfType<CaptureDialog>().ToArray())
+            capture.StopForExit();
+        await queue.DisposeAsync();
+        listenerStop.Dispose();
+        Closing -= OnClosing;
+        Application.Current.Shutdown();
+    }
+
+    private sealed class ActionCommand(Action execute) : System.Windows.Input.ICommand
+    {
+        public event EventHandler? CanExecuteChanged { add { } remove { } }
+        public bool CanExecute(object? parameter) => true;
+        public void Execute(object? parameter) => execute();
+    }
+}

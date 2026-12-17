@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Instalação do RB Download Manager</title>
+  <style>
+    body { background: #f1f5f4; color: #142a27; font: 16px/1.55 "Segoe UI", sans-serif; margin: 0; }
+    main { max-width: 780px; margin: 0 auto; padding: 30px 20px 54px; }
+    article { background: white; border: 1px solid #dce7e3; border-radius: 14px; padding: 22px 26px; margin: 18px 0; }
+    h1 { font-size: clamp(28px, 6vw, 42px); margin: 0 0 8px; }
+    h2 { font-size: 22px; margin-top: 0; }
+    a { color: #065b44; }
+    code { background: #e2f7ee; padding: 1px 4px; border-radius: 4px; overflow-wrap: anywhere; }
+    li + li { margin-top: 8px; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>RB Download Manager</h1>
+  <p>Instalação local para Windows e integração com navegadores.</p>
+  <article>
+    <h2>Configurações</h2>
+    <p>Na barra lateral, escolha idioma, pasta, organização automática, avisos, memória da janela, conexões, velocidade e downloads simultâneos. Clique em Salvar. O horário diário restringe novos inícios enquanto o aplicativo estiver aberto ou na bandeja. Transferências em curso continuam.</p>
+  </article>
+  <article>
+    <h2>Preparar o RBDM</h2>
+    <ol>
+      <li>Extraia toda a pasta do ZIP. Mantenha <code>RBDM.exe</code>, a ponte e as extensões na mesma estrutura.</li>
+      <li>Abra <code>RBDM.exe</code> na raiz da pasta extraída. No pacote universal, o aplicativo escolhe x86 ou x64 conforme o Windows. Mantenha a pasta <code>app</code> no lugar. Se o pacote foi gerado com dependência do runtime, instale o .NET Desktop Runtime 10 na arquitetura do pacote.
+        <a href="https://dotnet.microsoft.com/download/dotnet/10.0">Baixar o runtime</a></li>
+      <li>No aplicativo, clique em <strong>Navegadores</strong> e depois em <strong>Reparar integração</strong>. Se mover esta pasta, registre a ponte novamente.</li>
+    </ol>
+  </article>
+  <article>
+    <h2>Manter os downloads em segundo plano</h2>
+    <p>O <strong>X</strong> oculta a janela e deixa os downloads ativos. Procure o ícone do RBDM perto do relógio ou na seta de ícones ocultos. Dê dois cliques para voltar ou clique com o botão direito e escolha <strong>Abrir</strong> ou <strong>Sair</strong>. Sair pausa as transferências e salva a fila.</p>
+  </article>
+  <article>
+    <h2>Carregar a extensão</h2>
+    <ul>
+      <li><strong>Chrome:</strong> abra <code>chrome://extensions</code>, ative o modo desenvolvedor e carregue a pasta <code>extensions/chromium</code>.</li>
+      <li><strong>Edge:</strong> abra <code>edge://extensions</code>, ative o modo desenvolvedor e carregue a pasta <code>extensions/chromium</code>.</li>
+      <li><strong>Opera:</strong> abra <code>opera://extensions</code>, ative o modo desenvolvedor e carregue a pasta <code>extensions/chromium</code>.</li>
+      <li><strong>Firefox:</strong> abra <code>about:debugging#/runtime/this-firefox</code>, escolha <strong>Carregar extensão temporária</strong> e selecione <code>extensions/firefox/manifest.json</code>. Após fechar o Firefox, carregue-a de novo. Para instalação permanente, use um pacote assinado pela Mozilla.</li>
+    </ul>
+    <p>No ícone da extensão, clique em <strong>Testar conexão</strong>. Se a conexão falhar, abra o aplicativo, confirme o registro e recarregue a extensão. Em atualizações, carregue a pasta de extensão da nova versão e confira se o painel exibe o seletor de tamanho mínimo. Se o navegador mantiver a pasta anterior, remova apenas a extensão RBDM antiga e carregue a nova.</p>
+  </article>
+  <article>
+    <h2>Confirmar e salvar</h2>
+    <p>O download começa em segundo plano. Confira a URL, o tamanho, o nome e a pasta. Clique em <strong>Confirmar e salvar</strong> para receber o arquivo. Cancelar ou fechar essa janela descarta os dados temporários, mesmo após 100%.</p>
+    <p>A pasta <strong>Downloads / RBDM Downloads</strong> reúne <strong>Documentos</strong>, <strong>Videos</strong> e <strong>Programas</strong>. ZIP, ISO e demais formatos sem categoria ficam em Programas. Você pode escolher outro destino.</p>
+  </article>
+  <article>
+    <h2>Vídeos do YouTube</h2>
+    <p>Use vídeos que você tem autorização para baixar. Em outro computador, instale <a href="https://nodejs.org/">Node.js 22 ou superior</a>, <a href="https://ffmpeg.org/download.html">FFmpeg e FFprobe</a> no PATH. Execute <code>.\instalar-video.ps1</code> pelo PowerShell na pasta do pacote. O script verifica e instala o <a href="https://github.com/yt-dlp/yt-dlp">yt-dlp</a> na sua conta.</p>
+    <p>Carregue a extensão 0.5.0, permita acesso ao YouTube e atualize a página do vídeo. Clique na seta verde no player, selecione o <strong>Idioma do áudio</strong>, escolha a resolução e confirme o destino. A preferência inicial é português do Brasil, depois outras faixas em português e o áudio original identificado. Tamanhos são estimativas. O recurso usa links públicos, sem cookies, e não oferece transmissões ao vivo ou conteúdo com DRM.</p>
+  </article>
+  <article>
+    <h2>Enviar downloads</h2>
+    <p>Clique com o botão direito em um link e escolha <strong>Baixar com RB Download Manager</strong>. Também é possível colar um link direto no painel da extensão. O destino sugerido depende do tipo de arquivo.</p>
+    <p>A captura automática começa ligada, sem mínimo, e respeita configurações salvas. Confira essas opções no painel da extensão. Cole um link direto na barra de endereços e pressione Enter. Quando o navegador iniciar um download elegível, o RBDM abrirá uma janela para confirmar a transferência. O navegador poderá mostrar sua cópia como cancelada. Se aparecer uma prévia ou uma página, envie o link direto pelo painel da extensão. A extensão tenta transferir downloads HTTP ou HTTPS com tamanho conhecido e que o navegador classifica como seguros. Se o servidor recusar a verificação inicial, os tamanhos divergirem ou a ponte falhar, a extensão solicita a retomada no navegador. Depois do aceite, o RBDM gerencia a transferência. Links privados que exigem cookies devem continuar pelo navegador.</p>
+    <p>Para combinar múltiplas fontes, adicione a URL principal no aplicativo e informe os espelhos e o SHA-256 publicado para o arquivo.</p>
+    <p>Para desligar a integração, remova o registro pelo aplicativo e desative a extensão no navegador.</p>
+  </article>
+</main>
+</body>
+</html>

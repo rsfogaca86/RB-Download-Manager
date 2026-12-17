@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RB Download Manager</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header><img src="icon.png" alt="" width="36" height="36"><h1>RB Download Manager</h1></header>
+  <form id="send">
+    <label for="url">Link direto do arquivo</label>
+    <input id="url" type="url" placeholder="https://…" required>
+    <button type="submit">Enviar ao RBDM</button>
+  </form>
+  <label class="setting"><input id="automatic" type="checkbox"> Capturar downloads automaticamente</label>
+  <label for="minimum">Tamanho mínimo</label>
+  <select id="minimum">
+    <option value="0">Todos com tamanho conhecido</option>
+    <option value="1">1 MiB</option>
+    <option value="8">8 MiB</option>
+    <option value="50">50 MiB</option>
+    <option value="100">100 MiB</option>
+  </select>
+  <button id="check" class="secondary" type="button">Testar conexão</button>
+  <p id="status" role="status" aria-live="polite"></p>
+  <script src="popup.js"></script>
+</body>
+</html>

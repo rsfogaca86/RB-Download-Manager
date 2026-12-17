@@ -1,0 +1,23 @@
+{
+  "manifest_version": 3,
+  "name": "RB Download Manager",
+  "version": "0.5.0",
+  "description": "Envie downloads HTTP e HTTPS para o RBDM no Windows.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "rbdm@rbdownloadmanager.local",
+      "strict_min_version": "140.0",
+      "data_collection_permissions": { "required": ["none"] }
+    }
+  },
+  "permissions": ["contextMenus", "downloads", "nativeMessaging", "storage"],
+  "incognito": "not_allowed",
+  "content_scripts": [{
+    "matches": ["https://www.youtube.com/*", "https://m.youtube.com/*"],
+    "js": ["youtube.js"],
+    "run_at": "document_idle"
+  }],
+  "background": { "scripts": ["background.js"] },
+  "action": { "default_popup": "popup.html", "default_icon": "icon.png" },
+  "icons": { "128": "icon.png" }
+}

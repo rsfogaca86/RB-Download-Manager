@@ -1,0 +1,279 @@
+using System.Diagnostics;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+namespace Rbdm.Core;
+
+public sealed record AudioTrack(string Language, bool Original, string Id, string Ext, long? Bytes);
+
+public sealed record VideoSelection(int Height, int Width, int Fps, string Format, string Ext, long? Bytes,
+    string? Language = null, long? VideoBytes = null, string? VideoExt = null)
+{
+    public void Validate()
+    {
+        if (Language != null && !Regex.IsMatch(Language, @"\A[a-zA-Z0-9-]{1,35}\z"))
+            throw new ArgumentException("Idioma de áudio inválido.");
+        if (Height is < 1 or > 16384 || Width is < 1 or > 16384 || Fps is < 0 or > 1000 ||
+            Ext is not ("mp4" or "webm" or "mkv") || Format is null ||
+            !Regex.IsMatch(Format, @"\A[0-9]{1,6}(?:-[0-9]{1,3})?(?:\+[0-9]{1,6}(?:-[0-9]{1,3})?)?\z"))
+            throw new ArgumentException("Formato de vídeo inválido.");
+    }
+}
+
+public static class YouTube
+{
+    public static string Canonical(string value)
+    {
+        var uri = new Uri(DownloadRequest.ValidateUrl(value));
+        if (uri.Scheme != "https" || !uri.IsDefaultPort ||
+            uri.Host is not ("www.youtube.com" or "youtube.com" or "m.youtube.com" or "youtu.be"))
+            throw new ArgumentException("Link do YouTube inválido.");
+        var id = uri.Host == "youtu.be" ? uri.AbsolutePath.Trim('/') :
+            uri.AbsolutePath == "/watch" ? uri.Query.TrimStart('?').Split('&').FirstOrDefault(k => k.StartsWith("v="))?[2..] :
+            uri.AbsolutePath.StartsWith("/shorts/") ? uri.AbsolutePath[8..] : null;
+        if (id == null || !Regex.IsMatch(id, @"\A[A-Za-z0-9_-]{11}\z"))
+            throw new ArgumentException("Abra a página de um vídeo do YouTube.");
+        return "https://www.youtube.com/watch?v=" + id;
+    }
+
+    private static string? Tool(string file) =>
+        new[] { Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RBDM", "tools") }
+            .Concat((Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator))
+            .Where(Path.IsPathFullyQualified).Select(dir => Path.Combine(dir, file)).FirstOrDefault(File.Exists);
+
+    private static async Task RunAsync(string url, string[] options, Action<string> line, CancellationToken token)
+    {
+        var exe = Tool("yt-dlp.exe") ?? throw new IOException("Execute instalar-video.ps1 na pasta do RBDM.");
+        var ffmpeg = Tool("ffmpeg.exe") ?? throw new IOException("Instale o FFmpeg e reabra o navegador e o RBDM.");
+        var node = Tool("node.exe") ?? throw new IOException("Instale Node.js 22 ou superior e reabra o navegador e o RBDM.");
+        var start = new ProcessStartInfo(exe) {
+            CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
+        };
+        foreach (var arg in new[] { "--ignore-config", "--no-plugin-dirs", "--no-playlist", "--no-cache-dir",
+            "--encoding", "utf-8", "--js-runtimes", "node:" + node, "--ffmpeg-location", ffmpeg,
+            "--socket-timeout", "12", "--extractor-retries", "1", "--no-warnings" }.Concat(options))
+            start.ArgumentList.Add(arg);
+        start.ArgumentList.Add("--");
+        start.ArgumentList.Add(Canonical(url));
+        using var process = Process.Start(start) ?? throw new IOException("Não foi possível iniciar o yt-dlp.");
+        try
+        {
+            var errors = process.StandardError.ReadToEndAsync(token);
+            while (await process.StandardOutput.ReadLineAsync(token) is { } text) line(text);
+            await process.WaitForExitAsync(token);
+            var detail = await errors;
+            if (process.ExitCode != 0)
+                throw new IOException(detail.Contains("format is not available", StringComparison.OrdinalIgnoreCase)
+                    ? "A resolução expirou. Consulte os formatos novamente."
+                    : "Vídeo indisponível. Verifique a conexão ou tente outro vídeo público.");
+        }
+        finally
+        {
+            if (!process.HasExited)
+            {
+                try { process.Kill(entireProcessTree: true); }
+                catch (InvalidOperationException) { }
+                await process.WaitForExitAsync();
+            }
+        }
+    }
+
+    public static async Task<BrowserReply> FormatsAsync(string url, CancellationToken token)
+    {
+        string json = "";
+        await RunAsync(url, ["--dump-single-json", "--skip-download"], line => json = line, token);
+        using var data = JsonDocument.Parse(json);
+        return ReadFormats(data.RootElement);
+    }
+
+    public static BrowserReply ReadFormats(JsonElement info)
+    {
+        if (info.TryGetProperty("is_live", out var live) && live.ValueKind == JsonValueKind.True)
+            return new(false, "Aguarde o fim da transmissão ao vivo.");
+        static string Text(JsonElement e, string field) => e.TryGetProperty(field, out var v) ? v.ToString() : "";
+        static long Number(JsonElement e, string field) =>
+            e.TryGetProperty(field, out var v) && v.ValueKind == JsonValueKind.Number ? (long)Math.Round(v.GetDouble()) : 0;
+        static long Size(JsonElement e) => Number(e, "filesize") is > 0 and var size ? size : Number(e, "filesize_approx");
+        var all = info.GetProperty("formats").EnumerateArray().Where(f =>
+            Text(f, "has_drm") is "" or "False" && Regex.IsMatch(Text(f, "format_id"), @"^[0-9]{1,6}(-[0-9]{1,3})?$")
+            && Text(f, "protocol") is "https" or "m3u8_native").ToArray();
+        var audio = all.Where(f => Text(f, "vcodec") == "none" && Text(f,"acodec") is not ("" or "none")).ToArray();
+        static string Language(JsonElement f) =>
+            Regex.IsMatch(Text(f, "language"), @"\A[a-zA-Z0-9-]{1,35}\z") ? Text(f, "language") : "und";
+        static bool Original(JsonElement f) => Regex.IsMatch(Text(f, "format_note"), @"\boriginal\b", RegexOptions.IgnoreCase);
+        static int Rank(string language) => language.ToLowerInvariant() switch
+        {
+            "pt-br" => 0, "pt" => 1, var l when l.StartsWith("pt-") => 2, _ => 3
+        };
+        var tracks = audio.GroupBy(a => (Language(a), Text(a,"ext")))
+            .Select(group => group.OrderByDescending(a => Text(a,"protocol") == "https")
+                .ThenByDescending(Original).ThenByDescending(a => Number(a,"audio_channels") == 2)
+                .ThenByDescending(a => Number(a,"abr")).First())
+            .OrderBy(a => Rank(Language(a))).ThenByDescending(Original)
+            .ThenByDescending(a => Number(a,"language_preference"))
+            .Select(a => new AudioTrack(Language(a), Original(a), Text(a,"format_id"), Text(a,"ext"),
+                Size(a) > 0 ? Size(a) : null)).ToArray();
+        var choices = new List<VideoSelection>();
+        foreach (var group in all.Where(f => Number(f, "height") > 0 && Number(f,"width") > 0 &&
+                     Text(f, "vcodec") is not ("" or "none")).GroupBy(f => Number(f, "height")).OrderByDescending(g => g.Key))
+        {
+            var video = group.OrderByDescending(f => tracks.Length > 0 && Text(f,"acodec") is ("" or "none"))
+                .ThenByDescending(f => Text(f,"protocol") == "https")
+                .ThenByDescending(f => Number(f,"fps")).ThenByDescending(f => Text(f, "vcodec").StartsWith("avc"))
+                .ThenByDescending(f => Number(f,"tbr")).First();
+            var fmt = Text(video, "format_id");
+            var ext = Text(video, "ext") == "mp4" ? "mp4" : "webm";
+            var videoExt = ext;
+            long? videoBytes = Size(video) > 0 ? Size(video) : null;
+            long? size = videoBytes;
+            var language = Language(video);
+            if (Text(video, "acodec") is "" or "none")
+            {
+                if (tracks.Length == 0) continue;
+                var target = ext == "mp4" ? "m4a" : "webm";
+                language = tracks[0].Language;
+                var track = tracks.Where(t => t.Language == language).OrderByDescending(t => t.Ext == target).First();
+                fmt += "+" + track.Id;
+                if (track.Ext != target) ext = "mkv";
+                size += track.Bytes;
+            }
+            choices.Add(new((int)group.Key, (int)Number(video,"width"), (int)Number(video,"fps"),
+                fmt, ext, size, language, videoBytes, videoExt));
+        }
+        return choices.Count == 0 ? new(false, "Nenhuma resolução pública disponível.") :
+            new(true, "Escolha a resolução.", choices.Take(40).ToArray(), Text(info, "title"), tracks);
+    }
+
+    private static async Task MergeAsync(string video, string audio, string output, CancellationToken token)
+    {
+        var start = new ProcessStartInfo(Tool("ffmpeg.exe") ?? throw new IOException("FFmpeg indisponível."))
+        {
+            UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true
+        };
+        foreach (var arg in new[] { "-nostdin", "-loglevel", "error", "-y", "-i", video, "-i", audio,
+            "-map", "0:v:0", "-map", "1:a:0", "-c", "copy", output })
+            start.ArgumentList.Add(arg);
+        using var process = Process.Start(start) ?? throw new IOException("Falha ao combinar as faixas.");
+        try
+        {
+            var errors = process.StandardError.ReadToEndAsync(token);
+            await process.WaitForExitAsync(token);
+            await errors;
+            if (process.ExitCode != 0) throw new IOException("Não foi possível combinar as faixas.");
+        }
+        finally
+        {
+            if (!process.HasExited)
+            {
+                try { process.Kill(entireProcessTree: true); }
+                catch (InvalidOperationException) { }
+                await process.WaitForExitAsync();
+            }
+        }
+    }
+
+    internal static async Task DownloadAsync(DownloadRequest request, string assembled, SourceMeter source,
+        ConnectionMeter[] connections, Action<string,long?,long> report, CancellationToken token)
+    {
+        var selection = request.Video!;
+        selection.Validate();
+        var root = Path.GetDirectoryName(assembled)!;
+        var output = Path.Combine(root, "video");
+        var gate = new object();
+        long total = 0;
+        var ids = selection.Format.Split('+');
+        var parallel = connections.Length > 1;
+        source.State = "Baixando";
+
+        async Task FetchAsync(int index, string format, string stem, long? length, bool combined,
+            int fragments, CancellationToken ct)
+        {
+            var args = new List<string> { "--newline", "--quiet", "--progress", "--progress-template",
+                "download:RBDM|%(info.format_id)s|%(progress.downloaded_bytes)s", "--progress-delta", "0.4",
+                "--concurrent-fragments", fragments.ToString(), "--abort-on-unavailable-fragments",
+                "-f", format, "-o", stem.Replace("%","%%") + ".%(ext)s" };
+            if (combined) args.AddRange(["--merge-output-format", selection.Ext, "--remux-video", selection.Ext]);
+            var counts = new Dictionary<string,long>();
+            var connection = connections[index];
+            var status = "Falha";
+            source.Start();
+            connection.Start(source.Host, 0, length);
+            try
+            {
+                await RunAsync(request.Url, args.ToArray(), line =>
+                {
+                    var parts = line.Split('|');
+                    if (parts.Length != 3 || parts[0] != "RBDM" || !long.TryParse(parts[2], out var bytes)) return;
+                    var delta = bytes - counts.GetValueOrDefault(parts[1]);
+                    if (delta <= 0) return;
+                    counts[parts[1]] = bytes;
+                    source.Add(delta);
+                    connection.Add(delta);
+                    lock (gate)
+                    {
+                        total += delta;
+                        report(request.FileName!, selection.Bytes, total);
+                    }
+                }, ct);
+                status = "Concluída";
+            }
+            finally { source.Stop(); connection.Stop(ct.IsCancellationRequested ? "Pausada" : status); }
+        }
+
+        async Task AccelerateAsync()
+        {
+            if (ids.Length == 1)
+            {
+                await FetchAsync(0, selection.Format, output, selection.Bytes, true, Math.Min(4, connections.Length), token);
+                return;
+            }
+            var fragments = Math.Clamp(connections.Length / 2, 1, 4);
+            var picture = Path.Combine(root, "parallel-picture");
+            var sound = Path.Combine(root, "parallel-sound");
+            using var pair = CancellationTokenSource.CreateLinkedTokenSource(token);
+            async Task TrackAsync(int index, string stem, long? size)
+            {
+                try { await FetchAsync(index, ids[index], stem, size, false, fragments, pair.Token); }
+                catch { await pair.CancelAsync(); throw; }
+            }
+            await Task.WhenAll(TrackAsync(0, picture, selection.VideoBytes),
+                TrackAsync(1, sound, selection.Bytes - selection.VideoBytes));
+            static string Locate(string stem) => new[] { ".mp4", ".webm", ".m4a", ".mkv", ".opus" }
+                .Select(ext => stem + ext).FirstOrDefault(File.Exists) ?? throw new IOException("Faixa incompleta.");
+            token.ThrowIfCancellationRequested();
+            source.State = "Combinando áudio e vídeo";
+            await MergeAsync(Locate(picture), Locate(sound), output + "." + selection.Ext, token);
+        }
+
+        var path = output + "." + selection.Ext;
+        try
+        {
+            if (parallel)
+            {
+                try
+                {
+                    await AccelerateAsync();
+                    if (!File.Exists(path) || new FileInfo(path).Length == 0) throw new IOException("Vídeo incompleto.");
+                }
+                catch (Exception ex) when (!token.IsCancellationRequested &&
+                    ex is IOException or OperationCanceledException or System.ComponentModel.Win32Exception)
+                {
+                    parallel = false;
+                    source.State = "Tentando em modo tradicional";
+                    total = 0;
+                    report(request.FileName!, selection.Bytes, 0);
+                    File.Delete(path);
+                }
+            }
+            if (!parallel)
+                await FetchAsync(0, selection.Format, output, selection.Bytes, true, 1, token);
+            token.ThrowIfCancellationRequested();
+            if (!File.Exists(path) || new FileInfo(path).Length == 0) throw new IOException("Arquivo de vídeo incompleto.");
+            File.Move(path, assembled, true);
+            source.State = "Concluído";
+        }
+        catch { source.State = token.IsCancellationRequested ? "Pausado" : "Falha"; throw; }
+    }
+}

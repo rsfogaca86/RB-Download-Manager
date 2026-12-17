@@ -1,0 +1,73 @@
+﻿param(
+    [ValidateSet('universal', 'win-x64', 'win-x86', 'win-arm64')]
+    [string]$Architecture = 'universal',
+    [switch]$FrameworkDependent,
+    [string]$Dotnet = 'dotnet',
+    [string]$Iscc
+)
+
+$ErrorActionPreference = 'Stop'
+$project = Split-Path $PSScriptRoot
+$mode = if ($FrameworkDependent) { 'portatil' } else { 'autonomo' }
+$base = Join-Path $project 'dist'
+$version = ([xml](Get-Content -Raw -LiteralPath (Join-Path $project 'Directory.Build.props'))).Project.PropertyGroup.Version
+if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Versão inválida no projeto.' }
+$universal = $Architecture -eq 'universal'
+$target = if ($universal) { 'win-x86-x64' } else { $Architecture }
+$packageName = "RBDM-$version-$target-$mode"
+$package = Join-Path $base $packageName
+$contained = (-not $FrameworkDependent.IsPresent).ToString().ToLowerInvariant()
+
+$rids = if ($universal) { 'win-x86', 'win-x64' } else { $Architecture }
+foreach ($rid in $rids) {
+    $dest = if ($universal) { Join-Path $package ("app/" + $rid.Substring(4)) } else { $package }
+    foreach ($component in 'Rbdm.Desktop', 'Rbdm.Bridge') {
+        $source = Join-Path $project "src/$component/$component.csproj"
+        & $Dotnet publish $source -c Release -r $rid --self-contained $contained -p:DebugType=None -o $dest
+        if ($LASTEXITCODE -ne 0) { throw "Falha ao publicar $component ($rid)." }
+    }
+}
+if ($universal) {
+    $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework/v4.0.30319/csc.exe'
+    $icon = Join-Path $project 'src/Rbdm.Desktop/Rbdm.ico'
+    $metadata = Join-Path $base 'LauncherVersion.cs'
+    ('[assembly: System.Reflection.AssemblyVersion("' + $version + '.0")]') | Set-Content -LiteralPath $metadata -Encoding ascii
+    & $compiler /nologo /target:winexe /platform:anycpu /codepage:65001 "/win32icon:$icon" "/out:$package/RBDM.exe" (Join-Path $PSScriptRoot 'Launcher.cs') $metadata
+    if ($LASTEXITCODE -ne 0) { throw 'Falha ao gerar o inicializador.' }
+}
+
+foreach ($browser in 'chromium', 'firefox') {
+    $output = Join-Path $package "extensions/$browser"
+    New-Item -ItemType Directory -Path $output -Force | Out-Null
+    Copy-Item -Path (Join-Path $project 'extensions/shared/*') -Destination $output -Force
+    Copy-Item -LiteralPath (Join-Path $project "extensions/$browser/manifest.json") -Destination $output -Force
+}
+
+Copy-Item -LiteralPath (Join-Path $project 'docs/LEIA-ME.html') -Destination $package -Force
+Copy-Item -LiteralPath (Join-Path $project 'scripts/instalar-video.ps1') -Destination $package -Force
+$delivery = if ($universal) { Join-Path $base 'Entrega' } else { $base }
+New-Item -ItemType Directory -Path $delivery -Force | Out-Null
+$archive = Join-Path $delivery "$packageName.zip"
+Compress-Archive -LiteralPath $package -DestinationPath $archive -Force
+# Cada arquivo publicado leva um .sha256, conferido pelo atualizador automático antes de instalar.
+function Write-Checksum([string]$Path) {
+    $hash = Get-FileHash -LiteralPath $Path -Algorithm SHA256
+    "$($hash.Hash)  $(Split-Path $Path -Leaf)" | Set-Content -LiteralPath "$Path.sha256" -Encoding ascii
+    $hash
+}
+Write-Checksum $archive
+
+if ($universal -and -not $FrameworkDependent) {
+    $candidates = @($Iscc, (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source,
+        (Join-Path $env:LOCALAPPDATA 'Programs/Inno Setup 6/ISCC.exe'),
+        (Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6/ISCC.exe'),
+        (Join-Path $env:ProgramFiles 'Inno Setup 6/ISCC.exe')) | Where-Object { $_ -and (Test-Path -LiteralPath $_) }
+    if (-not $candidates) {
+        Write-Warning 'Inno Setup 6 não encontrado: instalador não gerado. Instale com: winget install JRSoftware.InnoSetup'
+    }
+    else {
+        & @($candidates)[0] /Q "/DAppVersion=$version" "/DSourceDir=$package" "/DOutputDir=$delivery" (Join-Path $project 'installer/rbdm.iss')
+        if ($LASTEXITCODE -ne 0) { throw 'Falha ao gerar o instalador.' }
+        Write-Checksum (Join-Path $delivery "RBDM-Setup-$version.exe")
+    }
+}
