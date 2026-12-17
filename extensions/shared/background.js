@@ -68,13 +68,13 @@ api.runtime.onInstalled.addListener(() => {
 });
 
 api.contextMenus.onClicked.addListener(async (info, tab) => {
-    if (info.menuItemId !== "rbdm-download" || tab?.incognito) return;
+    if (info.menuItemId !== "rbdm-download") return;
     const reply = await send({ command: "add", url: info.linkUrl });
     await feedback(reply);
 });
 
 api.runtime.onMessage.addListener((message, sender, respond) => {
-    if (sender.tab && sender.frameId === 0 && !sender.tab.incognito &&
+    if (sender.tab && sender.frameId === 0 &&
         ["formats", "video"].includes(message?.command)) {
         const page = new URL(sender.url);
         if (!["https://www.youtube.com", "https://m.youtube.com"].includes(page.origin)) return false;
@@ -96,7 +96,7 @@ api.runtime.onMessage.addListener((message, sender, respond) => {
 });
 
 function eligible(item) {
-    return item && !item.incognito && item.state === "in_progress" && item.danger === "safe" &&
+    return item && item.state === "in_progress" && item.danger === "safe" &&
         directLink(item.finalUrl || item.url);
 }
 
@@ -113,7 +113,7 @@ async function consider(id) {
         for (const delay of [0, 150, 400, 900]) {
             if (delay) await new Promise(resolve => setTimeout(resolve, delay));
             const [item] = await api.downloads.search({ id });
-            if (!item || item.paused || item.incognito || item.state !== "in_progress") return;
+            if (!item || item.paused || item.state !== "in_progress") return;
             if (!eligible(item) || !Number.isSafeInteger(item.totalBytes) || item.totalBytes <= 0) continue;
             if (item.totalBytes < minimumMiB * 1024 * 1024) return;
 

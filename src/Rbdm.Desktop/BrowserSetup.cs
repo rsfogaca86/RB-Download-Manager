@@ -150,6 +150,57 @@ internal static class BrowserSetup
         return found;
     }
 
+    /// <summary>Firefox em "Nunca memorizar histórico" (toda janela é privativa) usa preferências deste tipo.</summary>
+    public static bool FirefoxAlwaysPrivate(BrowserTarget target) =>
+        target.Family == "firefox" && target.ProfileRoots.SelectMany(Profiles).Any(profile =>
+            ReadShared(Path.Combine(profile, "prefs.js"))?.Contains("\"browser.privatebrowsing.autostart\", true", StringComparison.Ordinal) == true);
+
+    /// <summary>
+    /// Verdadeiro quando o Firefox está sempre em modo privativo e o usuário ainda não permitiu a extensão
+    /// em janelas privativas (permissão interna gravada pelo próprio Firefox; o RBDM só lê).
+    /// </summary>
+    public static bool FirefoxPrivateBlocked(BrowserTarget target, string geckoId)
+    {
+        foreach (var profile in target.ProfileRoots.SelectMany(Profiles))
+        {
+            if (ReadShared(Path.Combine(profile, "prefs.js"))?.Contains("\"browser.privatebrowsing.autostart\", true", StringComparison.Ordinal) != true)
+                continue;
+            var granted = ReadShared(Path.Combine(profile, "extension-preferences.json"));
+            if (granted is null) return true;
+            try
+            {
+                using var json = JsonDocument.Parse(granted);
+                if (!json.RootElement.TryGetProperty(geckoId, out var entry) ||
+                    !entry.TryGetProperty("permissions", out var permissions) ||
+                    !permissions.EnumerateArray().Any(p => p.GetString() == "internal:privateBrowsingAllowed"))
+                    return true;
+            }
+            catch (JsonException) { return true; }
+        }
+        return false;
+    }
+
+    /// <summary>Abre o gerenciador de complementos do Firefox (o endereço também vai para a área de transferência).</summary>
+    public static void OpenFirefoxAddons(BrowserTarget target)
+    {
+        System.Windows.Clipboard.SetText("about:addons");
+        var start = new ProcessStartInfo(target.Executable) { UseShellExecute = false };
+        start.ArgumentList.Add("about:addons");
+        Process.Start(start)?.Dispose();
+    }
+
+    private static string? ReadShared(string file)
+    {
+        try
+        {
+            if (!File.Exists(file)) return null;
+            using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var reader = new StreamReader(stream);
+            return reader.ReadToEnd();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+    }
+
     private static bool ChromiumInstalled(BrowserTarget target, string id)
     {
         var files = target.ProfileRoots.SelectMany(root => Profiles(root).Append(root))

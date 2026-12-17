@@ -1,6 +1,7 @@
 (() => {
     const api = globalThis.browser ?? chrome;
-    if (window !== window.top || api.extension?.inIncognitoContext) return;
+    // Em janelas privativas só roda se o usuário permitir no navegador (no Chromium o manifesto proíbe).
+    if (window !== window.top) return;
     const host = document.createElement("div");
     host.id = "rbdm-video";
     const root = host.attachShadow({ mode: "open" });

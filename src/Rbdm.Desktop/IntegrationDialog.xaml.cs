@@ -61,7 +61,11 @@ public partial class IntegrationDialog : Window
                 Foreground = (Brush)FindResource("Ink") };
             var status = new TextBlock { FontSize = 12, Margin = new Thickness(0, 2, 0, 0), TextWrapping = TextWrapping.Wrap };
             var action = new Button { Content = Ui.T("Instalar"), VerticalAlignment = VerticalAlignment.Center, MinWidth = 96 };
-            action.Click += (_, _) => Run(() => Begin([target]));
+            action.Click += (_, _) => Run(() =>
+            {
+                if (Installed(target) && !Ready(target, true)) ShowPrivateHelp(target);
+                else Begin([target]);
+            });
             DockPanel.SetDock(action, Dock.Right);
             var info = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             info.Children.Add(name);
@@ -80,13 +84,25 @@ public partial class IntegrationDialog : Window
 
     private bool Installed(BrowserTarget target) => BrowserSetup.IsInstalled(target, chromiumId, geckoId);
 
+    /// <summary>Instalada e funcionando: no Firefox sempre privativo, também liberada em janelas privativas.</summary>
+    private bool Ready(BrowserTarget target, bool installed) =>
+        installed && !(target.Family == "firefox" && BrowserSetup.FirefoxPrivateBlocked(target, geckoId));
+
     private void Refresh()
     {
         var bridge = BridgeRegistered();
         var state = rows.ToDictionary(r => r.Target, r => Installed(r.Target));
+        var ready = rows.ToDictionary(r => r.Target, r => Ready(r.Target, state[r.Target]));
         foreach (var (target, status, action) in rows)
         {
             var installed = state[target];
+            if (installed && !ready[target])
+            {
+                status.Text = Ui.T("Instalada, mas bloqueada: o Firefox está em Nunca memorizar histórico. Clique em Liberar.");
+                status.Foreground = (Brush)FindResource("Muted");
+                action.Content = Ui.T("Liberar");
+                continue;
+            }
             var temporary = !installed && target.Family == "firefox" && BrowserSetup.FirefoxState(target, geckoId) == "temporary";
             status.Text = installed
                 ? (bridge ? Ui.T("Extensão instalada e conectada ao RBDM.") : Ui.T("Extensão instalada. Clique em Reconectar."))
@@ -96,7 +112,8 @@ public partial class IntegrationDialog : Window
             status.Foreground = (Brush)FindResource(installed && bridge ? "Accent" : "Muted");
             action.Content = Ui.T(installed ? "Reconectar" : "Instalar");
         }
-        InstallAllButton.Content = Ui.T(rows.Count > 0 && bridge && state.Values.All(v => v) ? "Tudo pronto" : "Instalar em todos");
+        allReady = rows.Count > 0 && bridge && ready.Values.All(v => v);
+        InstallAllButton.Content = Ui.T(allReady ? "Tudo pronto" : "Instalar em todos");
         if (current != null && state.GetValueOrDefault(current))
         {
             current = null;
@@ -104,8 +121,29 @@ public partial class IntegrationDialog : Window
         }
     }
 
+    private bool allReady;
+
     private void InstallAll(object sender, RoutedEventArgs e) => Run(() =>
-        Begin(rows.Select(r => r.Target).ToList()));
+    {
+        if (allReady) { Close(); return; }
+        if (rows.FirstOrDefault(r => Installed(r.Target) && !Ready(r.Target, true)).Target is { } blocked &&
+            rows.Where(r => r.Target != blocked).All(r => Installed(r.Target)))
+        {
+            RegisterHost();
+            ShowPrivateHelp(blocked);
+            return;
+        }
+        Begin(rows.Select(r => r.Target).ToList());
+    });
+
+    private void ShowPrivateHelp(BrowserTarget target)
+    {
+        BrowserSetup.OpenFirefoxAddons(target);
+        Steps.Visibility = Visibility.Visible;
+        StepsTitle.Text = Ui.T("Libere a extensão nas janelas privativas do Firefox.");
+        StepsText.Text = Ui.T("Seu Firefox está em Nunca memorizar histórico, então toda janela é privativa. Na página de extensões que abriu (ou cole about:addons na barra), clique em RB Download Manager e, em Executar em janelas privativas, escolha Permitir. Depois recarregue o YouTube.");
+        Result.Text = "";
+    }
 
     private void Begin(IReadOnlyList<BrowserTarget> targets)
     {
@@ -138,7 +176,9 @@ public partial class IntegrationDialog : Window
         if (current.Family == "firefox" && BrowserSetup.HasSignedFirefox)
         {
             StepsTitle.Text = Ui.T("Confirme no Firefox.");
-            StepsText.Text = Ui.T("Clique em Adicionar na janela do Firefox. A extensão fica instalada de vez e se atualiza sozinha.");
+            StepsText.Text = BrowserSetup.FirefoxAlwaysPrivate(current)
+                ? Ui.T("Na janela do Firefox, marque Permitir que esta extensão seja executada em janelas privativas e clique em Adicionar. Seu Firefox usa só janelas privativas, então sem essa opção a extensão não funciona.")
+                : Ui.T("Clique em Adicionar na janela do Firefox. A extensão fica instalada de vez e se atualiza sozinha.");
         }
         else
         {

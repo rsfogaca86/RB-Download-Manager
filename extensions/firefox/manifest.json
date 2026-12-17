@@ -12,7 +12,6 @@
     }
   },
   "permissions": ["contextMenus", "downloads", "nativeMessaging", "storage"],
-  "incognito": "not_allowed",
   "content_scripts": [{
     "matches": ["https://www.youtube.com/*", "https://m.youtube.com/*"],
     "js": ["youtube.js"],
