@@ -12,6 +12,22 @@ internal static class Launcher
         return is64Bit ? "x64" : "x86";
     }
 
+    // Enquanto o atualizador do RBDM roda, a trava guarda o PID do PowerShell que faz a troca de arquivos.
+    internal static bool Updating()
+    {
+        try
+        {
+            string file = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                @"RBDM\atualizando.lock");
+            if (!File.Exists(file) || DateTime.UtcNow - File.GetLastWriteTimeUtc(file) > TimeSpan.FromMinutes(20)) return false;
+            int pid;
+            if (!int.TryParse(File.ReadAllText(file).Trim(), out pid)) return false;
+            using (Process process = Process.GetProcessById(pid))
+                return !process.HasExited && process.ProcessName.Equals("powershell", StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception) { return false; }
+    }
+
     [STAThread]
     private static int Main(string[] args)
     {
@@ -19,6 +35,13 @@ internal static class Launcher
             Architecture(Environment.Is64BitOperatingSystem));
         string command = args.Length == 1 ? args[0] : "";
         if (command != "--register" && command != "--background" && command != "--startup") command = "";
+        if (command != "--register" && Updating())
+        {
+            if (command == "")
+                MessageBox.Show("O RB Download Manager está sendo atualizado.\nAguarde: ele abre sozinho quando terminar.",
+                    "RB Download Manager", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return 0;
+        }
         try
         {
             using (Process child = Process.Start(new ProcessStartInfo(Path.Combine(folder, "RBDM.exe"), command)

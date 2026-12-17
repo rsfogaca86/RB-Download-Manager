@@ -91,14 +91,18 @@ internal sealed class Updater : IDisposable
         await File.WriteAllTextAsync(script, Script, System.Text.Encoding.UTF8, cancel);
         var log = Path.Combine(workFolder, "atualizacao.log");
         var stage = Path.Combine(workFolder, release.Version.ToString(3));
+        var texts = string.Join("|", Ui.T("Atualizando o RB Download Manager"),
+            Ui.T("Aguarde. O RBDM abre sozinho quando terminar; não é preciso abrir o programa."),
+            Ui.T("Fechando o RBDM…"), Ui.T("Instalando a nova versão…"), Ui.T("Abrindo o RBDM…")).Replace("\"", "'");
         var info = new ProcessStartInfo
         {
             FileName = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"),
             UseShellExecute = true,
             WindowStyle = ProcessWindowStyle.Hidden,
             WorkingDirectory = workFolder,
-            Arguments = $"-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{script}\" " +
-                        $"-ProcessId {Environment.ProcessId} -{(useSetup ? "Installer" : "Source")} \"{source}\" -Stage \"{stage}\" -Target \"{PackageRoot}\" -Log \"{log}\""
+            Arguments = $"-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -STA -File \"{script}\" " +
+                        $"-ProcessId {Environment.ProcessId} -{(useSetup ? "Installer" : "Source")} \"{source}\" -Stage \"{stage}\" " +
+                        $"-Target \"{PackageRoot}\" -Log \"{log}\" -Lock \"{LockFile}\" -Texts \"{texts}\""
         };
         if (!useSetup && !CanWrite(PackageRoot)) info.Verb = "runas";
         return info;
@@ -137,31 +141,93 @@ internal sealed class Updater : IDisposable
 
     // Espera o RBDM sair, encerra processos remanescentes do pacote (ponte dos navegadores),
     // copia a nova versão por cima e reabre. Em falha, reabre a versão existente e registra o motivo.
+    /// <summary>Trava lida pelo RBDM.exe e pelo app: enquanto existir com o processo vivo, nada abre por cima da atualização.</summary>
+    public static string LockFile { get; } = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RBDM", "atualizando.lock");
+
+    public static bool UpdateRunning()
+    {
+        try
+        {
+            if (!File.Exists(LockFile) || DateTime.UtcNow - File.GetLastWriteTimeUtc(LockFile) > TimeSpan.FromMinutes(20)) return false;
+            if (!int.TryParse(File.ReadAllText(LockFile).Trim(), out var pid)) return false;
+            using var process = Process.GetProcessById(pid);
+            return !process.HasExited && process.ProcessName.Equals("powershell", StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception ex) when (ex is IOException or ArgumentException or InvalidOperationException or UnauthorizedAccessException)
+        { return false; }
+    }
+
+    // Mostra uma janela de progresso durante toda a troca, grava a trava, espera o RBDM sair, encerra processos
+    // remanescentes do pacote (ponte), instala e reabre. Em falha, reabre a versão existente e registra o motivo.
     private const string Script = """
-        param([int]$ProcessId, [string]$Source, [string]$Installer, [string]$Stage, [string]$Target, [string]$Log)
+        param([int]$ProcessId, [string]$Source, [string]$Installer, [string]$Stage, [string]$Target, [string]$Log,
+              [string]$Lock, [string]$Texts)
         $ErrorActionPreference = 'Stop'
         function Write-Log([string]$Message) { Add-Content -LiteralPath $Log -Value ("{0:yyyy-MM-dd HH:mm:ss} {1}" -f (Get-Date), $Message) -Encoding UTF8 }
         $launcher = Join-Path $Target 'RBDM.exe'
+        $text = $Texts -split '\|'
+        Set-Content -LiteralPath $Lock -Value $PID -Encoding ascii
+
+        Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+        [System.Windows.Forms.Application]::EnableVisualStyles()
+        $form = New-Object System.Windows.Forms.Form
+        $form.Text = 'RB Download Manager'
+        $form.FormBorderStyle = 'FixedDialog'; $form.MaximizeBox = $false; $form.MinimizeBox = $false; $form.ControlBox = $false
+        $form.StartPosition = 'CenterScreen'; $form.TopMost = $true; $form.ShowInTaskbar = $true
+        $form.ClientSize = New-Object System.Drawing.Size(440, 150); $form.BackColor = [System.Drawing.Color]::White
+        $icon = Join-Path $Target 'RBDM.exe'
+        try { $form.Icon = [System.Drawing.Icon]::ExtractAssociatedIcon($icon) } catch { }
+        $title = New-Object System.Windows.Forms.Label
+        $title.Text = $text[0]; $title.Font = New-Object System.Drawing.Font('Segoe UI Semibold', 12)
+        $title.ForeColor = [System.Drawing.Color]::FromArgb(21, 40, 58); $title.SetBounds(22, 18, 400, 26)
+        $hint = New-Object System.Windows.Forms.Label
+        $hint.Text = $text[1]; $hint.Font = New-Object System.Drawing.Font('Segoe UI', 9.5)
+        $hint.ForeColor = [System.Drawing.Color]::FromArgb(83, 101, 120); $hint.SetBounds(22, 48, 400, 38)
+        $bar = New-Object System.Windows.Forms.ProgressBar
+        $bar.Style = 'Marquee'; $bar.MarqueeAnimationSpeed = 30; $bar.SetBounds(22, 92, 396, 10)
+        $step = New-Object System.Windows.Forms.Label
+        $step.Font = New-Object System.Drawing.Font('Segoe UI', 9); $step.ForeColor = [System.Drawing.Color]::FromArgb(0, 109, 89)
+        $step.SetBounds(22, 112, 400, 22)
+        $form.Controls.AddRange(@($title, $hint, $bar, $step))
+        $form.Show(); [System.Windows.Forms.Application]::DoEvents()
+        function Set-Step([string]$Value) { $step.Text = $Value; [System.Windows.Forms.Application]::DoEvents() }
+        function Wait-Running($Process, [int]$Seconds) {
+            $until = (Get-Date).AddSeconds($Seconds)
+            while (-not $Process.HasExited -and (Get-Date) -lt $until) {
+                [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 100 }
+        }
+
         try {
             Write-Log "Atualizando $Target a partir de $Source$Installer"
-            try { Wait-Process -Id $ProcessId -Timeout 120 -ErrorAction Stop } catch { }
+            Set-Step $text[2]
+            try { Wait-Running (Get-Process -Id $ProcessId -ErrorAction Stop) 120 } catch { }
             $prefix = $Target.TrimEnd('\') + '\'
             Get-Process | Where-Object { $_.Id -ne $PID -and $_.Path -and $_.Path.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) } |
                 ForEach-Object { Write-Log "Encerrando $($_.Path)"; Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue }
             Start-Sleep -Milliseconds 700
+            Set-Step $text[3]
             if ($Installer) {
-                $setup = Start-Process -FilePath $Installer -Wait -PassThru -ArgumentList @(
+                $setup = Start-Process -FilePath $Installer -PassThru -ArgumentList @(
                     '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CLOSEAPPLICATIONS', "/DIR=`"$Target`"")
+                Wait-Running $setup 900
+                if (-not $setup.HasExited) { throw 'o instalador não terminou a tempo' }
                 if ($setup.ExitCode -ne 0) { throw "instalador terminou com código $($setup.ExitCode)" }
             }
             else {
-                & robocopy.exe $Source $Target /E /R:30 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
-                if ($LASTEXITCODE -ge 8) { throw "robocopy terminou com código $LASTEXITCODE" }
+                $copy = Start-Process -FilePath robocopy.exe -PassThru -WindowStyle Hidden -ArgumentList @(
+                    "`"$Source`"", "`"$Target`"", '/E', '/R:30', '/W:1', '/NFL', '/NDL', '/NJH', '/NJS', '/NP')
+                Wait-Running $copy 900
+                if (-not $copy.HasExited -or $copy.ExitCode -ge 8) { throw "robocopy terminou com código $($copy.ExitCode)" }
             }
             Write-Log 'Arquivos substituídos.'
             Remove-Item -LiteralPath $Stage -Recurse -Force -ErrorAction SilentlyContinue
         }
         catch { Write-Log "Falha: $_" }
+        Set-Step $text[4]
+        Remove-Item -LiteralPath $Lock -Force -ErrorAction SilentlyContinue
         Start-Process -FilePath $launcher -WorkingDirectory $Target
+        Start-Sleep -Seconds 2
+        $form.Close()
         """;
 }

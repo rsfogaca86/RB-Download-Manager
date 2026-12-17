@@ -23,6 +23,15 @@ public partial class App : Application
             catch (Exception) { Shutdown(1); }
             return;
         }
+        if (Updater.UpdateRunning())
+        {
+            // A troca de arquivos está em andamento: o atualizador reabre o RBDM ao terminar.
+            if (e.Args.Length == 0)
+                MessageBox.Show(Ui.T("O RB Download Manager está sendo atualizado. Aguarde: ele abre sozinho quando terminar."),
+                    "RB Download Manager", MessageBoxButton.OK, MessageBoxImage.Information);
+            Shutdown();
+            return;
+        }
         singleton = new Mutex(true, @"Local\" + BrowserWire.PipeName, out var first);
         if (!first)
         {
