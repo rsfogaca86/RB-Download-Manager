@@ -38,15 +38,16 @@ public static class YouTube
     }
 
     private static string? Tool(string file) =>
-        new[] { Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RBDM", "tools") }
+        new[] { VideoTools.Folder }
             .Concat((Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator))
             .Where(Path.IsPathFullyQualified).Select(dir => Path.Combine(dir, file)).FirstOrDefault(File.Exists);
 
     private static async Task RunAsync(string url, string[] options, Action<string> line, CancellationToken token)
     {
-        var exe = Tool("yt-dlp.exe") ?? throw new IOException("Execute instalar-video.ps1 na pasta do RBDM.");
-        var ffmpeg = Tool("ffmpeg.exe") ?? throw new IOException("Instale o FFmpeg e reabra o navegador e o RBDM.");
-        var node = Tool("node.exe") ?? throw new IOException("Instale Node.js 22 ou superior e reabra o navegador e o RBDM.");
+        const string preparing = "O RBDM está preparando o suporte a vídeo. Tente de novo em instantes.";
+        var exe = Tool("yt-dlp.exe") ?? throw new IOException(preparing);
+        var ffmpeg = Tool("ffmpeg.exe") ?? throw new IOException(preparing);
+        var node = Tool("node.exe") ?? throw new IOException(preparing);
         var start = new ProcessStartInfo(exe) {
             CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true,
             StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
@@ -79,6 +80,9 @@ public static class YouTube
             }
         }
     }
+
+    /// <summary>Verdadeiro quando yt-dlp, FFmpeg e Node.js podem ser usados (pasta do RBDM ou PATH).</summary>
+    public static bool ToolsFound => Tool("yt-dlp.exe") != null && Tool("ffmpeg.exe") != null && Tool("node.exe") != null;
 
     public static async Task<BrowserReply> FormatsAsync(string url, CancellationToken token)
     {

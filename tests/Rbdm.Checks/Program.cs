@@ -93,6 +93,40 @@ Check(DownloadQueue.InSchedule(22,22,6) && DownloadQueue.InSchedule(2,22,6) &&
     Directory.Delete(work, true);
     Console.WriteLine("Atualizador: versões, release, instalador, SHA-256 e extração: OK.");
 }
+{
+    // Ferramentas de vídeo: nada é instalado se o arquivo baixado não bater com o SHA-256 fixado.
+    var original = VideoTools.Folder;
+    VideoTools.Folder = Path.Combine(Path.GetTempPath(), "rbdm-tools-" + Guid.NewGuid().ToString("N"));
+    try
+    {
+        Check(VideoTools.Missing().Length == VideoTools.Pinned.Length, "ferramentas ausentes detectadas");
+        Check(VideoTools.Pinned.All(t => t.Url.StartsWith("https://") && t.Sha256.Length == 64), "fixação das ferramentas");
+        using var client = new HttpClient(new StubHandler(_ => [1, 2, 3]));
+        var rejected = false;
+        try { await VideoTools.EnsureAsync(client, null, CancellationToken.None); }
+        catch (IOException) { rejected = true; }
+        Check(rejected && !Directory.EnumerateFiles(VideoTools.Folder, "*.exe").Any() &&
+              !Directory.EnumerateFiles(VideoTools.Folder, "*.tmp").Any(), "ferramenta adulterada recusada");
+        var status = VideoTools.Status();
+        Check(!status.Installing && status.Error != null, "falha registrada para nova tentativa");
+    }
+    finally
+    {
+        if (Directory.Exists(VideoTools.Folder)) Directory.Delete(VideoTools.Folder, true);
+        VideoTools.Folder = original;
+    }
+    Console.WriteLine("Ferramentas de vídeo: detecção, SHA-256 e recusa: OK.");
+}
+{
+    var pastas = Path.Combine(Path.GetTempPath(), "rbdm-pastas-" + Guid.NewGuid().ToString("N"));
+    DownloadFolders.Prepare(pastas);
+    Check(DownloadFolders.Names.All(n => Directory.Exists(Path.Combine(pastas, n))), "subpastas criadas");
+    foreach (var (file, folder) in new[] { ("a.pdf", "PDFs"), ("a.mp3", "Musicas"), ("a.FLAC", "Musicas"), ("a.m4a", "Musicas"),
+                 ("a.docx", "Documentos"), ("a.mp4", "Videos"), ("a.zip", "Programas") })
+        Check(DownloadFolders.ForFile(pastas, file) == Path.Combine(pastas, folder), "pasta de " + file);
+    Directory.Delete(pastas, true);
+    Console.WriteLine("Subpastas Documentos, PDFs, Musicas, Videos e Programas: OK.");
+}
 const int MiB = 1024 * 1024;
 var bytes = new byte[12 * MiB];
 new Random(12).NextBytes(bytes);

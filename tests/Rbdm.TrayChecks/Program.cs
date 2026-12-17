@@ -184,7 +184,7 @@ internal static class Program
         if (capture.Topmost) throw new Exception("Download comum fixado indevidamente.");
         var folders = Path.Combine(root, "downloads", "RBDM Downloads");
         var auto = Path.Combine(folders, "Programas");
-        foreach (var cat in new[] { "Documentos", "Videos", "Programas" })
+        foreach (var cat in new[] { "Documentos", "PDFs", "Musicas", "Videos", "Programas" })
             if (!Directory.Exists(Path.Combine(folders, cat))) throw new Exception(cat);
         release.SetResult();
         await UntilAsync(() => ((System.Windows.Controls.ProgressBar)capture.FindName("Bar")).Value == 100);
@@ -207,7 +207,7 @@ internal static class Program
         await UntilAsync(() => File.Exists(file));
         if (window.IsVisible || !File.ReadAllBytes(file).SequenceEqual(Payload)) throw new Exception("Segundo plano");
         Console.WriteLine("Arquivo concluído na bandeja com bytes idênticos.");
-        foreach (var (name, dir) in new[] { ("teste.pdf", "Documentos"), ("teste.mp4", "Videos"),
+        foreach (var (name, dir) in new[] { ("teste.pdf", "PDFs"), ("teste.mp3", "Musicas"), ("teste.docx", "Documentos"), ("teste.mp4", "Videos"),
             ("teste.zip","Programas"), ("teste.iso","Programas"), ("active.bin","Programas") })
         {
             await SendAsync(server.Urls.Single() + "/" + name);

@@ -65,6 +65,8 @@ public partial class Dashboard : Window
         {
             // Mantém a pasta fixa da extensão igual à desta versão (ela se recarrega sozinha no navegador).
             Task.Run(() => { try { BrowserSetup.SyncExtensions(); } catch (Exception) { } });
+            // Baixa as ferramentas de vídeo na primeira execução, sem pedir nada ao usuário.
+            _ = Task.Delay(TimeSpan.FromSeconds(4)).ContinueWith(_ => VideoSupport.Start(), TaskScheduler.Default);
             updater = new Updater(stateFolder);
             updater.Found += ShowUpdate;
             Closed += (_, _) => updater.Dispose();
@@ -256,9 +258,11 @@ public partial class Dashboard : Window
         ".iso" or ".img" or ".vhd" or ".vhdx" or ".dmg" => "disk",
         ".zip" or ".7z" or ".rar" or ".tar" or ".gz" or ".xz" or ".bz2" => "archive",
         ".exe" or ".msi" or ".msix" or ".apk" or ".appx" => "app",
-        ".mp3" or ".wav" or ".flac" or ".mp4" or ".mkv" or ".mov" or ".webm" or
+        ".pdf" => "pdf",
+        ".mp3" or ".m4a" or ".aac" or ".flac" or ".wav" or ".ogg" or ".oga" or ".opus" or ".wma" or ".aiff" or ".aif" or ".alac" or ".mid" or ".midi" or ".amr" => "music",
+        ".mp4" or ".mkv" or ".mov" or ".webm" or ".avi" or ".wmv" or ".m4v" or
             ".png" or ".jpg" or ".jpeg" or ".webp" or ".gif" => "media",
-        ".pdf" or ".doc" or ".docx" or ".xlsx" or ".pptx" or ".txt" or ".csv" or ".epub" => "document",
+        ".doc" or ".docx" or ".xlsx" or ".pptx" or ".txt" or ".csv" or ".epub" => "document",
         _ => "other"
     };
 

@@ -50,7 +50,6 @@ if ($FirefoxXpi) {
     Copy-Item -LiteralPath $FirefoxXpi -Destination (Join-Path $package 'extensions/rbdm-firefox.xpi') -Force
 }
 Copy-Item -LiteralPath (Join-Path $project 'docs/LEIA-ME.html') -Destination $package -Force
-Copy-Item -LiteralPath (Join-Path $project 'scripts/instalar-video.ps1') -Destination $package -Force
 $delivery = if ($universal) { Join-Path $base 'Entrega' } else { $base }
 New-Item -ItemType Directory -Path $delivery -Force | Out-Null
 $archive = Join-Path $delivery "$packageName.zip"

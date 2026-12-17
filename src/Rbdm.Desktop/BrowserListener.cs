@@ -44,6 +44,7 @@ internal static class BrowserListener
                 {
                     "show" => new(true, "Janela solicitada."),
                     "ping" => new(true, $"RBDM {App.CurrentVersion} conectado."),
+                    "prepare" => PrepareVideo(),
                     "video" when message is { Url: not null, Video: not null } => await AddAsync(message, queue, restore, deadline.Token),
                     "add" when message.Url is not null => await AddAsync(message, queue, restore, deadline.Token),
                     _ => new(false, "Comando inválido.")
@@ -58,6 +59,12 @@ internal static class BrowserListener
             try { await BrowserWire.WriteAsync(pipe, reply, deadline.Token); }
             catch (Exception ex) when (ex is IOException or OperationCanceledException) { }
         }
+    }
+
+    private static BrowserReply PrepareVideo()
+    {
+        VideoSupport.Start();
+        return new(true, "Preparando o suporte a vídeo.");
     }
 
     private static async Task<BrowserReply> AddAsync(BrowserCommand message, DownloadQueue queue, Action<Guid?> restore, CancellationToken token)

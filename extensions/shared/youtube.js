@@ -61,7 +61,15 @@
         panel.hidden = false;
         message("Consultando resoluções disponíveis…");
         try {
-            const result = await api.runtime.sendMessage({ command: "formats", id });
+            let result = await api.runtime.sendMessage({ command: "formats", id });
+            // Primeira vez: o RBDM baixa sozinho o suporte a vídeo; mostra o progresso e tenta de novo.
+            for (const until = Date.now() + 20 * 60000; result?.pending && Date.now() < until;) {
+                if (version !== generation || id !== videoId()) return;
+                message(result.message);
+                await new Promise(resolve => setTimeout(resolve, 2500));
+                if (version !== generation || id !== videoId()) return;
+                result = await api.runtime.sendMessage({ command: "formats", id });
+            }
             if (version !== generation || id !== videoId()) return;
             if (!result?.ok || !result.formats?.length) return message(result?.message || "Nenhuma resolução disponível.");
             choices.replaceChildren();

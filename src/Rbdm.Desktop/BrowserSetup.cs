@@ -183,10 +183,23 @@ internal static class BrowserSetup
     /// <summary>Abre o gerenciador de complementos do Firefox (o endereço também vai para a área de transferência).</summary>
     public static void OpenFirefoxAddons(BrowserTarget target)
     {
-        System.Windows.Clipboard.SetText("about:addons");
+        CopyText("about:addons");
         var start = new ProcessStartInfo(target.Executable) { UseShellExecute = false };
         start.ArgumentList.Add("about:addons");
         Process.Start(start)?.Dispose();
+    }
+
+    /// <summary>
+    /// Copia o texto como conveniência. Outro programa pode estar segurando a área de transferência
+    /// (erro OpenClipboard 0x800401D0); nesse caso tenta por um instante e segue sem copiar.
+    /// </summary>
+    private static void CopyText(string text)
+    {
+        for (var attempt = 0; attempt < 8; attempt++)
+        {
+            try { System.Windows.Clipboard.SetDataObject(text, true); return; }
+            catch (System.Runtime.InteropServices.ExternalException) { Thread.Sleep(60); }
+        }
     }
 
     private static string? ReadShared(string file)
@@ -245,7 +258,7 @@ internal static class BrowserSetup
         var slug = new string(target.Name.Where(char.IsLetterOrDigit).ToArray()).ToLowerInvariant();
         var page = Path.Combine(ExtensionsRoot, $"instalar-{slug}.html");
         File.WriteAllText(page, GuidePage(target), System.Text.Encoding.UTF8);
-        System.Windows.Clipboard.SetText(target.ExtensionsPage);
+        CopyText(target.ExtensionsPage);
         var uri = new Uri(page).AbsoluteUri;
         var start = new ProcessStartInfo(target.Executable) { UseShellExecute = false };
         if (target.Family == "firefox") start.ArgumentList.Add("-new-tab");

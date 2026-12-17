@@ -77,6 +77,7 @@ Root: HKCU; Subkey: "Software\BraveSoftware\Brave-Browser\NativeMessagingHosts\{
 Root: HKCU; Subkey: "Software\Mozilla\NativeMessagingHosts\{#BridgeHost}"; Flags: uninsdeletekey dontcreatekey
 
 [UninstallDelete]
+Type: filesandordirs; Name: "{localappdata}\RBDM\tools"
 ; Pasta fixa da extensão e manifestos da ponte criados pelo aplicativo.
 Type: filesandordirs; Name: "{localappdata}\RBDM\extensao"
 Type: filesandordirs; Name: "{localappdata}\RBDM\integration"

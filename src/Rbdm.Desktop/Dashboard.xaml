@@ -147,6 +147,8 @@
               <Button Style="{StaticResource Tab}" Content="{DynamicResource Ui.Archives}" Tag="archive" Click="SetCategory"/>
               <Button Style="{StaticResource Tab}" Content="{DynamicResource Ui.Programs}" Tag="app" Click="SetCategory"/>
               <Button Style="{StaticResource Tab}" Content="{DynamicResource Ui.Media}" Tag="media" Click="SetCategory"/>
+              <Button Style="{StaticResource Tab}" Content="{DynamicResource Ui.Music}" Tag="music" Click="SetCategory"/>
+              <Button Style="{StaticResource Tab}" Content="{DynamicResource Ui.Pdfs}" Tag="pdf" Click="SetCategory"/>
               <Button Style="{StaticResource Tab}" Content="{DynamicResource Ui.Documents}" Tag="document" Click="SetCategory"/>
               <Button Style="{StaticResource Tab}" Content="{DynamicResource Ui.Other}" Tag="other" Click="SetCategory"/>
             </StackPanel>

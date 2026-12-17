@@ -18,6 +18,25 @@ try
     if (command is { Command: "formats", Url: not null })
     {
         BrowserReply result;
+        if (!VideoTools.Supported)
+        {
+            await BrowserWire.WriteAsync(output, new BrowserReply(false, "O download de vídeos precisa do Windows 64 bits."), CancellationToken.None);
+            return;
+        }
+        if (VideoTools.Missing().Length > 0)
+        {
+            // O RBDM baixa as ferramentas em segundo plano; a extensão tenta de novo sozinha enquanto isso.
+            var status = VideoTools.Status();
+            if (!status.Installing) await RequestPrepareAsync(deadline.Token);
+            if (!YouTube.ToolsFound)
+            {
+                var text = status.Error is { } error && !status.Installing
+                    ? "Preparando o suporte a vídeo… nova tentativa em andamento (" + error + ")"
+                    : $"Preparando o suporte a vídeo do RBDM… {status.Percent}%. Só acontece na primeira vez.";
+                await BrowserWire.WriteAsync(output, new BrowserReply(false, text, Pending: true), CancellationToken.None);
+                return;
+            }
+        }
         try { result = await YouTube.FormatsAsync(command.Url, deadline.Token); }
         catch (Exception ex) { result = new(false, ex is IOException or ArgumentException ? ex.Message :
             "Não foi possível consultar os formatos. Tente novamente."); }
@@ -47,6 +66,24 @@ catch (Exception ex)
             "Abra o RB Download Manager e confira a integração do navegador."), CancellationToken.None);
     }
     catch (IOException) { }
+}
+
+static async Task RequestPrepareAsync(CancellationToken token)
+{
+    try
+    {
+        using var pipe = new NamedPipeClientStream(".", BrowserWire.PipeName, PipeDirection.InOut,
+            PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+        try { await pipe.ConnectAsync(450, token); }
+        catch (TimeoutException)
+        {
+            DesktopLauncher.Start(true);
+            await pipe.ConnectAsync(6500, token);
+        }
+        await BrowserWire.WriteAsync(pipe, new BrowserCommand("prepare"), token);
+        await BrowserWire.ReadAsync<BrowserReply>(pipe, token);
+    }
+    catch (Exception ex) when (ex is IOException or TimeoutException or OperationCanceledException or UnauthorizedAccessException) { }
 }
 
 internal static class DesktopLauncher
