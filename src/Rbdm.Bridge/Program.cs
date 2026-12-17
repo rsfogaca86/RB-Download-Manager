@@ -8,6 +8,13 @@ var output = Console.OpenStandardOutput();
 try
 {
     var command = await BrowserWire.ReadAsync<BrowserCommand>(input, deadline.Token);
+    if (command.Command == "version")
+    {
+        // Responde sem abrir o RBDM: a extensão usa a versão para se recarregar depois de uma atualização.
+        var version = typeof(BrowserWire).Assembly.GetName().Version!.ToString(3);
+        await BrowserWire.WriteAsync(output, new BrowserReply(true, version), CancellationToken.None);
+        return;
+    }
     if (command is { Command: "formats", Url: not null })
     {
         BrowserReply result;

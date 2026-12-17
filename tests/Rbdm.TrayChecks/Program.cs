@@ -61,7 +61,7 @@ internal static class Program
                 if (shown.GetPixel(x, y) != logo.GetPixel(x, y)) throw new Exception("Ícone diferente do logo.");
         Console.WriteLine($"Logo da bandeja idêntico ao Rbdm.ico em {shown.Width}x{shown.Height}.");
         var menu = tray.ContextMenuStrip!.Items;
-        if (!tray.Visible || menu[0].Text != "Abrir" || menu[1].Text != "Sair") throw new Exception("Menu");
+        if (!tray.Visible || menu[0].Text != "Abrir" || menu[1].Text != "Verificar atualizações" || menu[2].Text != "Sair") throw new Exception("Menu");
         window.Close();
         if (window.IsVisible || !tray.Visible) throw new Exception("Fechar");
         menu[0].PerformClick();
@@ -228,7 +228,7 @@ internal static class Program
         await UntilAsync(() => Capture() != null);
         Click(Capture()!, "Confirm");
         passed = true;
-        menu[1].PerformClick();
+        menu[2].PerformClick();
     }
 
     private static async Task SendAsync(string url, VideoSelection? video = null)

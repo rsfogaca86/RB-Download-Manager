@@ -43,6 +43,7 @@ public partial class Dashboard : Window
             SpeedLimit.SelectionChanged += (_, _) => preferences.Schedule();
         }
         VersionLabel.Text = $"{Ui.T("Versão")} {App.CurrentVersion}";
+        CheckUpdatesButton.Content = Ui.T("Verificar atualizações");
         TransferList.ItemsSource = visible;
         try { BrowserListener.DownloadsFolder(); }
         catch (Exception ex) { Notice.Text = ex.Message; }
@@ -62,6 +63,8 @@ public partial class Dashboard : Window
         timer.Start();
         if (stateFolder != null)
         {
+            // Mantém a pasta fixa da extensão igual à desta versão (ela se recarrega sozinha no navegador).
+            Task.Run(() => { try { BrowserSetup.SyncExtensions(); } catch (Exception) { } });
             updater = new Updater(stateFolder);
             updater.Found += ShowUpdate;
             Closed += (_, _) => updater.Dispose();
@@ -72,7 +75,34 @@ public partial class Dashboard : Window
     private readonly Updater? updater;
     private CancellationTokenSource? updateCancel;
 
-    private void ShowUpdate(AppRelease release)
+    private async void CheckUpdates(object sender, RoutedEventArgs e) => await CheckUpdatesAsync();
+
+    private async Task CheckUpdatesAsync()
+    {
+        if (updater is null) return;
+        CheckUpdatesButton.IsEnabled = false;
+        CheckUpdatesResult.Visibility = Visibility.Visible;
+        CheckUpdatesResult.Text = Ui.T("Verificando…");
+        try
+        {
+            var release = await updater.CheckNowAsync();
+            if (release is null) CheckUpdatesResult.Text = Ui.T("Você já tem a versão mais recente.");
+            else
+            {
+                CheckUpdatesResult.Visibility = Visibility.Collapsed;
+                ShowUpdate(release, notify: false);
+            }
+        }
+        catch (Exception)
+        {
+            CheckUpdatesResult.Text = Ui.T("Não foi possível verificar agora. Confira a conexão com a internet.");
+        }
+        finally { CheckUpdatesButton.IsEnabled = true; }
+    }
+
+    private void ShowUpdate(AppRelease release) => ShowUpdate(release, notify: true);
+
+    private void ShowUpdate(AppRelease release, bool notify)
     {
         if (closing) return;
         UpdateBanner.Visibility = Visibility.Visible;
@@ -81,7 +111,7 @@ public partial class Dashboard : Window
         UpdateStatus.Text = Ui.T(automatic ? "Baixa, instala e reabre o RBDM." : "Abra a página da versão para baixar.");
         UpdateButton.Content = Ui.T(automatic ? "Atualizar agora" : "Ver versão");
         UpdateButton.IsEnabled = true;
-        tray?.ShowBalloonTip(5000, Ui.T("Atualização do RBDM disponível"),
+        if (notify) tray?.ShowBalloonTip(5000, Ui.T("Atualização do RBDM disponível"),
             $"v{release.Version.ToString(3)} · {Ui.T("Abra o RBDM e clique em Atualizar agora.")}", Forms.ToolTipIcon.Info);
     }
 
@@ -353,10 +383,12 @@ public partial class Dashboard : Window
         preferences?.Save();
         ApplyQueueSettings();
         VersionLabel.Text = $"{Ui.T("Versão")} {App.CurrentVersion}";
+        CheckUpdatesButton.Content = Ui.T("Verificar atualizações");
         if (tray?.ContextMenuStrip is { } menu)
         {
             menu.Items[0].Text = Ui.T("Abrir");
-            menu.Items[1].Text = Ui.T("Sair");
+            menu.Items[1].Text = Ui.T("Verificar atualizações");
+            menu.Items[2].Text = Ui.T("Sair");
         }
         foreach (var row in rows.Values) row.Update(row.Entry, clock.Elapsed.TotalSeconds);
         Refresh();
@@ -374,6 +406,11 @@ public partial class Dashboard : Window
     {
         var menu = new Forms.ContextMenuStrip();
         menu.Items.Add(Ui.T("Abrir"), null, (_, _) => RestoreWindow());
+        menu.Items.Add(Ui.T("Verificar atualizações"), null, async (_, _) =>
+        {
+            RestoreWindow();
+            await CheckUpdatesAsync();
+        });
         menu.Items.Add(Ui.T("Sair"), null, async (_, _) => await ExitAsync());
         // Read the branded frame for the current taskbar size, including when hosted by dotnet.
         var resource = new Uri("pack://application:,,,/RBDM;component/Rbdm.ico");

@@ -73,4 +73,10 @@ Root: HKCU; Subkey: "Software\Google\Chrome\NativeMessagingHosts\{#BridgeHost}";
 Root: HKCU; Subkey: "Software\Microsoft\Edge\NativeMessagingHosts\{#BridgeHost}"; Flags: uninsdeletekey dontcreatekey
 Root: HKCU; Subkey: "Software\Opera Software\NativeMessagingHosts\{#BridgeHost}"; Flags: uninsdeletekey dontcreatekey
 Root: HKCU; Subkey: "Software\Opera Software\Opera Stable\NativeMessagingHosts\{#BridgeHost}"; Flags: uninsdeletekey dontcreatekey
+Root: HKCU; Subkey: "Software\BraveSoftware\Brave-Browser\NativeMessagingHosts\{#BridgeHost}"; Flags: uninsdeletekey dontcreatekey
 Root: HKCU; Subkey: "Software\Mozilla\NativeMessagingHosts\{#BridgeHost}"; Flags: uninsdeletekey dontcreatekey
+
+[UninstallDelete]
+; Pasta fixa da extensão e manifestos da ponte criados pelo aplicativo.
+Type: filesandordirs; Name: "{localappdata}\RBDM\extensao"
+Type: filesandordirs; Name: "{localappdata}\RBDM\integration"

@@ -48,9 +48,19 @@ internal sealed class Updater : IDisposable
         timer.Start();
     }
 
+    /// <summary>Verificação automática: falhas de rede são ignoradas e repetidas no próximo ciclo.</summary>
     public async Task<AppRelease?> CheckAsync()
     {
-        if (Repository is null || checking) return Available;
+        try { return await CheckNowAsync(); }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException or System.Text.Json.JsonException)
+        { return Available; }
+    }
+
+    /// <summary>Verificação pedida pelo usuário: devolve a versão nova ou null se já está atualizado; repassa falhas.</summary>
+    public async Task<AppRelease?> CheckNowAsync()
+    {
+        if (Repository is null) throw new InvalidOperationException("Repositório de atualizações não configurado.");
+        if (checking) return Available;
         checking = true;
         try
         {
@@ -63,11 +73,9 @@ internal sealed class Updater : IDisposable
                 Available = release;
                 if (isNew) Found?.Invoke(release);
             }
+            return Available;
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException or System.Text.Json.JsonException)
-        { /* Sem rede ou limite da API: tenta de novo no próximo ciclo. */ }
         finally { checking = false; }
-        return Available;
     }
 
     /// <summary>Baixa e prepara a atualização. Devolve o processo que fará a troca depois que o RBDM sair.</summary>
