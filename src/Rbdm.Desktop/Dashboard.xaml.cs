@@ -52,7 +52,8 @@ public partial class Dashboard : Window
         scheduleTimer.Start();
         queue.Completed += NotifyCompletion;
         listener = Task.Run(() => BrowserListener.ListenAsync(queue,
-            id => Dispatcher.InvokeAsync(() => OnBrowserRequest(id)), listenerStop.Token));
+            id => Dispatcher.InvokeAsync(() => OnBrowserRequest(id)),
+            list => Dispatcher.InvokeAsync(() => OpenPlaylist(list, true)), listenerStop.Token));
         timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(600) };
         timer.Tick += (_, _) => Refresh();
         InputBindings.Add(new System.Windows.Input.KeyBinding(
@@ -323,6 +324,11 @@ public partial class Dashboard : Window
         var dialog = new NewDownload { Owner = this };
         if (dialog.ShowDialog() != true)
             return;
+        if (dialog.Playlist is { } list)
+        {
+            OpenPlaylist(list, false);
+            return;
+        }
         try
         {
             var request = dialog.Request!;
@@ -522,6 +528,20 @@ public partial class Dashboard : Window
         dialog.Activate();
     }
 
+    private void OpenPlaylist(string list, bool fromBrowser)
+    {
+        if (closing) return;
+        var dialog = new PlaylistDialog(queue, list, ids =>
+        {
+            Notice.Text = "";
+            if (ids.Length > 0 && IsVisible && !closing) SelectDownload(ids[0]);
+        }, fromBrowser);
+        if (IsVisible) dialog.Owner = this;
+        else dialog.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        dialog.Show();
+        dialog.Activate();
+    }
+
     private void RestoreWindow()
     {
         if (closing) return;
@@ -567,6 +587,8 @@ public partial class Dashboard : Window
         catch (Exception) { }
         foreach (var capture in Application.Current.Windows.OfType<CaptureDialog>().ToArray())
             capture.StopForExit();
+        foreach (var playlist in Application.Current.Windows.OfType<PlaylistDialog>().ToArray())
+            playlist.Close();
         await queue.DisposeAsync();
         listenerStop.Dispose();
         Closing -= OnClosing;

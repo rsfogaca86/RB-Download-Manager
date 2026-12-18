@@ -10,16 +10,30 @@ public sealed record AudioTrack(string Language, bool Original, string Id, strin
 public sealed record VideoSelection(int Height, int Width, int Fps, string Format, string Ext, long? Bytes,
     string? Language = null, long? VideoBytes = null, string? VideoExt = null)
 {
+    /// <summary>Formato escolhido só na hora de baixar: o maior até a altura indicada (itens de playlist).</summary>
+    public const string AutoFormat = "auto";
+
+    public static VideoSelection Auto(int maxHeight) => new(maxHeight, maxHeight, 0, AutoFormat, "mp4", null);
+
+    [System.Text.Json.Serialization.JsonIgnore] public bool IsAuto => Format == AutoFormat;
+
     public void Validate()
     {
         if (Language != null && !Regex.IsMatch(Language, @"\A[a-zA-Z0-9-]{1,35}\z"))
             throw new ArgumentException("Idioma de áudio inválido.");
         if (Height is < 1 or > 16384 || Width is < 1 or > 16384 || Fps is < 0 or > 1000 ||
             Ext is not ("mp4" or "webm" or "mkv") || Format is null ||
-            !Regex.IsMatch(Format, @"\A[0-9]{1,6}(?:-[0-9]{1,3})?(?:\+[0-9]{1,6}(?:-[0-9]{1,3})?)?\z"))
+            Format != AutoFormat && !Regex.IsMatch(Format, @"\A[0-9]{1,6}(?:-[0-9]{1,3})?(?:\+[0-9]{1,6}(?:-[0-9]{1,3})?)?\z"))
             throw new ArgumentException("Formato de vídeo inválido.");
     }
 }
+
+public sealed record PlaylistEntry(string Id, string Title, int? Seconds)
+{
+    public string Url => "https://www.youtube.com/watch?v=" + Id;
+}
+
+public sealed record PlaylistInfo(string Id, string Title, PlaylistEntry[] Entries);
 
 public static class YouTube
 {
@@ -37,12 +51,76 @@ public static class YouTube
         return "https://www.youtube.com/watch?v=" + id;
     }
 
+    /// <summary>Maior playlist aceita de uma vez.</summary>
+    public const int PlaylistLimit = 500;
+
+    /// <summary>ID da playlist num link do YouTube (watch?v=…&amp;list=… ou playlist?list=…), ou null.</summary>
+    public static string? PlaylistId(string? value)
+    {
+        if (!Uri.TryCreate(value?.Trim(), UriKind.Absolute, out var uri) || uri.Scheme is not ("https" or "http") ||
+            uri.Host is not ("www.youtube.com" or "youtube.com" or "m.youtube.com") ||
+            uri.AbsolutePath is not ("/watch" or "/playlist"))
+            return null;
+        var list = uri.Query.TrimStart('?').Split('&').Where(pair => pair.StartsWith("list="))
+            .Select(pair => Uri.UnescapeDataString(pair[5..])).FirstOrDefault();
+        return list != null && Regex.IsMatch(list, @"\A[A-Za-z0-9_-]{2,64}\z") ? list : null;
+    }
+
+    public static string PlaylistUrl(string id) => "https://www.youtube.com/playlist?list=" + id;
+
+    public static async Task<PlaylistInfo> PlaylistAsync(string id, CancellationToken token)
+    {
+        if (!Regex.IsMatch(id, @"\A[A-Za-z0-9_-]{2,64}\z")) throw new ArgumentException("Playlist do YouTube inválida.");
+        string json = "";
+        await RunAsync(PlaylistUrl(id), ["--yes-playlist", "--flat-playlist", "--dump-single-json",
+            "--playlist-end", PlaylistLimit.ToString()], line => json = line, token,
+            "Playlist indisponível. Confira se ela é pública ou não listada.");
+        using var data = JsonDocument.Parse(json);
+        return ReadPlaylist(id, data.RootElement);
+    }
+
+    public static PlaylistInfo ReadPlaylist(string id, JsonElement info)
+    {
+        static string Text(JsonElement e, string field) =>
+            e.TryGetProperty(field, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
+        var entries = new List<PlaylistEntry>();
+        if (info.TryGetProperty("entries", out var list) && list.ValueKind == JsonValueKind.Array)
+            foreach (var entry in list.EnumerateArray())
+            {
+                var video = Text(entry, "id");
+                var title = Text(entry, "title").Trim();
+                // Vídeos privados ou removidos continuam na lista do YouTube, mas não podem ser baixados.
+                if (!Regex.IsMatch(video, @"\A[A-Za-z0-9_-]{11}\z") || title is "[Private video]" or "[Deleted video]" ||
+                    entries.Any(e => e.Id == video))
+                    continue;
+                int? seconds = entry.TryGetProperty("duration", out var d) && d.ValueKind == JsonValueKind.Number
+                    ? (int)Math.Round(d.GetDouble()) : null;
+                entries.Add(new(video, title.Length == 0 ? video : title, seconds));
+                if (entries.Count == PlaylistLimit) break;
+            }
+        var name = Text(info, "title").Trim();
+        return new(id, name.Length == 0 ? "Playlist do YouTube" : name, entries.ToArray());
+    }
+
+    /// <summary>Para um item de playlist: a maior resolução até o limite, preferindo MP4; se nenhuma couber, a menor.</summary>
+    public static VideoSelection? PickAuto(VideoSelection[] formats, int maxHeight)
+    {
+        static int Short(VideoSelection f) => Math.Min(f.Width, f.Height);
+        return formats.Where(f => Short(f) <= maxHeight).OrderByDescending(Short).ThenByDescending(f => f.Ext == "mp4")
+                   .FirstOrDefault() ??
+               formats.OrderBy(Short).ThenByDescending(f => f.Ext == "mp4").FirstOrDefault();
+    }
+
     private static string? Tool(string file) =>
         new[] { VideoTools.Folder }
             .Concat((Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator))
             .Where(Path.IsPathFullyQualified).Select(dir => Path.Combine(dir, file)).FirstOrDefault(File.Exists);
 
-    private static async Task RunAsync(string url, string[] options, Action<string> line, CancellationToken token)
+    private static Task RunAsync(string url, string[] options, Action<string> line, CancellationToken token) =>
+        RunAsync(Canonical(url), ["--no-playlist", .. options], line, token, null);
+
+    private static async Task RunAsync(string target, string[] options, Action<string> line, CancellationToken token,
+        string? unavailable)
     {
         const string preparing = "O RBDM está preparando o suporte a vídeo. Tente de novo em instantes.";
         var exe = Tool("yt-dlp.exe") ?? throw new IOException(preparing);
@@ -52,12 +130,12 @@ public static class YouTube
             CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true,
             StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
         };
-        foreach (var arg in new[] { "--ignore-config", "--no-plugin-dirs", "--no-playlist", "--no-cache-dir",
+        foreach (var arg in new[] { "--ignore-config", "--no-plugin-dirs", "--no-cache-dir",
             "--encoding", "utf-8", "--js-runtimes", "node:" + node, "--ffmpeg-location", ffmpeg,
             "--socket-timeout", "12", "--extractor-retries", "1", "--no-warnings" }.Concat(options))
             start.ArgumentList.Add(arg);
         start.ArgumentList.Add("--");
-        start.ArgumentList.Add(Canonical(url));
+        start.ArgumentList.Add(target);
         using var process = Process.Start(start) ?? throw new IOException("Não foi possível iniciar o yt-dlp.");
         try
         {
@@ -68,7 +146,7 @@ public static class YouTube
             if (process.ExitCode != 0)
                 throw new IOException(detail.Contains("format is not available", StringComparison.OrdinalIgnoreCase)
                     ? "A resolução expirou. Consulte os formatos novamente."
-                    : "Vídeo indisponível. Verifique a conexão ou tente outro vídeo público.");
+                    : unavailable ?? "Vídeo indisponível. Verifique a conexão ou tente outro vídeo público.");
         }
         finally
         {
@@ -178,11 +256,25 @@ public static class YouTube
         }
     }
 
-    internal static async Task DownloadAsync(DownloadRequest request, string assembled, SourceMeter source,
+    /// <summary>Baixa o vídeo e devolve o nome final do arquivo.</summary>
+    internal static async Task<string> DownloadAsync(DownloadRequest request, string assembled, SourceMeter source,
         ConnectionMeter[] connections, Action<string,long?,long> report, CancellationToken token)
     {
         var selection = request.Video!;
         selection.Validate();
+        var name = request.FileName!;
+        if (selection.IsAuto)
+        {
+            source.State = "Consultando formatos";
+            var reply = await FormatsAsync(request.Url, token);
+            if (!reply.Ok || reply.Formats is not { Length: > 0 } formats) throw new IOException(reply.Message);
+            selection = PickAuto(formats, selection.Height)!;
+            selection.Validate();
+            // O nome da fila não traz resolução nem extensão reais: completa agora.
+            name = DownloadRequest.CleanName(Path.GetFileNameWithoutExtension(name) + " - " +
+                Math.Min(selection.Width, selection.Height) + "p." + selection.Ext);
+            report(name, selection.Bytes, 0);
+        }
         var root = Path.GetDirectoryName(assembled)!;
         var output = Path.Combine(root, "video");
         var gate = new object();
@@ -218,7 +310,7 @@ public static class YouTube
                     lock (gate)
                     {
                         total += delta;
-                        report(request.FileName!, selection.Bytes, total);
+                        report(name, selection.Bytes, total);
                     }
                 }, ct);
                 status = "Concluída";
@@ -267,7 +359,7 @@ public static class YouTube
                     parallel = false;
                     source.State = "Tentando em modo tradicional";
                     total = 0;
-                    report(request.FileName!, selection.Bytes, 0);
+                    report(name, selection.Bytes, 0);
                     File.Delete(path);
                 }
             }
@@ -277,6 +369,7 @@ public static class YouTube
             if (!File.Exists(path) || new FileInfo(path).Length == 0) throw new IOException("Arquivo de vídeo incompleto.");
             File.Move(path, assembled, true);
             source.State = "Concluído";
+            return name;
         }
         catch { source.State = token.IsCancellationRequested ? "Pausado" : "Falha"; throw; }
     }

@@ -132,6 +132,15 @@ public sealed class DownloadQueue : IAsyncDisposable
         }
     }
 
+    /// <summary>Põe vários downloads prontos na fila, na ordem recebida (ex.: os vídeos de uma playlist).</summary>
+    public Guid[] AddMany(IEnumerable<DownloadRequest> input)
+    {
+        var requests = input.Select(request => request.Validate()).ToArray();
+        if (requests.Length == 0)
+            throw new ArgumentException("Escolha ao menos um vídeo.");
+        return Enqueue(requests, CancellationToken.None);
+    }
+
     public Guid[] AddBatch(IEnumerable<string> urls, string folder, int connections, bool categorize = false)
     {
         var requests = urls.Select(url => new DownloadRequest(url, categorize ? DownloadFolders.ForFile(folder, DownloadRequest.NameFromUrl(url)) : folder, Connections: connections).Validate())
@@ -268,7 +277,9 @@ public sealed class DownloadQueue : IAsyncDisposable
                 lock (gate)
                 {
                     var index = Find(entry.Id);
-                    transfers[index] = transfers[index] with { FileName = transfers[index].Request.FileName ?? name, Total = total, Received = received };
+                    // Itens de playlist só sabem a resolução e a extensão na hora de baixar: vale o nome informado pelo download.
+                    transfers[index] = transfers[index] with { FileName = transfers[index].Request.Video?.IsAuto == true ? name :
+                        transfers[index].Request.FileName ?? name, Total = total, Received = received };
                 }
             }, token, approval);
         }

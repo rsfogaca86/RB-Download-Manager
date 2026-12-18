@@ -46,12 +46,12 @@ try
     using var client = new NamedPipeClientStream(".", BrowserWire.PipeName, PipeDirection.InOut,
         PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
     try { await client.ConnectAsync(450, deadline.Token); }
-    catch (TimeoutException) when (command.Command is "ping" or "add" or "video")
+    catch (TimeoutException) when (command.Command is "ping" or "add" or "video" or "playlist")
     {
         DesktopLauncher.Start(command.Command != "ping");
         await client.ConnectAsync(6500, deadline.Token);
     }
-    if (command.Command == "video")
+    if (command.Command is "video" or "playlist")
         DesktopLauncher.GrantForeground(client);
     await BrowserWire.WriteAsync(client, command, deadline.Token);
     var reply = await BrowserWire.ReadAsync<BrowserReply>(client, deadline.Token);

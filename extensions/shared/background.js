@@ -97,6 +97,18 @@ api.runtime.onMessage.addListener((message, sender, respond) => {
             fileName: message.title, video: message.video }).then(respond);
         return true;
     }
+    if (sender.tab && sender.frameId === 0 && message?.command === "playlist") {
+        const page = new URL(sender.url);
+        if (!["https://www.youtube.com", "https://m.youtube.com"].includes(page.origin)) return false;
+        // Só o ID da playlist atravessa; o endereço é montado aqui.
+        const list = message.list;
+        if (typeof list !== "string" || !/^[A-Za-z0-9_-]{2,64}$/.test(list)) {
+            respond({ ok: false, message: "Abra um vídeo de uma playlist do YouTube." });
+            return false;
+        }
+        send({ command: "playlist", url: "https://www.youtube.com/playlist?list=" + list }).then(respond);
+        return true;
+    }
     if (sender.url !== api.runtime.getURL("popup.html")) return false;
     if (!["add", "ping"].includes(message?.command)) return false;
     send({ command: message.command, url: message.url }).then(respond);

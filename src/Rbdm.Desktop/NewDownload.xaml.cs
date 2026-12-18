@@ -19,6 +19,8 @@ public partial class NewDownload : Window
     public string[] Links => Url.Text.Split(['\r', '\n'],
         StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Distinct().ToArray();
     public DownloadRequest? Request { get; private set; }
+    /// <summary>ID da playlist do YouTube quando o link colado é de uma playlist.</summary>
+    public string? Playlist { get; private set; }
 
     public NewDownload()
     {
@@ -99,6 +101,13 @@ public partial class NewDownload : Window
             PreviewInfo.Text = $"{links.Length} links distintos. Cada arquivo usará o nome enviado pela origem.";
             return;
         }
+        if (YouTube.PlaylistId(links.FirstOrDefault()) != null)
+        {
+            Suggest("", UserSettings.Current.Connections);
+            PreviewInfo.Text = Ui.T("Playlist do YouTube. Continue para escolher os vídeos e a qualidade.");
+            Start.Content = Ui.T("Escolher vídeos");
+            return;
+        }
         string url;
         try { url = DownloadRequest.ValidateUrl(links.FirstOrDefault() ?? ""); }
         catch (ArgumentException)
@@ -160,6 +169,12 @@ public partial class NewDownload : Window
             var links = Links;
             if (links.Length == 0)
                 throw new ArgumentException("Cole um link HTTP ou HTTPS.");
+            if (links.Length == 1 && YouTube.PlaylistId(links[0]) is { } list)
+            {
+                Playlist = list;
+                DialogResult = true;
+                return;
+            }
             for (var i = 0; i < links.Length; i++)
             {
                 try { DownloadRequest.ValidateUrl(links[i]); }

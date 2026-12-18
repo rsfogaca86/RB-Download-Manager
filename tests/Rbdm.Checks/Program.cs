@@ -22,6 +22,39 @@ using (var sample = System.Text.Json.JsonDocument.Parse("""
     Console.WriteLine("Áudio pt-BR, português, original e demais faixas: OK.");
 }
 
+using (var sample = System.Text.Json.JsonDocument.Parse("""
+    {"title":"Minha playlist","entries":[
+        {"id":"aaaaaaaaaaa","title":"Primeiro","duration":61.4},
+        {"id":"bbbbbbbbbbb","title":"[Private video]"},
+        {"id":"ccccccccccc","title":"[Deleted video]"},
+        {"id":"aaaaaaaaaaa","title":"Repetido"},
+        {"id":"curto","title":"ID inválido"},
+        {"id":"ddddddddddd","title":"  "}
+    ]}
+    """))
+{
+    var list = YouTube.ReadPlaylist("PL123", sample.RootElement);
+    Check(list.Title == "Minha playlist" && list.Entries.Length == 2, "entradas válidas da playlist");
+    Check(list.Entries[0] is { Id: "aaaaaaaaaaa", Title: "Primeiro", Seconds: 61 } && list.Entries[1].Title == "ddddddddddd",
+        "título e duração da playlist");
+    Check(YouTube.PlaylistId("https://www.youtube.com/watch?v=aaaaaaaaaaa&list=PLx_Y-9z") == "PLx_Y-9z", "playlist no link do vídeo");
+    Check(YouTube.PlaylistId("https://m.youtube.com/playlist?list=OLAK5uy_abc") == "OLAK5uy_abc", "página da playlist");
+    Check(YouTube.PlaylistId("https://www.youtube.com/watch?v=aaaaaaaaaaa") == null &&
+          YouTube.PlaylistId("https://evil.example/playlist?list=PL123") == null &&
+          YouTube.PlaylistId("https://www.youtube.com/playlist?list=PL%2F..") == null, "links sem playlist válida");
+    var auto = VideoSelection.Auto(720);
+    auto.Validate();
+    Check(auto.IsAuto, "seleção automática");
+    VideoSelection[] formats = [
+        new(2160, 3840, 30, "313+140", "webm", 9), new(1080, 1920, 30, "137+140", "mp4", 5),
+        new(720, 1280, 30, "247+251", "webm", 3), new(720, 1280, 30, "136+140", "mp4", 3), new(360, 640, 30, "18", "mp4", 1)];
+    Check(YouTube.PickAuto(formats, 720)!.Format == "136+140", "maior resolução até o limite, preferindo MP4");
+    Check(YouTube.PickAuto(formats, 16384)!.Height == 2160, "melhor disponível");
+    Check(YouTube.PickAuto(formats, 240)!.Height == 360, "nenhuma cabe: a menor");
+    Check(YouTube.PickAuto([new(1920, 1080, 30, "137", "mp4", 1)], 1080)!.Height == 1920, "vídeo vertical pelo lado menor");
+    Console.WriteLine("Playlist: leitura, link, seleção automática de resolução: OK.");
+}
+
 Check(DownloadQueue.InSchedule(22,22,6) && DownloadQueue.InSchedule(2,22,6) &&
     !DownloadQueue.InSchedule(6,22,6) && !DownloadQueue.InSchedule(21,22,6) &&
     DownloadQueue.InSchedule(8,8,17) && !DownloadQueue.InSchedule(17,8,17), "horários diurnos e noturnos");

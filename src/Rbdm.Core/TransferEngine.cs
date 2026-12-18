@@ -55,8 +55,8 @@ public sealed class TransferEngine : IDisposable
         var assembled = Path.Combine(work, Assembled);
         if (request.Video is not null)
         {
-            await YouTube.DownloadAsync(request, assembled, meters[0], connections, report, token);
-            return await FinishAsync(request.FileName!);
+            var video = await YouTube.DownloadAsync(request, assembled, meters[0], connections, report, token);
+            return await FinishAsync(video);
         }
 
         var urls = new[] { request.Url }.Concat(request.Mirrors ?? []).ToArray();

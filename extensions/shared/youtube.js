@@ -28,6 +28,10 @@
       #choices button:hover { background:#d9f7ed }
       #choices span {font-size:12px;color:#50617a;font-weight:400}
       p {margin:9px 10px;color:#50617a;white-space:normal}
+      #playlist {display:block;width:calc(100% - 12px);margin:6px 6px 0;padding:10px;border-radius:7px;
+        background:#d9f7ed;color:#004d3d;font-weight:600;text-align:left}
+      #playlist:hover {background:#bdeedd}
+      #playlist[hidden] {display:none}
     </style>
     <button id="trigger" type="button" title="Baixar com RBDM" aria-label="Baixar com RBDM" aria-expanded="false" aria-controls="panel">
       <svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
@@ -36,11 +40,27 @@
     </button>
     <section id="panel" hidden aria-label="Resoluções do vídeo">
       <header>Baixar com RBDM<button type="button" aria-label="Fechar"><svg width="16" height="16" viewBox="0 0 16 16" stroke="currentColor" stroke-width="1.6"><path d="M3 3l10 10M13 3L3 13"/></svg></button></header>
+      <button id="playlist" type="button" hidden>Baixar a playlist inteira</button>
       <div id="choices" aria-live="polite"></div>
     </section>`;
     const trigger = root.querySelector("#trigger");
     const panel = root.querySelector("#panel");
     const choices = root.querySelector("#choices");
+    const playlistButton = root.querySelector("#playlist");
+    const playlistId = () => {
+        const list = new URL(location.href).searchParams.get("list");
+        return list && /^[A-Za-z0-9_-]{2,64}$/.test(list) ? list : null;
+    };
+    playlistButton.addEventListener("click", async event => {
+        const list = playlistId();
+        if (!event.isTrusted || !list) return;
+        const version = generation;
+        message("Abrindo a playlist no RBDM…");
+        try {
+            const reply = await api.runtime.sendMessage({ command: "playlist", list });
+            if (version === generation) message(reply?.message || "Confira a conexão com o RBDM.");
+        } catch { if (version === generation) message("Confira a conexão com o RBDM."); }
+    });
     let current, generation = 0;
     const videoId = () => location.pathname === "/watch" ? new URL(location.href).searchParams.get("v") :
         location.pathname.match(/^\/shorts\/([\w-]{11})$/)?.[1];
@@ -63,6 +83,7 @@
         const id = videoId(), version = ++generation;
         current = id;
         trigger.setAttribute("aria-expanded", "true");
+        playlistButton.hidden = !playlistId();
         panel.hidden = false;
         message("Consultando resoluções disponíveis…");
         try {

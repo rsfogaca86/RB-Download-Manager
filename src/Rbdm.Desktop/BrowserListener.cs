@@ -7,7 +7,7 @@ namespace Rbdm.Desktop;
 
 internal static class BrowserListener
 {
-    public static async Task ListenAsync(DownloadQueue queue, Action<Guid?> restore, CancellationToken token)
+    public static async Task ListenAsync(DownloadQueue queue, Action<Guid?> restore, Action<string> playlist, CancellationToken token)
     {
         var handlers = new List<Task>();
         try
@@ -19,7 +19,7 @@ internal static class BrowserListener
                 try { await pipe.WaitForConnectionAsync(token); }
                 catch { pipe.Dispose(); throw; }
                 handlers.RemoveAll(task => task.IsCompleted);
-                handlers.Add(HandleAsync(pipe, queue, restore, token));
+                handlers.Add(HandleAsync(pipe, queue, restore, playlist, token));
                 if (handlers.Count >= 7)
                     await Task.WhenAny(handlers);
             }
@@ -28,7 +28,8 @@ internal static class BrowserListener
         finally { await Task.WhenAll(handlers); }
     }
 
-    private static async Task HandleAsync(NamedPipeServerStream pipe, DownloadQueue queue, Action<Guid?> restore, CancellationToken token)
+    private static async Task HandleAsync(NamedPipeServerStream pipe, DownloadQueue queue, Action<Guid?> restore,
+        Action<string> playlist, CancellationToken token)
     {
         using (pipe)
         using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(token))
@@ -47,6 +48,7 @@ internal static class BrowserListener
                     "prepare" => PrepareVideo(),
                     "video" when message is { Url: not null, Video: not null } => await AddAsync(message, queue, restore, deadline.Token),
                     "add" when message.Url is not null => await AddAsync(message, queue, restore, deadline.Token),
+                    "playlist" when YouTube.PlaylistId(message.Url) is { } list => OpenPlaylist(list, playlist),
                     _ => new(false, "Comando inválido.")
                 };
             }
@@ -59,6 +61,12 @@ internal static class BrowserListener
             try { await BrowserWire.WriteAsync(pipe, reply, deadline.Token); }
             catch (Exception ex) when (ex is IOException or OperationCanceledException) { }
         }
+    }
+
+    private static BrowserReply OpenPlaylist(string list, Action<string> playlist)
+    {
+        playlist(list);
+        return new(true, "Escolha os vídeos da playlist no RBDM.");
     }
 
     private static BrowserReply PrepareVideo()
