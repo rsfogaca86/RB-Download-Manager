@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "RB Download Manager",
   "version": "0.5.13",
-  "description": "Envie downloads HTTP e HTTPS para o RBDM no Windows.",
+  "description": "Envie downloads, vídeos e playlists do YouTube para o RB Download Manager, o gerenciador de downloads para Windows.",
   "browser_specific_settings": {
     "gecko": {
       "id": "rbdm@rbdownloadmanager.local",

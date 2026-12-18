@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "RB Download Manager",
   "version": "0.5.13",
-  "description": "Envie downloads HTTP e HTTPS para o RBDM no Windows.",
+  "description": "Envie downloads, vídeos e playlists do YouTube para o RB Download Manager, o gerenciador de downloads para Windows.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA2IZCyejKrCKC9ksEbigQ0lxx1U4cgBxaV1ySiEwiOChtMg1VQC+bDAOZ1gTNlzLjoLeMtdRYE7ToRtb/5BoMWPJ6TvFNiYzWTn/okGBXAHyKZB5QWD04PpTBeykJs/5nR/cBoYsdv7AI90SU6bF3mo2q4fuSLnCHbKVLo06+wKgsYZ3hk27uHPijznfOggK1LvvzIOXXdqD0AlisNX0RXyv6jd/7cXZWzZpRvCow8px4XRtWp6V5FmoPbaOfgu/NLtbf6hgWuR4iMSfSS0Wk3544Z3Q1AReN5+gFmLZjzoJjx/c1kQLfrQh4wRgK1PT3vbLw2al22WGfr8AIPfYmgQIDAQAB",
   "permissions": ["contextMenus", "downloads", "nativeMessaging", "storage"],
   "incognito": "not_allowed",
