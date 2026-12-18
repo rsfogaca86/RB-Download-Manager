@@ -11,9 +11,13 @@
          Vazio enquanto a extensão não estiver publicada; preenchido, a ponte aceita a extensão da loja
          e Navegadores instala pelo Edge Add-ons. -->
     <RbdmEdgeStoreId>jpmfdlgfamchknimcahfedbeegeaoepm</RbdmEdgeStoreId>
+    <!-- ID na Chrome Web Store. A ponte aceita a extensão da loja, mas Navegadores continua instalando por
+         pasta no Chrome: a versão da loja não tem o botão do YouTube. -->
+    <RbdmChromeStoreId>llnancadgbggnhpffdanholhbicbocjn</RbdmChromeStoreId>
   </PropertyGroup>
   <ItemGroup>
     <AssemblyMetadata Include="UpdateRepository" Value="$(RbdmRepository)" />
     <AssemblyMetadata Include="EdgeStoreId" Value="$(RbdmEdgeStoreId)" />
+    <AssemblyMetadata Include="ChromeStoreId" Value="$(RbdmChromeStoreId)" />
   </ItemGroup>
 </Project>

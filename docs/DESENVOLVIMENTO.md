@@ -77,6 +77,12 @@ Cada release gera `dist/loja/RBDM-Chromium-loja-X.Y.Z.zip`: a extensão Chromium
 
 A extensão instalada pela loja não se recarrega sozinha (quem atualiza é o Edge), então uma versão do app pode rodar alguns dias com a extensão anterior da loja. Ao mudar os comandos entre extensão e ponte, mantenha a ponte aceitando os comandos da versão anterior.
 
+## Chrome Web Store
+
+A loja do Chrome proíbe facilitar o download de vídeos do YouTube: a 0.5.12 foi rejeitada em 18/12/2026 (Blue Zinc). Por isso ela recebe uma variante, `dist/loja/RBDM-Chrome-loja-X.Y.Z.zip`, gerada por `scripts/pacote-loja-chrome.ps1` (o `publicar.ps1` também o chama). Ela sai sem os scripts do YouTube e do Cinema Livre, remove de `background.js` o trecho entre as marcas `fora-da-loja-do-chrome` e recusa links do YouTube. O envio é manual. O ID da loja fica em `RbdmChromeStoreId` (`Directory.Build.props`), e a ponte aceita essa extensão; Navegadores continua instalando por pasta no Chrome. Não mande à loja do Chrome o `RBDM-Chromium-loja`, que é o pacote do Edge.
+
+Teste: extraia o ZIP e execute `node tests/Rbdm.TrayChecks/loja-chrome.cjs <pasta>`, com `playwright-core` disponível.
+
 ## Compilar e validar
 
 Execute os comandos em PowerShell no Windows com o SDK .NET 10.

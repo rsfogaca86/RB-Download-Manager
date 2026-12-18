@@ -27,10 +27,19 @@ internal static class BrowserSetup
     public static string FolderFor(string family) => Path.Combine(ExtensionsRoot, family);
 
     /// <summary>ID da extensão na loja do Edge (RbdmEdgeStoreId no Directory.Build.props), ou null antes de publicada.</summary>
-    public static string? EdgeStoreId { get; } = typeof(BrowserSetup).Assembly
+    public static string? EdgeStoreId { get; } = StoreId("EdgeStoreId");
+
+    /// <summary>ID da extensão na Chrome Web Store (RbdmChromeStoreId no Directory.Build.props), ou null.</summary>
+    public static string? ChromeStoreId { get; } = StoreId("ChromeStoreId");
+
+    private static string? StoreId(string name) => typeof(BrowserSetup).Assembly
         .GetCustomAttributes(typeof(System.Reflection.AssemblyMetadataAttribute), false)
         .OfType<System.Reflection.AssemblyMetadataAttribute>()
-        .FirstOrDefault(a => a.Key == "EdgeStoreId")?.Value is { Length: 32 } id && id.All(c => c is >= 'a' and <= 'p') ? id : null;
+        .FirstOrDefault(a => a.Key == name)?.Value is { Length: 32 } id && id.All(c => c is >= 'a' and <= 'p') ? id : null;
+
+    /// <summary>Extensões que a ponte aceita: a da pasta fixa e as das lojas, que dão a cada uma um ID próprio.</summary>
+    public static string[] AllowedOrigins() => new[] { ChromiumId(), EdgeStoreId, ChromeStoreId }
+        .OfType<string>().Select(id => $"chrome-extension://{id}/").ToArray();
 
     /// <summary>O Edge instala pela loja quando a extensão já está publicada lá.</summary>
     public static bool UsesStore(BrowserTarget target) => target.Name == "Microsoft Edge" && EdgeStoreId != null;
@@ -293,7 +302,8 @@ internal static class BrowserSetup
     /// <summary>Procura o ID da extensão nos perfis do navegador (somente leitura).</summary>
     public static bool IsInstalled(BrowserTarget target, string chromiumId, string geckoId) =>
         target.Family == "firefox" ? FirefoxState(target, geckoId) == "permanent"
-            : ChromiumInstalled(target, chromiumId) || (UsesStore(target) && ChromiumInstalled(target, EdgeStoreId!));
+            : ChromiumInstalled(target, chromiumId) || (UsesStore(target) && ChromiumInstalled(target, EdgeStoreId!))
+                || (target.Name == "Google Chrome" && ChromeStoreId != null && ChromiumInstalled(target, ChromeStoreId));
 
     /// <summary>"permanent", "temporary" ou null, lido do extensions.json dos perfis do Firefox.</summary>
     public static string? FirefoxState(BrowserTarget target, string geckoId)

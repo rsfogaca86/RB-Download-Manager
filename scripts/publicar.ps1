@@ -45,7 +45,7 @@ foreach ($browser in 'chromium', 'firefox') {
     Copy-Item -LiteralPath (Join-Path $project "extensions/$browser/manifest.json") -Destination $output -Force
 }
 
-# Pacote das lojas Chromium (Edge Add-ons, e serve à Chrome Web Store): os arquivos na raiz do ZIP e o
+# Pacote da loja do Edge (a Chrome Web Store recebe a variante de pacote-loja-chrome.ps1): os arquivos na raiz do ZIP e o
 # manifest sem "key", porque a loja dá à extensão um ID próprio. Fica fora da release do GitHub.
 $store = Join-Path $base "loja/RBDM-Chromium-loja-$version.zip"
 New-Item -ItemType Directory -Path (Split-Path $store) -Force | Out-Null
@@ -58,6 +58,7 @@ $storeManifest.PSObject.Properties.Remove('key')
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 if (Test-Path -LiteralPath $store) { Remove-Item -LiteralPath $store -Force }
 [IO.Compression.ZipFile]::CreateFromDirectory($storeSource, $store, [IO.Compression.CompressionLevel]::Optimal, $false)
+& (Join-Path $PSScriptRoot 'pacote-loja-chrome.ps1')
 
 if ($FirefoxXpi) {
     if (-not (Test-Path -LiteralPath $FirefoxXpi)) { throw "Extensão assinada não encontrada: $FirefoxXpi" }

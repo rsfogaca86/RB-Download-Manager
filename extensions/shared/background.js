@@ -3,6 +3,8 @@ const host = "com.rbdownloadmanager.bridge";
 const forwarding = new Set();
 const attempted = new Set();
 const defaults = { automatic: true, minimumMiB: 0 };
+// Sites recusados. Vazio aqui; scripts/pacote-loja-chrome.ps1 preenche no pacote da Chrome Web Store.
+const refusedSites = [];
 
 async function feedback(reply) {
     await api.action.setBadgeText({ text: reply.ok ? "OK" : "!" });
@@ -19,9 +21,17 @@ function directLink(value) {
     }
 }
 
+function refused(value) {
+    const name = new URL(value).hostname.replace(/\.$/, "");
+    return refusedSites.some(site => name === site || name.endsWith("." + site));
+}
+
 async function send(command) {
     if (command.command === "add" && !directLink(command.url)) {
         return { ok: false, message: "Informe um link direto HTTP ou HTTPS." };
+    }
+    if (command.command === "add" && refused(command.url)) {
+        return { ok: false, message: "Esta extensão não baixa conteúdo deste site." };
     }
     try {
         return await api.runtime.sendNativeMessage(host, command);
@@ -82,6 +92,7 @@ api.contextMenus.onClicked.addListener(async (info, tab) => {
 });
 
 api.runtime.onMessage.addListener((message, sender, respond) => {
+    // <fora-da-loja-do-chrome>
     if (sender.tab && sender.frameId === 0 &&
         ["formats", "video"].includes(message?.command)) {
         const page = new URL(sender.url);
@@ -122,6 +133,7 @@ api.runtime.onMessage.addListener((message, sender, respond) => {
         send({ command: "add", url, fileName: `${name} - ${height}p.mp4` }).then(respond);
         return true;
     }
+    // </fora-da-loja-do-chrome>
     if (sender.url !== api.runtime.getURL("popup.html")) return false;
     if (!["add", "ping"].includes(message?.command)) return false;
     send({ command: message.command, url: message.url }).then(respond);
@@ -130,7 +142,7 @@ api.runtime.onMessage.addListener((message, sender, respond) => {
 
 function eligible(item) {
     return item && item.state === "in_progress" && item.danger === "safe" &&
-        directLink(item.finalUrl || item.url);
+        directLink(item.finalUrl || item.url) && !refused(item.finalUrl || item.url);
 }
 
 async function consider(id) {

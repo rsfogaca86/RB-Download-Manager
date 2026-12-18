@@ -284,9 +284,7 @@ public partial class IntegrationDialog : Window
         File.WriteAllText(chromiumPath, JsonSerializer.Serialize(new
         {
             name = Host, description = "RB Download Manager", path = bridge, type = "stdio",
-            // A extensão da pasta fixa e, quando publicada, a da loja do Edge (ID próprio, dado pela loja).
-            allowed_origins = new[] { BrowserSetup.ChromiumId(), BrowserSetup.EdgeStoreId }
-                .OfType<string>().Select(id => $"chrome-extension://{id}/").ToArray()
+            allowed_origins = BrowserSetup.AllowedOrigins()
         }));
         File.WriteAllText(firefoxPath, JsonSerializer.Serialize(new
         {

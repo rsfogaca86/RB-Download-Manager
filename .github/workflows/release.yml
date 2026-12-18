@@ -133,11 +133,13 @@ jobs:
             ($summary ? $summary : "RB Download Manager $env:GITHUB_REF_NAME")
           ) | Set-Content -LiteralPath notas.md -Encoding utf8
           gh release create $env:GITHUB_REF_NAME @assets --title "RBDM $env:GITHUB_REF_NAME" --notes-file notas.md --latest
-      - name: Guardar pacote da loja do Edge
+      - name: Guardar pacotes das lojas do Edge e do Chrome
         uses: actions/upload-artifact@v4
         with:
           name: pacote-loja-chromium
-          path: dist/loja/RBDM-Chromium-loja-*.zip
+          path: |
+            dist/loja/RBDM-Chromium-loja-*.zip
+            dist/loja/RBDM-Chrome-loja-*.zip
           if-no-files-found: error
       - name: Publicar na loja do Edge
         # Só depois da primeira publicação manual em Partner Center (a API não cria produto). A revisão da
