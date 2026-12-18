@@ -10,7 +10,7 @@
     <!-- ID da extensão na loja do Edge (32 letras de a a p, em Partner Center > Extensão > Identidade).
          Vazio enquanto a extensão não estiver publicada; preenchido, a ponte aceita a extensão da loja
          e Navegadores instala pelo Edge Add-ons. -->
-    <RbdmEdgeStoreId></RbdmEdgeStoreId>
+    <RbdmEdgeStoreId>jpmfdlgfamchknimcahfedbeegeaoepm</RbdmEdgeStoreId>
   </PropertyGroup>
   <ItemGroup>
     <AssemblyMetadata Include="UpdateRepository" Value="$(RbdmRepository)" />
