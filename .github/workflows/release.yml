@@ -133,3 +133,47 @@ jobs:
             ($summary ? $summary : "RB Download Manager $env:GITHUB_REF_NAME")
           ) | Set-Content -LiteralPath notas.md -Encoding utf8
           gh release create $env:GITHUB_REF_NAME @assets --title "RBDM $env:GITHUB_REF_NAME" --notes-file notas.md --latest
+      - name: Guardar pacote da loja do Edge
+        uses: actions/upload-artifact@v4
+        with:
+          name: pacote-loja-chromium
+          path: dist/loja/RBDM-Chromium-loja-*.zip
+          if-no-files-found: error
+      - name: Publicar na loja do Edge
+        # Só depois da primeira publicação manual em Partner Center (a API não cria produto). A revisão da
+        # Microsoft leva dias: a versão do GitHub já está publicada e não depende dela.
+        shell: pwsh
+        env:
+          EDGE_CLIENT_ID: ${{ secrets.EDGE_CLIENT_ID }}
+          EDGE_API_KEY: ${{ secrets.EDGE_API_KEY }}
+          EDGE_PRODUCT_ID: ${{ secrets.EDGE_PRODUCT_ID }}
+        run: |
+          if (-not $env:EDGE_CLIENT_ID -or -not $env:EDGE_API_KEY -or -not $env:EDGE_PRODUCT_ID) {
+            Write-Host 'Loja do Edge ainda não configurada (EDGE_CLIENT_ID, EDGE_API_KEY, EDGE_PRODUCT_ID): envio pulado.'
+            exit 0
+          }
+          $version = $env:GITHUB_REF_NAME.TrimStart('v')
+          $base = "https://api.addons.microsoftedge.microsoft.com/v1/products/$env:EDGE_PRODUCT_ID/submissions"
+          $headers = @{ Authorization = "ApiKey $env:EDGE_API_KEY"; 'X-ClientID' = $env:EDGE_CLIENT_ID }
+          function Wait-Operation([string]$Url) {
+            for ($i = 0; $i -lt 60; $i++) {
+              Start-Sleep 10
+              $state = Invoke-RestMethod -Uri $Url -Headers $headers
+              if ($state.status -ne 'InProgress') { return $state }
+            }
+            throw "A loja do Edge não respondeu a tempo: $Url"
+          }
+          $upload = Invoke-WebRequest -Method Post -Uri "$base/draft/package" -Headers $headers -ContentType 'application/zip' `
+            -InFile "dist/loja/RBDM-Chromium-loja-$version.zip"
+          $state = Wait-Operation "$base/draft/package/operations/$($upload.Headers.Location)"
+          if ($state.status -ne 'Succeeded') { throw "Envio do pacote recusado: $($state.errorCode) $($state.message) $($state.errors | ConvertTo-Json -Compress)" }
+          $notes = @{ notes = "RBDM $version. Extensão do RB Download Manager para Windows; comunica-se só com o aplicativo local por Native Messaging." } | ConvertTo-Json
+          $publish = Invoke-WebRequest -Method Post -Uri $base -Headers $headers -ContentType 'application/json' -Body $notes
+          $state = Wait-Operation "$base/operations/$($publish.Headers.Location)"
+          if ($state.status -eq 'Succeeded') { Write-Host "Versão $version enviada para revisão na loja do Edge."; exit 0 }
+          if ($state.errorCode -eq 'InProgressSubmission') {
+            Write-Warning 'A versão anterior ainda está em revisão na loja do Edge. O pacote novo ficou no rascunho e vai na próxima publicação.'
+            exit 0
+          }
+          throw "Publicação recusada pela loja do Edge: $($state.errorCode) $($state.message)"
+

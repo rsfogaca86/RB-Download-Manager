@@ -61,6 +61,16 @@ O RBDM também confere o que cada navegador usa de fato: no Chromium, a pasta re
 
 O repositório usado pelo atualizador fica em `RbdmRepository`, no `Directory.Build.props`.
 
+## Loja do Edge (Edge Add-ons)
+
+Cada release gera `dist/loja/RBDM-Chromium-loja-X.Y.Z.zip`: a extensão Chromium com os arquivos na raiz e o manifesto sem `key`, porque a loja dá um ID próprio. O ZIP fica no artefato `pacote-loja-chromium` da execução do workflow, fora da release do GitHub.
+
+1. **Primeira vez, em Partner Center (manual; a API não cria produto):** crie a conta de desenvolvedor (sem taxa), envie o ZIP da loja e preencha a página: descrição, ícone, capturas, política de privacidade e a justificativa de `nativeMessaging` (a extensão só conversa com o RBDM instalado no computador). A revisão da Microsoft leva alguns dias.
+2. **ID da loja:** copie o ID da extensão (32 letras) para `RbdmEdgeStoreId` no `Directory.Build.props` e publique uma versão. A ponte passa a aceitar as duas extensões, a da pasta fixa e a da loja, e no Edge o botão Instalar abre a página da loja. Se o Edge ainda tiver a cópia por pasta, Navegadores pede para removê-la.
+3. **Versões seguintes, automáticas:** em Partner Center > Microsoft Edge > Publish API, ative a API e crie as credenciais. Cadastre os segredos `EDGE_CLIENT_ID`, `EDGE_API_KEY` e `EDGE_PRODUCT_ID` (o GUID do produto). O workflow envia o ZIP e pede a publicação. Se a versão anterior ainda estiver em revisão, o pacote fica no rascunho e entra na próxima; a release do GitHub não espera a loja. A chave da API tem validade: renove quando o Partner Center indicar.
+
+A extensão instalada pela loja não se recarrega sozinha (quem atualiza é o Edge), então uma versão do app pode rodar alguns dias com a extensão anterior da loja. Ao mudar os comandos entre extensão e ponte, mantenha a ponte aceitando os comandos da versão anterior.
+
 ## Compilar e validar
 
 Execute os comandos em PowerShell no Windows com o SDK .NET 10.

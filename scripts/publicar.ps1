@@ -45,6 +45,20 @@ foreach ($browser in 'chromium', 'firefox') {
     Copy-Item -LiteralPath (Join-Path $project "extensions/$browser/manifest.json") -Destination $output -Force
 }
 
+# Pacote das lojas Chromium (Edge Add-ons, e serve à Chrome Web Store): os arquivos na raiz do ZIP e o
+# manifest sem "key", porque a loja dá à extensão um ID próprio. Fica fora da release do GitHub.
+$store = Join-Path $base "loja/RBDM-Chromium-loja-$version.zip"
+New-Item -ItemType Directory -Path (Split-Path $store) -Force | Out-Null
+$storeSource = Join-Path $base 'loja/chromium'
+if (Test-Path -LiteralPath $storeSource) { Remove-Item -LiteralPath $storeSource -Recurse -Force }
+Copy-Item -LiteralPath (Join-Path $package 'extensions/chromium') -Destination $storeSource -Recurse
+$storeManifest = Get-Content -Raw -LiteralPath (Join-Path $storeSource 'manifest.json') | ConvertFrom-Json
+$storeManifest.PSObject.Properties.Remove('key')
+[IO.File]::WriteAllText((Join-Path $storeSource 'manifest.json'), ($storeManifest | ConvertTo-Json -Depth 10), [Text.UTF8Encoding]::new($false))
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+if (Test-Path -LiteralPath $store) { Remove-Item -LiteralPath $store -Force }
+[IO.Compression.ZipFile]::CreateFromDirectory($storeSource, $store, [IO.Compression.CompressionLevel]::Optimal, $false)
+
 if ($FirefoxXpi) {
     if (-not (Test-Path -LiteralPath $FirefoxXpi)) { throw "Extensão assinada não encontrada: $FirefoxXpi" }
     Copy-Item -LiteralPath $FirefoxXpi -Destination (Join-Path $package 'extensions/rbdm-firefox.xpi') -Force

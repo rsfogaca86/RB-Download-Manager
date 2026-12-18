@@ -43,14 +43,16 @@ async function followApp() {
         const reply = await api.runtime.sendNativeMessage(host, { command: "version" });
         const current = api.runtime.getManifest().version;
         if (!reply?.ok || !/^\d+\.\d+\.\d+$/.test(reply.message) || reply.message === current) return;
+        // Instalada por loja (Edge Add-ons) ou XPI assinado: quem atualiza é o navegador; recarregar não adianta.
+        const self = await api.management?.getSelf?.().catch(() => null);
+        if (self && self.installType !== "development") {
+            try { await api.runtime.requestUpdateCheck?.(); } catch { /* sem canal de atualização */ }
+            return;
+        }
         const { reloadedFor, reloadTries = 0 } = await api.storage.local.get(["reloadedFor", "reloadTries"]);
         const tries = reloadedFor === reply.message ? reloadTries : 0;
         if (tries >= 3) return;
         await api.storage.local.set({ reloadedFor: reply.message, reloadTries: tries + 1 });
-        // Extensão assinada (Firefox): pede a atualização ao navegador quando ele oferece essa função.
-        if (api.runtime.requestUpdateCheck) {
-            try { await api.runtime.requestUpdateCheck(); } catch { /* sem canal de atualização */ }
-        }
         api.runtime.reload();
     } catch {
         // Ponte ausente: a extensão continua funcionando com a versão carregada.

@@ -98,6 +98,12 @@ public partial class IntegrationDialog : Window
             StepsTitle.Text = Ui.T("Confirme a atualização no Firefox.");
             StepsText.Text = Ui.T("Na janela do Firefox, clique em Adicionar (ou Atualizar). A versão nova substitui a anterior e mantém as permissões.");
         }
+        else if (BrowserSetup.UsesStore(target))
+        {
+            BrowserSetup.Open(target, replaceOld: true);
+            StepsTitle.Text = Ui.T("Instale pela loja do Edge.");
+            StepsText.Text = Ui.T("Na página que abriu, clique em Obter. Depois cole edge://extensions na barra (o endereço já está copiado) e remova a cópia antiga do RB Download Manager, a que não veio da loja.");
+        }
         else if (reason == "folder")
         {
             BrowserSetup.Open(target, replaceOld: true);
@@ -230,7 +236,12 @@ public partial class IntegrationDialog : Window
         current = pending.Dequeue();
         BrowserSetup.Open(current);
         Steps.Visibility = Visibility.Visible;
-        if (current.Family == "firefox" && BrowserSetup.HasSignedFirefox)
+        if (BrowserSetup.UsesStore(current))
+        {
+            StepsTitle.Text = Ui.T("Confirme na loja do Edge.");
+            StepsText.Text = Ui.T("Na página que abriu, clique em Obter e depois em Adicionar extensão. A loja mantém a extensão atualizada.");
+        }
+        else if (current.Family == "firefox" && BrowserSetup.HasSignedFirefox)
         {
             StepsTitle.Text = Ui.T("Confirme no Firefox.");
             StepsText.Text = BrowserSetup.FirefoxAlwaysPrivate(current)
@@ -273,7 +284,9 @@ public partial class IntegrationDialog : Window
         File.WriteAllText(chromiumPath, JsonSerializer.Serialize(new
         {
             name = Host, description = "RB Download Manager", path = bridge, type = "stdio",
-            allowed_origins = new[] { $"chrome-extension://{BrowserSetup.ChromiumId()}/" }
+            // A extensão da pasta fixa e, quando publicada, a da loja do Edge (ID próprio, dado pela loja).
+            allowed_origins = new[] { BrowserSetup.ChromiumId(), BrowserSetup.EdgeStoreId }
+                .OfType<string>().Select(id => $"chrome-extension://{id}/").ToArray()
         }));
         File.WriteAllText(firefoxPath, JsonSerializer.Serialize(new
         {

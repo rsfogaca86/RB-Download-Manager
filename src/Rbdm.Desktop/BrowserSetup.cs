@@ -26,6 +26,17 @@ internal static class BrowserSetup
 
     public static string FolderFor(string family) => Path.Combine(ExtensionsRoot, family);
 
+    /// <summary>ID da extensão na loja do Edge (RbdmEdgeStoreId no Directory.Build.props), ou null antes de publicada.</summary>
+    public static string? EdgeStoreId { get; } = typeof(BrowserSetup).Assembly
+        .GetCustomAttributes(typeof(System.Reflection.AssemblyMetadataAttribute), false)
+        .OfType<System.Reflection.AssemblyMetadataAttribute>()
+        .FirstOrDefault(a => a.Key == "EdgeStoreId")?.Value is { Length: 32 } id && id.All(c => c is >= 'a' and <= 'p') ? id : null;
+
+    /// <summary>O Edge instala pela loja quando a extensão já está publicada lá.</summary>
+    public static bool UsesStore(BrowserTarget target) => target.Name == "Microsoft Edge" && EdgeStoreId != null;
+
+    public static string EdgeStorePage => $"https://microsoftedge.microsoft.com/addons/detail/{EdgeStoreId}";
+
     /// <summary>
     /// Extensão do Firefox assinada pela Mozilla, quando o pacote a trouxer: instala com um clique e permanece.
     /// O nome leva a versão porque o Firefox mantém aberto o XPI que instalou: um arquivo novo nunca
@@ -163,7 +174,11 @@ internal static class BrowserSetup
             return installed.FirstOrDefault(v => Older(v, wanted)) is { } old ? old : null;
         }
         var fixedFolder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(FolderFor("chromium")));
-        if (ChromiumPaths(target, chromiumId).Any(p => !Path.TrimEndingDirectorySeparator(p).Equals(fixedFolder, StringComparison.OrdinalIgnoreCase)))
+        // Instalada pela loja do Edge: o próprio navegador a atualiza; só uma cópia antiga por pasta precisa sair.
+        var fromStore = UsesStore(target) && ChromiumInstalled(target, EdgeStoreId!);
+        var paths = ChromiumPaths(target, chromiumId);
+        if (fromStore) return paths.Count > 0 ? "folder" : null;
+        if (paths.Any(p => !Path.TrimEndingDirectorySeparator(p).Equals(fixedFolder, StringComparison.OrdinalIgnoreCase)))
             return "folder";
         var current = FixedFolderVersion("chromium");
         return current is null || Older(current, PackageVersionOrZero("chromium")) ? current ?? "?" : null;
@@ -277,7 +292,8 @@ internal static class BrowserSetup
 
     /// <summary>Procura o ID da extensão nos perfis do navegador (somente leitura).</summary>
     public static bool IsInstalled(BrowserTarget target, string chromiumId, string geckoId) =>
-        target.Family == "firefox" ? FirefoxState(target, geckoId) == "permanent" : ChromiumInstalled(target, chromiumId);
+        target.Family == "firefox" ? FirefoxState(target, geckoId) == "permanent"
+            : ChromiumInstalled(target, chromiumId) || (UsesStore(target) && ChromiumInstalled(target, EdgeStoreId!));
 
     /// <summary>"permanent", "temporary" ou null, lido do extensions.json dos perfis do Firefox.</summary>
     public static string? FirefoxState(BrowserTarget target, string geckoId)
@@ -408,6 +424,15 @@ internal static class BrowserSetup
             var install = new ProcessStartInfo(target.Executable) { UseShellExecute = false };
             install.ArgumentList.Add(new Uri(SignedFirefox).AbsoluteUri);
             Process.Start(install)?.Dispose();
+            return;
+        }
+        if (UsesStore(target))
+        {
+            // Pela loja: o Edge mostra Obter, sem modo do desenvolvedor, e passa a atualizar a extensão sozinho.
+            var store = new ProcessStartInfo(target.Executable) { UseShellExecute = false };
+            store.ArgumentList.Add(EdgeStorePage);
+            Process.Start(store)?.Dispose();
+            if (replaceOld) CopyText(target.ExtensionsPage);
             return;
         }
         var slug = new string(target.Name.Where(char.IsLetterOrDigit).ToArray()).ToLowerInvariant();
