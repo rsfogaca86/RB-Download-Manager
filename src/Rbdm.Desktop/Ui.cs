@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 
 namespace Rbdm.Desktop;
 
@@ -48,6 +48,20 @@ internal static class Ui
         ["Instalar"] = ("", "Install", "Instalar"),
         ["Reconectar"] = ("", "Reconnect", "Reconectar"),
         ["Nenhum navegador compatível encontrado (Chrome, Edge, Brave, Opera ou Firefox)."] = ("", "No compatible browser found (Chrome, Edge, Brave, Opera or Firefox).", "No se encontró ningún navegador compatible (Chrome, Edge, Brave, Opera o Firefox)."),
+        ["Atualizar"] = ("", "Update", "Actualizar"),
+        ["Confirme a atualização no Firefox."] = ("", "Confirm the update in Firefox.", "Confirme la actualización en Firefox."),
+        ["Na janela do Firefox, clique em Adicionar (ou Atualizar). A versão nova substitui a anterior e mantém as permissões."] = ("", "In the Firefox window, click Add (or Update). The new version replaces the old one and keeps its permissions.", "En la ventana de Firefox, haga clic en Añadir (o Actualizar). La nueva versión reemplaza a la anterior y conserva los permisos."),
+        ["Troque a extensão antiga no {0}."] = ("", "Replace the old extension in {0}.", "Reemplace la extensión antigua en {0}."),
+        ["A página que abriu mostra os passos: remover a cópia antiga e carregar a pasta do RBDM, que se atualiza sozinha a cada versão. Só é preciso fazer uma vez."] = ("", "The page that opened shows the steps: remove the old copy and load the RBDM folder, which updates itself with every version. You only need to do this once.", "La página que se abrió muestra los pasos: quitar la copia antigua y cargar la carpeta de RBDM, que se actualiza sola en cada versión. Solo hay que hacerlo una vez."),
+        ["Extensão atualizada. Ela se recarrega sozinha em instantes; se não, reinicie o navegador."] = ("", "Extension updated. It reloads itself in a moment; if not, restart the browser.", "Extensión actualizada. Se recarga sola en un momento; si no, reinicie el navegador."),
+        ["Não foi possível atualizar a extensão agora. Feche o navegador e clique em Atualizar de novo."] = ("", "The extension could not be updated now. Close the browser and click Update again.", "No se pudo actualizar la extensión ahora. Cierre el navegador y haga clic en Actualizar de nuevo."),
+        ["Parte da extensão está em uso e será atualizada sozinha em instantes. Se continuar, feche o navegador e clique em Atualizar."] = ("", "Part of the extension is in use and will update itself in a moment. If it persists, close the browser and click Update.", "Parte de la extensión está en uso y se actualizará sola en un momento. Si continúa, cierre el navegador y haga clic en Actualizar."),
+        ["Extensão desatualizada ({0}). Clique em Atualizar e confirme no Firefox."] = ("", "Outdated extension ({0}). Click Update and confirm in Firefox.", "Extensión desactualizada ({0}). Haga clic en Actualizar y confirme en Firefox."),
+        ["Carregada de uma pasta antiga, que não recebe atualizações. Clique em Atualizar."] = ("", "Loaded from an old folder that does not receive updates. Click Update.", "Cargada desde una carpeta antigua que no recibe actualizaciones. Haga clic en Actualizar."),
+        ["Extensão desatualizada. Clique em Atualizar."] = ("", "Outdated extension. Click Update.", "Extensión desactualizada. Haga clic en Actualizar."),
+        ["Extensão do navegador desatualizada"] = ("", "Browser extension outdated", "Extensión del navegador desactualizada"),
+        ["{0}: abra Navegadores no RBDM e clique em Atualizar."] = ("", "{0}: open Browsers in RBDM and click Update.", "{0}: abra Navegadores en RBDM y haga clic en Actualizar."),
+        ["No cartão RB Download Manager, clique em Remover: ele foi carregado de uma pasta antiga e não recebe atualizações."] = ("", "On the RB Download Manager card, click Remove: it was loaded from an old folder and does not receive updates.", "En la tarjeta RB Download Manager, haga clic en Quitar: se cargó desde una carpeta antigua y no recibe actualizaciones."),
         ["Extensão instalada e conectada ao RBDM."] = ("", "Extension installed and connected to RBDM.", "Extensión instalada y conectada a RBDM."),
         ["Extensão instalada. Clique em Reconectar."] = ("", "Extension installed. Click Reconnect.", "Extensión instalada. Haz clic en Reconectar."),
         ["Aguardando você carregar a extensão…"] = ("", "Waiting for you to load the extension…", "Esperando que cargues la extensión…"),

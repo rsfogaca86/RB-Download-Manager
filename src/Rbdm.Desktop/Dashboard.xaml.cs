@@ -64,7 +64,7 @@ public partial class Dashboard : Window
         if (stateFolder != null)
         {
             // Mantém a pasta fixa da extensão igual à desta versão (ela se recarrega sozinha no navegador).
-            Task.Run(() => { try { BrowserSetup.SyncExtensions(); } catch (Exception) { } });
+            _ = KeepExtensionsCurrentAsync(listenerStop.Token);
             // Baixa as ferramentas de vídeo na primeira execução, sem pedir nada ao usuário.
             _ = Task.Delay(TimeSpan.FromSeconds(4)).ContinueWith(_ => VideoSupport.Start(), TaskScheduler.Default);
             updater = new Updater(stateFolder);
@@ -413,6 +413,44 @@ public partial class Dashboard : Window
         }
         foreach (var row in rows.Values) row.Update(row.Entry, clock.Elapsed.TotalSeconds);
         Refresh();
+    }
+
+    /// <summary>
+    /// Sincroniza a pasta fixa da extensão e tenta de novo enquanto algum arquivo estiver em uso. Depois confere
+    /// se os navegadores usam a versão desta instalação e, se não, avisa uma vez pela bandeja.
+    /// </summary>
+    private async Task KeepExtensionsCurrentAsync(CancellationToken stop)
+    {
+        try
+        {
+            for (var attempt = 0; attempt < 30; attempt++)
+            {
+                var failures = await Task.Run(() =>
+                {
+                    try { return BrowserSetup.SyncExtensions(); }
+                    catch (Exception ex) { return (IReadOnlyList<string>)[ex.Message]; }
+                }, stop);
+                if (failures.Count == 0) break;
+                await Task.Delay(TimeSpan.FromMinutes(attempt < 5 ? 0.5 : 2), stop);
+            }
+            await Task.Delay(TimeSpan.FromSeconds(15), stop);
+            var stale = await Task.Run(() =>
+            {
+                try
+                {
+                    var chromium = BrowserSetup.ChromiumId();
+                    var gecko = BrowserSetup.GeckoId();
+                    return BrowserSetup.Detect().Where(t => BrowserSetup.IsInstalled(t, chromium, gecko) &&
+                        BrowserSetup.Outdated(t, chromium, gecko) is not null).Select(t => t.Name).ToList();
+                }
+                catch (Exception) { return []; }
+            }, stop);
+            if (stale.Count > 0 && !closing)
+                tray?.ShowBalloonTip(8000, Ui.T("Extensão do navegador desatualizada"),
+                    string.Format(Ui.T("{0}: abra Navegadores no RBDM e clique em Atualizar."), string.Join(", ", stale)),
+                    Forms.ToolTipIcon.Info);
+        }
+        catch (OperationCanceledException) { }
     }
 
     private void ShowIntegration(object sender, RoutedEventArgs e)

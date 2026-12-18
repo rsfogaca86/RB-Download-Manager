@@ -13,8 +13,9 @@ permissions:
 
 env:
   # Até esta versão a release também leva os .sha256 e o firefox-updates.json: é o que as versões
-  # 0.5.9 e anteriores (atualizador e extensão do Firefox já instalados) sabem ler.
-  LEGADO_ATE: '0.5.10'
+  # 0.5.9 e anteriores (atualizador e extensão do Firefox já instalados) sabem ler. A 0.5.11 ainda os
+  # leva porque a 0.5.10 ficou pouco tempo como a mais recente.
+  LEGADO_ATE: '0.5.11'
   CANAL_FIREFOX: extensao-firefox
 
 jobs:

@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.IO;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -26,8 +26,12 @@ internal static class BrowserSetup
 
     public static string FolderFor(string family) => Path.Combine(ExtensionsRoot, family);
 
-    /// <summary>Extensão do Firefox assinada pela Mozilla, quando o pacote a trouxer: instala com um clique e permanece.</summary>
-    public static string SignedFirefox => Path.Combine(ExtensionsRoot, "rbdm-firefox.xpi");
+    /// <summary>
+    /// Extensão do Firefox assinada pela Mozilla, quando o pacote a trouxer: instala com um clique e permanece.
+    /// O nome leva a versão porque o Firefox mantém aberto o XPI que instalou: um arquivo novo nunca
+    /// precisa sobrescrever o anterior.
+    /// </summary>
+    public static string SignedFirefox => Path.Combine(ExtensionsRoot, $"rbdm-firefox-{PackageVersionOrZero("firefox")}.xpi");
 
     public static bool HasSignedFirefox => File.Exists(SignedFirefox);
 
@@ -35,33 +39,184 @@ internal static class BrowserSetup
     public static string PathToPaste(BrowserTarget target) => target.Family == "firefox"
         ? Path.Combine(FolderFor("firefox"), "manifest.json") : FolderFor("chromium");
 
-    /// <summary>Copia as extensões do pacote para a pasta fixa quando o conteúdo mudou.</summary>
-    public static void SyncExtensions()
+    /// <summary>Versão da extensão que acompanha este RBDM.</summary>
+    public static string PackageVersion(string family)
     {
-        var xpi = Path.Combine(PackageRoot, "extensions", "rbdm-firefox.xpi");
-        Directory.CreateDirectory(ExtensionsRoot);
-        if (File.Exists(xpi))
+        using var manifest = ReadManifest(family);
+        return manifest.RootElement.GetProperty("version").GetString()!;
+    }
+
+    private static string PackageVersionOrZero(string family)
+    {
+        try { return PackageVersion(family); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or KeyNotFoundException) { return "0.0.0"; }
+    }
+
+    /// <summary>Versão da extensão na pasta fixa da conta (null se ausente ou ilegível).</summary>
+    public static string? FixedFolderVersion(string family)
+    {
+        try
         {
-            if (!File.Exists(SignedFirefox) || !File.ReadAllBytes(SignedFirefox).AsSpan().SequenceEqual(File.ReadAllBytes(xpi)))
-                File.Copy(xpi, SignedFirefox, overwrite: true);
+            using var manifest = JsonDocument.Parse(File.ReadAllText(Path.Combine(FolderFor(family), "manifest.json")));
+            return manifest.RootElement.GetProperty("version").GetString();
         }
-        else if (File.Exists(SignedFirefox)) File.Delete(SignedFirefox);
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or KeyNotFoundException) { return null; }
+    }
+
+    /// <summary>
+    /// Copia as extensões do pacote para a pasta fixa quando o conteúdo mudou. Cada arquivo é gravado à parte
+    /// (cópia temporária e troca, com novas tentativas): um arquivo em uso não impede a atualização dos outros.
+    /// Devolve as falhas; vazio quando tudo ficou igual ao pacote.
+    /// </summary>
+    public static IReadOnlyList<string> SyncExtensions()
+    {
+        var failures = new List<string>();
+        Directory.CreateDirectory(ExtensionsRoot);
         foreach (var family in new[] { "chromium", "firefox" })
         {
             var source = Path.Combine(PackageRoot, "extensions", family);
             if (!File.Exists(Path.Combine(source, "manifest.json"))) continue;
             var target = FolderFor(family);
-            Directory.CreateDirectory(target);
-            var wanted = Directory.GetFiles(source).ToDictionary(f => Path.GetFileName(f), StringComparer.OrdinalIgnoreCase);
-            foreach (var (name, file) in wanted)
+            try
             {
-                var destination = Path.Combine(target, name);
-                if (!File.Exists(destination) || !File.ReadAllBytes(destination).AsSpan().SequenceEqual(File.ReadAllBytes(file)))
-                    File.Copy(file, destination, overwrite: true);
+                Directory.CreateDirectory(target);
+                var wanted = Directory.GetFiles(source).ToDictionary(f => Path.GetFileName(f), StringComparer.OrdinalIgnoreCase);
+                // O manifest.json vai por último e só se os outros arquivos entraram: a versão nova nunca aparece
+                // com parte dos arquivos antiga (a extensão se recarregaria misturada).
+                var familyFailed = false;
+                foreach (var (name, file) in wanted.OrderBy(w => w.Key.Equals("manifest.json", StringComparison.OrdinalIgnoreCase)))
+                {
+                    var isManifest = name.Equals("manifest.json", StringComparison.OrdinalIgnoreCase);
+                    if (isManifest && familyFailed) { failures.Add($"{family}/manifest.json: aguardando os outros arquivos"); continue; }
+                    try { Place(file, Path.Combine(target, name)); }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { familyFailed = true; failures.Add($"{family}/{name}: {ex.Message}"); }
+                }
+                foreach (var extra in Directory.GetFiles(target).Where(f => !wanted.ContainsKey(Path.GetFileName(f))))
+                {
+                    try { File.Delete(extra); }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+                }
             }
-            foreach (var extra in Directory.GetFiles(target))
-                if (!wanted.ContainsKey(Path.GetFileName(extra))) File.Delete(extra);
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { failures.Add($"{family}: {ex.Message}"); }
         }
+        var xpi = Path.Combine(PackageRoot, "extensions", "rbdm-firefox.xpi");
+        if (File.Exists(xpi))
+        {
+            try { Place(xpi, SignedFirefox); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { failures.Add($"firefox.xpi: {ex.Message}"); }
+        }
+        // XPIs de versões anteriores: apaga quando o Firefox já os soltou; os presos ficam para a próxima vez.
+        foreach (var old in Directory.GetFiles(ExtensionsRoot, "rbdm-firefox*.xpi"))
+        {
+            if (old.Equals(SignedFirefox, StringComparison.OrdinalIgnoreCase) && File.Exists(xpi)) continue;
+            try { File.Delete(old); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
+        try
+        {
+            File.WriteAllLines(Path.Combine(ExtensionsRoot, "sincronizacao.log"),
+                [$"{DateTime.Now:O} RBDM {PackageVersionOrZero("chromium")}", .. failures.DefaultIfEmpty("OK")]);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        return failures;
+    }
+
+    /// <summary>Grava o arquivo só se mudou, por cópia temporária e troca, tentando de novo enquanto estiver em uso.</summary>
+    internal static void Place(string source, string destination)
+    {
+        if (File.Exists(destination) && SameContent(source, destination)) return;
+        var temp = $"{destination}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            File.Copy(source, temp, overwrite: true);
+            for (var attempt = 0; ; attempt++)
+            {
+                try { File.Move(temp, destination, overwrite: true); return; }
+                catch (Exception ex) when ((ex is IOException or UnauthorizedAccessException) && attempt < 8) { Thread.Sleep(100 * (attempt + 1)); }
+            }
+        }
+        finally
+        {
+            try { if (File.Exists(temp)) File.Delete(temp); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
+    }
+
+    private static bool SameContent(string a, string b)
+    {
+        using var first = new FileStream(a, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var second = new FileStream(b, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        if (first.Length != second.Length) return false;
+        return SHA256.HashData(first).AsSpan().SequenceEqual(SHA256.HashData(second));
+    }
+
+    /// <summary>
+    /// Motivo para a extensão carregada no navegador não ser a desta versão, ou null quando está em dia.
+    /// Chromium: carregada de outra pasta, ou pasta fixa com outra versão. Firefox: versão instalada diferente.
+    /// </summary>
+    public static string? Outdated(BrowserTarget target, string chromiumId, string geckoId)
+    {
+        if (target.Family == "firefox")
+        {
+            var installed = FirefoxVersions(target, geckoId);
+            var wanted = PackageVersionOrZero("firefox");
+            return installed.FirstOrDefault(v => Older(v, wanted)) is { } old ? old : null;
+        }
+        var fixedFolder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(FolderFor("chromium")));
+        if (ChromiumPaths(target, chromiumId).Any(p => !Path.TrimEndingDirectorySeparator(p).Equals(fixedFolder, StringComparison.OrdinalIgnoreCase)))
+            return "folder";
+        var current = FixedFolderVersion("chromium");
+        return current is null || Older(current, PackageVersionOrZero("chromium")) ? current ?? "?" : null;
+    }
+
+    private static bool Older(string version, string wanted) =>
+        !Version.TryParse(version, out var have) || !Version.TryParse(wanted, out var want) ? version != wanted : have < want;
+
+    /// <summary>Pastas de onde os perfis do Chromium carregam a extensão sem compactação (somente leitura).</summary>
+    public static IReadOnlyList<string> ChromiumPaths(BrowserTarget target, string id)
+    {
+        var paths = new List<string>();
+        var files = target.ProfileRoots.SelectMany(root => Profiles(root).Append(root))
+            .SelectMany(p => new[] { Path.Combine(p, "Secure Preferences"), Path.Combine(p, "Preferences") });
+        foreach (var file in files)
+        {
+            var text = ReadShared(file);
+            if (text is null || !text.Contains('"' + id + '"', StringComparison.Ordinal)) continue;
+            try
+            {
+                using var json = JsonDocument.Parse(text);
+                if (json.RootElement.TryGetProperty("extensions", out var extensions) &&
+                    extensions.TryGetProperty("settings", out var settings) &&
+                    settings.TryGetProperty(id, out var entry) &&
+                    entry.TryGetProperty("path", out var path) && path.GetString() is { } folder && Path.IsPathFullyQualified(folder))
+                    paths.Add(folder);
+            }
+            catch (JsonException) { }
+        }
+        return paths;
+    }
+
+    /// <summary>Versões permanentes da extensão instaladas nos perfis do Firefox.</summary>
+    public static IReadOnlyList<string> FirefoxVersions(BrowserTarget target, string geckoId)
+    {
+        var versions = new List<string>();
+        foreach (var profile in target.ProfileRoots.SelectMany(Profiles))
+        {
+            var text = ReadShared(Path.Combine(profile, "extensions.json"));
+            if (text is null) continue;
+            try
+            {
+                using var json = JsonDocument.Parse(text);
+                if (!json.RootElement.TryGetProperty("addons", out var addons)) continue;
+                foreach (var addon in addons.EnumerateArray())
+                    if (addon.TryGetProperty("id", out var id) && id.GetString() == geckoId &&
+                        !(addon.TryGetProperty("location", out var location) && location.GetString() == "app-temporary") &&
+                        addon.TryGetProperty("version", out var version) && version.GetString() is { } value)
+                        versions.Add(value);
+            }
+            catch (Exception ex) when (ex is JsonException or InvalidOperationException) { }
+        }
+        return versions;
     }
 
     public static string ChromiumId()
@@ -244,7 +399,7 @@ internal static class BrowserSetup
     /// endereços internos (chrome://extensions) recebidos pela linha de comando, então o endereço vai
     /// copiado para o usuário colar na barra.
     /// </summary>
-    public static void Open(BrowserTarget target)
+    public static void Open(BrowserTarget target, bool replaceOld = false)
     {
         Directory.CreateDirectory(ExtensionsRoot);
         if (target.Family == "firefox" && HasSignedFirefox)
@@ -257,7 +412,7 @@ internal static class BrowserSetup
         }
         var slug = new string(target.Name.Where(char.IsLetterOrDigit).ToArray()).ToLowerInvariant();
         var page = Path.Combine(ExtensionsRoot, $"instalar-{slug}.html");
-        File.WriteAllText(page, GuidePage(target), System.Text.Encoding.UTF8);
+        File.WriteAllText(page, GuidePage(target, replaceOld), System.Text.Encoding.UTF8);
         CopyText(target.ExtensionsPage);
         var uri = new Uri(page).AbsoluteUri;
         var start = new ProcessStartInfo(target.Executable) { UseShellExecute = false };
@@ -266,7 +421,7 @@ internal static class BrowserSetup
         Process.Start(start)?.Dispose();
     }
 
-    public static string GuidePage(BrowserTarget target)
+    public static string GuidePage(BrowserTarget target, bool replaceOld = false)
     {
         static string H(string text) => System.Net.WebUtility.HtmlEncode(text);
         string Copy(string value) =>
@@ -282,7 +437,9 @@ internal static class BrowserSetup
             : new[]
             {
                 Ui.T("Clique na barra de endereço, cole (Ctrl+V) e pressione Enter. O endereço já está copiado:") + Copy(target.ExtensionsPage),
-                H(Ui.T("Ative o Modo do desenvolvedor (só na primeira vez).")),
+                replaceOld
+                    ? H(Ui.T("No cartão RB Download Manager, clique em Remover: ele foi carregado de uma pasta antiga e não recebe atualizações."))
+                    : H(Ui.T("Ative o Modo do desenvolvedor (só na primeira vez).")),
                 Ui.T("Clique em Carregar sem compactação, cole o caminho abaixo no campo Pasta, pressione Enter e depois Selecionar pasta:") + Copy(PathToPaste(target)),
                 H(Ui.T("Pronto. O RBDM percebe a instalação sozinho e a extensão passa a se atualizar junto com o aplicativo."))
             };
