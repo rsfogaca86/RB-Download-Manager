@@ -203,6 +203,7 @@ public partial class Dashboard : Window
         SetMetric(ErrorMetric, Ui.T("Falhas"), snapshot.Count(entry => entry.State == TransferState.Failed));
         PauseGroup.IsEnabled = snapshot.Any(entry => entry.State is TransferState.Queued or TransferState.Running);
         ResumeGroup.IsEnabled = snapshot.Any(entry => entry.State == TransferState.Paused);
+        ClearAll.IsEnabled = snapshot.Any(entry => !entry.Pending);
         SpeedMetric.Text = TransferRow.Bytes(rows.Values.Sum(row => row.BytesPerSecond)) + "/s";
 
         var search = Search.Text.Trim();
@@ -299,6 +300,22 @@ public partial class Dashboard : Window
 
     private void PauseGroupClick(object sender, RoutedEventArgs e) => RunAction(queue.PauseAll);
     private void ResumeGroupClick(object sender, RoutedEventArgs e) => RunAction(queue.ResumeAll);
+
+    private async void ClearAllClick(object sender, RoutedEventArgs e)
+    {
+        var items = queue.Snapshot().Where(item => !item.Pending).ToArray();
+        if (items.Length == 0) return;
+        if (new ClearDialog(items) { Owner = this }.ShowDialog() != true) return;
+        ClearAll.IsEnabled = false;
+        try
+        {
+            await queue.ClearAsync();
+            Notice.Text = "";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        { Notice.Text = ex.Message; }
+        finally { Refresh(); }
+    }
 
     private void LimitChanged(object sender, SelectionChangedEventArgs e)
     {

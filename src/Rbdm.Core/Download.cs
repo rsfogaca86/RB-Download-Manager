@@ -91,7 +91,8 @@ public sealed record DownloadRequest(string Url, string Folder, string? FileName
 
 public sealed record Transfer(Guid Id, DownloadRequest Request, TransferState State = TransferState.Queued,
     long Received = 0, long? Total = null, string? FileName = null, string? Output = null, string? Error = null, SourceStats[]? Sources = null,
-    ConnectionStats[]? Connections = null, bool Pending = false)
+    ConnectionStats[]? Connections = null, bool Pending = false,
+    DateTimeOffset? Added = null, DateTimeOffset? Finished = null)
 {
     [JsonIgnore] public string DisplayName => FileName ?? Request.FileName ?? DownloadRequest.NameFromUrl(Request.Url);
     [JsonIgnore] public string WorkDirectory => Path.Combine(Request.WorkRoot ?? Request.Folder, $".rbdm-{Id:N}");

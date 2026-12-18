@@ -58,6 +58,36 @@ public sealed class TransferRow(Transfer entry, double sampledAt) : INotifyPrope
         Entry.Total is > 0 ? Math.Clamp(Entry.Received * 100.0 / Entry.Total.Value, 0, 99.9) : 0;
     public string Rate => BytesPerSecond >= 1 ? Bytes(BytesPerSecond) + "/s" : "—";
     public string Remaining => Eta == "—" ? "" : $"{Ui.T("Restam")} {Eta}";
+    // Data mostrada: quando terminou; antes disso, quando entrou na fila. Itens antigos, sem data, usam a do arquivo.
+    private DateTimeOffset? legacyDate;
+    private bool legacyChecked;
+    private DateTimeOffset? When
+    {
+        get
+        {
+            if ((Entry.Finished ?? Entry.Added) is { } known) return known;
+            if (!legacyChecked)
+            {
+                legacyChecked = true;
+                try
+                {
+                    if (Entry.Output is { } output && System.IO.File.Exists(output))
+                        legacyDate = new DateTimeOffset(System.IO.File.GetLastWriteTime(output));
+                }
+                catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException or ArgumentException) { }
+            }
+            return legacyDate;
+        }
+    }
+    public string Day => When is { } when
+        ? when.LocalDateTime.Date == DateTime.Today ? Ui.T("Hoje")
+        : when.LocalDateTime.Date == DateTime.Today.AddDays(-1) ? Ui.T("Ontem") : when.LocalDateTime.ToString("d")
+        : "—";
+    public string Time => When is { } when ? when.LocalDateTime.ToString("t") : "";
+    public string? DateTip => string.Join("\n", new[] {
+        Entry.Added is { } added ? Ui.T("Adicionado em") + " " + added.LocalDateTime.ToString("g") : null,
+        Entry.Finished is { } finished ? Ui.T("Concluído em") + " " + finished.LocalDateTime.ToString("g") : null }
+        .Where(line => line != null)) is { Length: > 0 } tip ? tip : null;
     public string Eta => BytesPerSecond > 0 && Entry.Total > Entry.Received
         ? Duration((Entry.Total.Value - Entry.Received) / BytesPerSecond) : "—";
 

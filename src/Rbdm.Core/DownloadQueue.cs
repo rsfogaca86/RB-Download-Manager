@@ -157,7 +157,9 @@ public sealed class DownloadQueue : IAsyncDisposable
         {
             token.ThrowIfCancellationRequested();
             ObjectDisposedException.ThrowIf(stopping, this);
-            var entries = requests.Select(request => new Transfer(Guid.NewGuid(), request, Total: request.ExpectedSize, Pending: pending)).ToArray();
+            var added = DateTimeOffset.Now;
+            var entries = requests.Select(request => new Transfer(Guid.NewGuid(), request, Total: request.ExpectedSize, Pending: pending,
+                Added: added)).ToArray();
             transfers.AddRange(entries);
             try { Save(); }
             catch { transfers.RemoveRange(transfers.Count - entries.Length, entries.Length); throw; }
@@ -247,6 +249,36 @@ public sealed class DownloadQueue : IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// Tira todos os downloads da lista, menos as capturas que aguardam confirmação. Os que estão baixando param
+    /// e têm os temporários descartados; os arquivos já concluídos continuam na pasta. Devolve quantos saíram.
+    /// </summary>
+    public async Task<int> ClearAsync()
+    {
+        Guid[] ids;
+        Task[] running;
+        lock (gate)
+        {
+            ids = transfers.Where(t => !t.Pending && !decisions.ContainsKey(t.Id)).Select(t => t.Id).ToArray();
+            foreach (var id in ids) Pause(id);
+            running = ids.Where(active.ContainsKey).Select(id => active[id].Task).ToArray();
+        }
+        await Task.WhenAll(running).ConfigureAwait(false);
+        var removed = 0;
+        foreach (var id in ids)
+        {
+            lock (gate)
+                if (Find(id) < 0 || active.ContainsKey(id)) continue;
+            try
+            {
+                Remove(id);
+                removed++;
+            }
+            catch (InvalidOperationException) { }
+        }
+        return removed;
+    }
+
     private int Find(Guid id) => transfers.FindIndex(entry => entry.Id == id);
 
     private void Pump()
@@ -291,7 +323,8 @@ public sealed class DownloadQueue : IAsyncDisposable
             var index = Find(entry.Id);
             var state = path is not null ? TransferState.Completed :
                 token.IsCancellationRequested ? TransferState.Paused : TransferState.Failed;
-            transfers[index] = transfers[index] with { State = state, Output = path, Error = error, Sources = run.Stats(), Connections = run.ConnectionStats() };
+            transfers[index] = transfers[index] with { State = state, Output = path, Error = error, Sources = run.Stats(), Connections = run.ConnectionStats(),
+                Finished = path is not null ? DateTimeOffset.Now : transfers[index].Finished };
             active.Remove(entry.Id);
             run.Stop.Dispose();
             try

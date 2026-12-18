@@ -1,4 +1,4 @@
-﻿using System.Collections.Concurrent;
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Security.Cryptography;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -308,6 +308,9 @@ try
         Check(batch.Length == 2, "deduplicação do lote");
         await Task.WhenAll(batch.Select(id => WaitAsync(queue, id, TransferState.Completed)));
         Console.WriteLine("Lote, validação e deduplicação: OK.");
+        Check(queue.Snapshot().Where(t => batch.Contains(t.Id)).All(t => t.Added is { } added && t.Finished is { } finished &&
+            finished >= added && DateTimeOffset.Now - added < TimeSpan.FromMinutes(5)), "data de entrada e de conclusão");
+        Console.WriteLine("Data de entrada e de conclusão: OK.");
         var timed = Stopwatch.StartNew();
         var serial = await queue.AddAsync(new($"{address}/mirror-a", output, "serial.bin", Connections: 1));
         VerifyFile(await WaitAsync(queue, serial, TransferState.Completed));
@@ -404,6 +407,14 @@ try
             Check(File.ReadAllText(result.Output + ":Zone.Identifier").Contains("ZoneId=3"), "zona gravada no NTFS");
             Console.WriteLine("Marcação de zona do Windows: OK.");
         }
+        var clearing = await reopened.AddAsync(new($"{address}/resume", output, "limpar.bin", Connections: 4));
+        var runningWork = reopened.Snapshot().Single(item => item.Id == clearing).WorkDirectory;
+        await UntilAsync(() => File.Exists(Path.Combine(runningWork, "0000.chunk")));
+        var total = reopened.Snapshot().Length;
+        Check(await reopened.ClearAsync() == total && reopened.Snapshot().Length == 0, "limpar todos esvazia a lista");
+        Check(File.Exists(result.Output) && !Directory.Exists(runningWork) && !File.Exists(Path.Combine(output, "limpar.bin")),
+            "limpar todos mantém arquivos concluídos e descarta partes");
+        Console.WriteLine("Limpar todos: lista vazia, arquivos preservados e partes descartadas: OK.");
     }
 }
 finally
