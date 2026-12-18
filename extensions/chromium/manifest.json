@@ -10,6 +10,10 @@
     "matches": ["https://www.youtube.com/*", "https://m.youtube.com/*"],
     "js": ["youtube.js"],
     "run_at": "document_idle"
+  }, {
+    "matches": ["https://cinemalivre.com.br/filmes/*"],
+    "js": ["cinemalivre.js"],
+    "run_at": "document_start"
   }],
   "background": { "service_worker": "background.js" },
   "action": { "default_popup": "popup.html", "default_icon": "icon.png" },

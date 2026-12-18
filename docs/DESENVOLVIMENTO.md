@@ -30,6 +30,10 @@ O RBDM começa a baixar em uma pasta temporária e aguarda **Confirmar e salvar*
 
 Em Downloads, o aplicativo cria **RBDM Downloads**. PDFs vão para **PDFs**, áudios (MP3, M4A, FLAC, WAV, OGG, Opus etc.) para **Musicas**, demais documentos para **Documentos** e vídeos para **Videos**. Os demais formatos, incluindo ZIP e ISO, vão para **Programas**. Uma pasta escolhida manualmente prevalece. Lotes usam a extensão do link.
 
+## Cinema Livre
+
+Em `cinemalivre.com.br/filmes/…`, a seta do RBDM sobre o player lista as resoluções que o site oferece (até 720p). O filme é um MP4 direto (SproutVideo) e entra na fila como um download HTTP comum, com conexões paralelas e nome `Título (ano) - 480p.mp4`. O código está em `extensions/shared/cinemalivre.js`. O site interrompe o filme para visitantes e contas grátis (`CL_REDIRECT_APOS_PLAY`); nesses casos a seta só avisa que é preciso entrar ou ter acesso completo. Os links valem por algumas horas: se expirarem, recarregue a página e baixe de novo. Teste: `node tests/Rbdm.TrayChecks/cinemalivre.cjs extensions/chromium-montada`, com `playwright-core` disponível e a pasta contendo `shared` e o manifesto.
+
 ## YouTube
 
 Use apenas vídeos que você tem autorização para baixar. Na primeira execução o RBDM baixa sozinho, em segundo plano, o [yt-dlp](https://github.com/yt-dlp/yt-dlp), o FFmpeg ([gyan.dev](https://github.com/GyanD/codexffmpeg)) e o [Node.js](https://nodejs.org/) para `%LOCALAPPDATA%\RBDM\tools`, só para a conta atual. As versões e os SHA-256 ficam fixados em `src/Rbdm.Core/VideoTools.cs`; para atualizar uma ferramenta, troque a URL e o hash ali e publique nova versão. Se o usuário abrir um vídeo antes de terminar, o painel do YouTube mostra o progresso e tenta de novo sozinho. Requer Windows 64 bits.

@@ -109,6 +109,19 @@ api.runtime.onMessage.addListener((message, sender, respond) => {
         send({ command: "playlist", url: "https://www.youtube.com/playlist?list=" + list }).then(respond);
         return true;
     }
+    if (sender.tab && sender.frameId === 0 && message?.command === "movie") {
+        if (new URL(sender.url).origin !== "https://cinemalivre.com.br") return false;
+        const { url, title, height } = message;
+        // Só os MP4 do serviço de vídeo usado pelo site atravessam.
+        if (!directLink(url) || !/^https:\/\/([\w-]+\.)+sproutvideo\.com\//.test(url) ||
+            typeof title !== "string" || !Number.isInteger(height)) {
+            respond({ ok: false, message: "Este filme usa um endereço que o RBDM ainda não reconhece." });
+            return false;
+        }
+        const name = title.replace(/[\\/]/g, "-").slice(0, 125).trim();
+        send({ command: "add", url, fileName: `${name} - ${height}p.mp4` }).then(respond);
+        return true;
+    }
     if (sender.url !== api.runtime.getURL("popup.html")) return false;
     if (!["add", "ping"].includes(message?.command)) return false;
     send({ command: message.command, url: message.url }).then(respond);

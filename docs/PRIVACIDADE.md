@@ -13,6 +13,7 @@ O RBDM não coleta, não vende e não compartilha dados pessoais. Não há conta
 - **Downloads iniciados no navegador:** endereço (URL), nome do arquivo e tamanho. Servem para entregar o download ao aplicativo RBDM, se a captura automática estiver ligada. Downloads menores que o mínimo escolhido ficam no navegador.
 - **Link clicado com o botão direito** ("Baixar com RB Download Manager"): o endereço do link vai para o aplicativo.
 - **Páginas de vídeo do YouTube:** o identificador e o título do vídeo aberto vão para o aplicativo, para mostrar os formatos disponíveis e baixar o que você escolher. A extensão não lê cookies, histórico, senhas nem o conteúdo de outras páginas.
+- **Páginas de filme do Cinema Livre:** o endereço do vídeo, o título e a resolução escolhida vão para o aplicativo quando você clica em baixar. A extensão também lê na página se a sua conta pode ver o filme completo; essa informação não sai da página.
 - **Preferências** (captura automática e tamanho mínimo) e a última mensagem de status ficam guardadas no armazenamento local do navegador.
 
 Essas informações vão só para o aplicativo RBDM instalado no mesmo computador, pela comunicação local do navegador (Native Messaging). A extensão não envia nada à internet.
@@ -44,7 +45,7 @@ Last updated: December 18, 2026
 
 RB Download Manager (RBDM) does not collect, sell or share personal data. It has no accounts, ads, telemetry or tracking.
 
-The browser extension only handles the download URL, file name and size of downloads started in the browser, links you choose with "Download with RB Download Manager", and the ID and title of the YouTube video you open. This information goes only to the RBDM desktop app installed on the same computer, through the browser's local Native Messaging channel. The extension sends nothing to the internet. Your preferences are kept in the browser's local storage. The extension does not read cookies, history, passwords or the content of other pages.
+The browser extension only handles the download URL, file name and size of downloads started in the browser, links you choose with "Download with RB Download Manager", the ID and title of the YouTube video you open, and the video address, title and resolution of a Cinema Livre film you choose to download. This information goes only to the RBDM desktop app installed on the same computer, through the browser's local Native Messaging channel. The extension sends nothing to the internet. Your preferences are kept in the browser's local storage. The extension does not read cookies, history, passwords or the content of other pages.
 
 The desktop app connects to the internet only to download the files you request, to read public video formats (via yt-dlp, without your session or cookies), to check GitHub releases for updates, and to fetch its video tools from their official sources with SHA-256 verification. No personal data is sent to the developer.
 

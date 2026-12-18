@@ -8,6 +8,7 @@ Gerenciador de downloads para Windows 10 e 11. Acelera downloads dividindo o arq
 - Fila com vários downloads simultâneos, limite de velocidade e horário agendado
 - Captura automática de downloads no Chrome, Edge, Firefox e Opera
 - Download de vídeos do YouTube com escolha de resolução e idioma do áudio
+- Download de filmes do Cinema Livre, para contas com acesso ao filme completo
 - Organização automática em pastas (Documentos, PDFs, Músicas, Vídeos, Programas)
 - Verificação de integridade por SHA-256
 - Funciona na bandeja do sistema e pode iniciar com o Windows
