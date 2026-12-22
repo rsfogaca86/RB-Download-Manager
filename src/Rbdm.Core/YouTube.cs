@@ -15,7 +15,13 @@ public sealed record VideoSelection(int Height, int Width, int Fps, string Forma
 
     public static VideoSelection Auto(int maxHeight) => new(maxHeight, maxHeight, 0, AutoFormat, "mp4", null);
 
+    /// <summary>Manifesto HLS ou DASH: a altura é o limite, e o yt-dlp escolhe a faixa.</summary>
+    public const string StreamFormat = "stream";
+
+    public static VideoSelection Stream(int maxHeight = 16384) => new(maxHeight, maxHeight, 0, StreamFormat, "mp4", null);
+
     [System.Text.Json.Serialization.JsonIgnore] public bool IsAuto => Format == AutoFormat;
+    [System.Text.Json.Serialization.JsonIgnore] public bool IsStream => Format == StreamFormat;
 
     public void Validate()
     {
@@ -23,7 +29,7 @@ public sealed record VideoSelection(int Height, int Width, int Fps, string Forma
             throw new ArgumentException("Idioma de áudio inválido.");
         if (Height is < 1 or > 16384 || Width is < 1 or > 16384 || Fps is < 0 or > 1000 ||
             Ext is not ("mp4" or "webm" or "mkv") || Format is null ||
-            Format != AutoFormat && !Regex.IsMatch(Format, @"\A[0-9]{1,6}(?:-[0-9]{1,3})?(?:\+[0-9]{1,6}(?:-[0-9]{1,3})?)?\z"))
+            Format is not (AutoFormat or StreamFormat) && !Regex.IsMatch(Format, @"\A[0-9]{1,6}(?:-[0-9]{1,3})?(?:\+[0-9]{1,6}(?:-[0-9]{1,3})?)?\z"))
             throw new ArgumentException("Formato de vídeo inválido.");
     }
 }
@@ -74,7 +80,7 @@ public static class YouTube
         string json = "";
         await RunAsync(PlaylistUrl(id), ["--yes-playlist", "--flat-playlist", "--dump-single-json",
             "--playlist-end", PlaylistLimit.ToString()], line => json = line, token,
-            "Playlist indisponível. Confira se ela é pública ou não listada.");
+            _ => "Playlist indisponível. Confira se ela é pública ou não listada.");
         using var data = JsonDocument.Parse(json);
         return ReadPlaylist(id, data.RootElement);
     }
@@ -119,8 +125,8 @@ public static class YouTube
     private static Task RunAsync(string url, string[] options, Action<string> line, CancellationToken token) =>
         RunAsync(Canonical(url), ["--no-playlist", .. options], line, token, null);
 
-    private static async Task RunAsync(string target, string[] options, Action<string> line, CancellationToken token,
-        string? unavailable)
+    internal static async Task RunAsync(string target, string[] options, Action<string> line, CancellationToken token,
+        Func<string, string>? explain)
     {
         const string preparing = "O RBDM está preparando o suporte a vídeo. Tente de novo em instantes.";
         var exe = Tool("yt-dlp.exe") ?? throw new IOException(preparing);
@@ -146,7 +152,7 @@ public static class YouTube
             if (process.ExitCode != 0)
                 throw new IOException(detail.Contains("format is not available", StringComparison.OrdinalIgnoreCase)
                     ? "A resolução expirou. Consulte os formatos novamente."
-                    : unavailable ?? "Vídeo indisponível. Verifique a conexão ou tente outro vídeo público.");
+                    : explain?.Invoke(detail) ?? "Vídeo indisponível. Verifique a conexão ou tente outro vídeo público.");
         }
         finally
         {

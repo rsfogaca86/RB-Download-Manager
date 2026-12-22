@@ -12,6 +12,24 @@ public partial class SettingsDialog : Window
     private bool registered;
     private bool current;
 
+    /// <summary>
+    /// Na cópia instalada, corrige o início com o Windows que ainda abre uma cópia mais antiga (ex.: a portátil
+    /// usada antes). Sem isso, a antiga ocupa o lugar da atualizada a cada logon.
+    /// </summary>
+    internal static void AdoptStartup()
+    {
+        try
+        {
+            var executable = System.IO.Path.Combine(AppContext.BaseDirectory, "RBDM.exe");
+            if (!Core.AppUpdates.IsInstalled(BrowserSetup.PackageRoot) || !System.IO.File.Exists(executable)) return;
+            using var key = Registry.CurrentUser.OpenSubKey(RunKey, writable: true);
+            if (key is not null && Core.StartupEntry.IsStale(key.GetValue("RBDM") as string, executable, Version.Parse(App.CurrentVersion)))
+                key.SetValue("RBDM", StartupCommand, RegistryValueKind.String);
+        }
+        catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        { /* Fica como está; Configurações permite salvar de novo. */ }
+    }
+
     internal int SpeedIndex => Speed.SelectedIndex;
 
     public SettingsDialog(int speed)

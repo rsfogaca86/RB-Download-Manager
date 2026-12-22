@@ -84,8 +84,9 @@ public sealed class DownloadQueue : IAsyncDisposable
             if (preview.IsPage || request.ExpectedSize is { } expected && (expected <= 0 || expected != preview.Length))
                 throw new IOException("O servidor não confirmou o arquivo. Continue pelo navegador.");
             var name = DownloadRequest.ResolveName(request.FileName, preview.Name, request.Url, request.Url, null);
-            request = request with { FileName = name, ExpectedSize = preview.Length is > 0 ? preview.Length : null,
-                Connections = preview.SuggestConnections(request.Connections) };
+            request = preview.IsStream ? (request with { Video = VideoSelection.Stream() }).Validate() :
+                request with { FileName = name, ExpectedSize = preview.Length is > 0 ? preview.Length : null,
+                    Connections = preview.SuggestConnections(request.Connections) };
         }
         var target = categorize ? DownloadFolders.ForFile(request.Folder, request.FileName!) : request.Folder;
         return Enqueue([request with { Folder = target, WorkRoot = target }], token, true)[0];
@@ -143,7 +144,7 @@ public sealed class DownloadQueue : IAsyncDisposable
 
     public Guid[] AddBatch(IEnumerable<string> urls, string folder, int connections, bool categorize = false)
     {
-        var requests = urls.Select(url => new DownloadRequest(url, categorize ? DownloadFolders.ForFile(folder, DownloadRequest.NameFromUrl(url)) : folder, Connections: connections).Validate())
+        var requests = urls.Select(url => new DownloadRequest(url, categorize ? DownloadFolders.ForFile(folder, Streams.IsManifest(url) ? "video.mp4" : DownloadRequest.NameFromUrl(url)) : folder, Connections: connections).Validate())
             .DistinctBy(request => request.Url).ToArray();
         if (requests.Length == 0)
             throw new ArgumentException("Informe ao menos um link.");

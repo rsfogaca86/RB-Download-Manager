@@ -5,6 +5,24 @@ using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Rbdm.Core;
 
+if (args is ["--url", var link, ..])
+{
+    await StreamChecks.PublicAsync(link, args.Length > 2 ? int.Parse(args[2]) : 16384);
+    return;
+}
+{
+    Version now = new(0, 5, 17);
+    const string mine = @"C:\Apps\RBDM\app\x64\RBDM.exe", old = @"C:\dist\RBDM-0.5.0\app\x64\RBDM.exe";
+    bool Stale(string? command, Version? other) => StartupEntry.IsStale(command, mine, now, _ => other);
+    Check(Stale($"\"{old}\" --startup", new(0, 5, 0)) && Stale($"\"{old}\" --startup", null), "cópia antiga ou ausente trocada");
+    Check(!Stale($"\"{old}\" --startup", now) && !Stale($"\"{old}\" --startup", new(0, 6, 0)) &&
+          !Stale($"\"{mine.ToLowerInvariant()}\" --startup", now) && !Stale(null, null) && !Stale("\"C:\\outro.exe\" --startup", null),
+        "opção desligada, cópia atual e outros programas preservados");
+    Console.WriteLine("Início com o Windows: cópia antiga substituída: OK.");
+}
+StreamChecks.Offline();
+await StreamChecks.LocalAsync();
+
 using (var sample = System.Text.Json.JsonDocument.Parse("""
     {"title":"Teste de áudio","formats":[
         {"format_id":"18","ext":"mp4","protocol":"https","height":360,"width":640,"vcodec":"avc1","acodec":"aac","language":"es"},

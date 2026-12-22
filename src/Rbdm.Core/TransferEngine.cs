@@ -3,7 +3,7 @@ using System.Text.Json;
 
 namespace Rbdm.Core;
 
-public sealed record DownloadPreview(string Name, string Host, long? Length, bool Ranges, bool StrongTag, bool IsPage = false)
+public sealed record DownloadPreview(string Name, string Host, long? Length, bool Ranges, bool StrongTag, bool IsPage = false, bool IsStream = false)
 {
     public int SuggestedConnections => SuggestConnections(8);
     public int SuggestConnections(int limit) => !Ranges || Length is null ? 1 :
@@ -25,7 +25,7 @@ public sealed class TransferEngine : IDisposable
         var source = await http.ProbeAsync(original, token);
         var name = DownloadRequest.ResolveName(null, source.Name, source.Endpoint, original, source.MediaType);
         return new(name, new Uri(source.Endpoint).Host, source.Length, source.Ranges, source.Tag is not null,
-            source.MediaType is "text/html" or "application/xhtml+xml");
+            source.MediaType is "text/html" or "application/xhtml+xml", Streams.IsManifestType(source.MediaType));
     }
 
     public async Task ConfirmBrowserDownloadAsync(string url, long size, CancellationToken token)
@@ -53,6 +53,8 @@ public sealed class TransferEngine : IDisposable
         }
 
         var assembled = Path.Combine(work, Assembled);
+        if (request.Video?.IsStream == true)
+            return await StreamAsync();
         if (request.Video is not null)
         {
             var video = await YouTube.DownloadAsync(request, assembled, meters[0], connections, report, token);
@@ -63,6 +65,9 @@ public sealed class TransferEngine : IDisposable
         var probed = await Task.WhenAll(urls.Select((url, index) => TryProbeAsync(url, meters[index], token)));
         var primary = probed.FirstOrDefault(source => source is not null) ??
             throw new IOException("Nenhuma fonte respondeu com um arquivo válido.");
+        // Manifesto sem extensão no link (ex.: vários links colados): só o tipo informado pelo servidor revela.
+        if (Streams.IsManifestType(primary.MediaType) && urls.Length == 1 && request.Sha256 is null && request.ExpectedSize is null)
+            return await StreamAsync();
         var lengthExpected = primary.Length;
         if (request.ExpectedSize is { } expected && lengthExpected != expected)
             throw new IOException("O tamanho atual difere do arquivo encontrado pelo navegador.");
@@ -102,6 +107,9 @@ public sealed class TransferEngine : IDisposable
             await CopyWholeAsync(available, connections[0], assembled, lengthExpected, request.Sha256, Advance, token);
         }
         return await FinishAsync(name);
+
+        async Task<string> StreamAsync() => await FinishAsync(await Streams.DownloadAsync(request, assembled, meters[0],
+            connections[0], connections.Length, report, token));
 
         async Task<string> FinishAsync(string original)
         {

@@ -259,6 +259,10 @@ internal static class Ui
         ["{0} de {1} vídeos"] = ("", "{0} of {1} videos", "{0} de {1} videos"),
         ["Adicionar {0} à fila"] = ("", "Add {0} to queue", "Agregar {0} a la cola"),
         ["Playlist do YouTube. Continue para escolher os vídeos e a qualidade."] = ("", "YouTube playlist. Continue to choose the videos and quality.", "Lista de YouTube. Continúa para elegir los videos y la calidad."),
+        ["Lendo as resoluções do vídeo…"] = ("", "Reading the video resolutions…", "Leyendo las resoluciones del video…"),
+        ["O vídeo será salvo em MP4."] = ("", "The video will be saved as MP4.", "El video se guardará en MP4."),
+        ["Transmissão ao vivo. Aguarde o fim para baixar."] = ("", "Live stream. Wait until it ends to download.", "Transmisión en vivo. Espera a que termine para descargar."),
+        ["O vídeo demorou demais para responder. Você ainda pode iniciar o download."] = ("", "The video took too long to respond. You can still start the download.", "El video tardó demasiado en responder. Aún puedes iniciar la descarga."),
         ["Escolher vídeos"] = ("", "Choose videos", "Elegir videos"),
     };
 

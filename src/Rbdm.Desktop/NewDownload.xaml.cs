@@ -15,6 +15,7 @@ public partial class NewDownload : Window
     public bool AutoFolder { get; private set; } = true;
     private readonly string root = BrowserListener.DownloadsFolder();
     private bool customConnections;
+    private bool stream;
 
     public string[] Links => Url.Text.Split(['\r', '\n'],
         StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Distinct().ToArray();
@@ -25,6 +26,7 @@ public partial class NewDownload : Window
     public NewDownload()
     {
         InitializeComponent();
+        QualityLabel.Content = Ui.T("Qualidade");
         Folder.Text = root;
         AutoFolder = UserSettings.Current.Categorize;
         Connections.Text = UserSettings.Current.Connections.ToString();
@@ -88,6 +90,8 @@ public partial class NewDownload : Window
             return;
         lookup?.Cancel();
         preview = null;
+        stream = false;
+        QualityPanel.Visibility = Visibility.Collapsed;
         Validation.Text = "";
         PreviewInfo.Text = "";
         var links = Links;
@@ -123,8 +127,18 @@ public partial class NewDownload : Window
         try
         {
             await Task.Delay(450, current.Token);
+            if (Streams.IsManifest(url))
+            {
+                await ShowStreamAsync(url, current.Token);
+                return;
+            }
             var info = await previewEngine.PreviewAsync(url, current.Token);
             current.Token.ThrowIfCancellationRequested();
+            if (info.IsStream)
+            {
+                await ShowStreamAsync(url, current.Token);
+                return;
+            }
             preview = info;
             ShowPreview(info);
         }
@@ -138,6 +152,44 @@ public partial class NewDownload : Window
         {
             if (lookup == current)
                 lookup = null;
+        }
+    }
+
+    /// <summary>Link de vídeo em partes (HLS ou DASH): mostra as resoluções do manifesto.</summary>
+    private async Task ShowStreamAsync(string url, CancellationToken token)
+    {
+        stream = true;
+        MirrorPanel.Visibility = Visibility.Collapsed;
+        Suggest(Streams.NameFor(url), UserSettings.Current.Connections);
+        Quality.Items.Clear();
+        Quality.Items.Add(new System.Windows.Controls.ComboBoxItem { Content = Ui.T("Melhor disponível"), Tag = 16384 });
+        Quality.SelectedIndex = 0;
+        QualityPanel.Visibility = Visibility.Visible;
+        try
+        {
+            while (VideoTools.Supported && !YouTube.ToolsFound)
+            {
+                VideoSupport.Start();
+                PreviewInfo.Text = string.Format(Ui.T("Preparando o suporte a vídeo do RBDM… {0}%. Só acontece na primeira vez."), VideoTools.Status().Percent);
+                await Task.Delay(2500, token);
+            }
+            if (!VideoTools.Supported) throw new IOException(Ui.T("O download de vídeos precisa do Windows 64 bits."));
+            PreviewInfo.Text = Ui.T("Lendo as resoluções do vídeo…");
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+            deadline.CancelAfter(TimeSpan.FromSeconds(45));
+            var info = await Task.Run(() => Streams.ReadAsync(url, deadline.Token), deadline.Token);
+            token.ThrowIfCancellationRequested();
+            foreach (var height in info.Heights)
+                Quality.Items.Add(new System.Windows.Controls.ComboBoxItem { Content = height + "p", Tag = height });
+            var length = info.Seconds is { } seconds ? "   ·   " + TimeSpan.FromSeconds(seconds).ToString(seconds >= 3600 ? @"h\:mm\:ss" : @"m\:ss") : "";
+            PreviewInfo.Text = info.Live ? Ui.T("Transmissão ao vivo. Aguarde o fim para baixar.") :
+                $"{new Uri(url).Host}{length}   ·   {Ui.T("O vídeo será salvo em MP4.")}";
+        }
+        catch (Exception ex) when (!token.IsCancellationRequested && ex is IOException or OperationCanceledException or
+            System.Text.Json.JsonException or System.ComponentModel.Win32Exception)
+        {
+            token.ThrowIfCancellationRequested();
+            PreviewInfo.Text = ex is IOException ? ex.Message : Ui.T("O vídeo demorou demais para responder. Você ainda pode iniciar o download.");
         }
     }
 
@@ -183,8 +235,9 @@ public partial class NewDownload : Window
             Request = links.Length > 1
                 ? new DownloadRequest(links[0], Folder.Text, Connections: count).Validate()
                 : new DownloadRequest(links[0], Folder.Text, customName ? FileName.Text : null,
-                Mirrors.Text.Split(['\r', '\n'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries),
-                Hash.Text, count).Validate();
+                stream ? null : Mirrors.Text.Split(['\r', '\n'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries),
+                stream ? null : Hash.Text, count,
+                Video: stream ? VideoSelection.Stream((int)((System.Windows.Controls.ComboBoxItem)Quality.SelectedItem).Tag) : null).Validate();
             DialogResult = true;
         }
         catch (Exception ex) when (ex is ArgumentException or IOException or NotSupportedException)

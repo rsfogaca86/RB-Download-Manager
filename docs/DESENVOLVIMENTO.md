@@ -22,13 +22,21 @@ Abra **Configurações** na barra lateral. Escolha português do Brasil, inglês
 
 O horário diário controla o início de tarefas, inclusive ao cruzar meia-noite. Deixe o RBDM em execução, inclusive na bandeja. Fora do intervalo, os itens ficam aguardando. Trabalhos interrompidos por uma saída completa continuam sujeitos à retomada manual. **Restaurar padrões** só altera as opções após salvar. Opções gerais ficam em `settings.json` na pasta da fila.
 
-Marque **Iniciar com o Windows na bandeja do sistema** e salve para abrir o RBDM no logon, direto na bandeja. A opção vale só para a conta atual. Se mover ou atualizar a pasta do pacote, abra Configurações na nova cópia e salve de novo para atualizar o caminho.
+Marque **Iniciar com o Windows na bandeja do sistema** e salve para abrir o RBDM no logon, direto na bandeja. A opção vale só para a conta atual. Se mover ou atualizar a pasta do pacote, abra Configurações na nova cópia e salve de novo para atualizar o caminho. A versão instalada faz isso sozinha, ao instalar, atualizar ou abrir, quando a entrada aponta para uma cópia mais antiga ou que não existe mais.
 
 ## Confirmar e organizar
 
 O RBDM começa a baixar em uma pasta temporária e aguarda **Confirmar e salvar** antes de entregar o arquivo. É possível trocar a pasta e o nome, preservando a extensão. **Cancelar**, fechar a confirmação ou sair do aplicativo descarta a captura pendente. O navegador pode mostrar a cópia original como cancelada. A extensão preserva esse registro e tenta retomar no navegador se a verificação inicial falhar.
 
 Em Downloads, o aplicativo cria **RBDM Downloads**. PDFs vão para **PDFs**, áudios (MP3, M4A, FLAC, WAV, OGG, Opus etc.) para **Musicas**, demais documentos para **Documentos** e vídeos para **Videos**. Os demais formatos, incluindo ZIP e ISO, vão para **Programas**. Uma pasta escolhida manualmente prevalece. Lotes usam a extensão do link.
+
+## HLS e DASH
+
+Links `.m3u8` (HLS) e `.mpd` (DASH) são índices de vídeos divididos em partes. Em **Novo download**, o RBDM lê o índice, mostra as resoluções em **Qualidade** e salva um MP4. Vários links colados juntos e links enviados pela extensão usam a melhor resolução. Um manifesto sem extensão no link é reconhecido pelo tipo informado pelo servidor.
+
+O código está em `src/Rbdm.Core/Streams.cs`. O yt-dlp roda só com o extrator `generic` sobre o endereço informado, sem cookies, sessão ou cabeçalhos do navegador, e o FFmpeg monta o MP4. Com faixas de áudio separadas, português tem prioridade. AES-128 comum do HLS funciona; DRM é recusado, assim como transmissões ao vivo. Pausar e retomar aproveita as partes já baixadas. O tamanho é estimado durante o download, e o limite de velocidade da fila HTTP não se aplica. Com SHA-256 informado, o RBDM baixa o próprio arquivo do índice.
+
+Os testes ficam em `tests/Rbdm.Checks/StreamChecks.cs` e geram os vídeos na hora; a parte com servidor local é pulada quando yt-dlp, FFmpeg e Node.js não estão disponíveis (caso do CI). Para um vídeo público: `dotnet run --project tests/Rbdm.Checks -c Release -- --url LINK 360`.
 
 ## Cinema Livre
 
@@ -50,7 +58,7 @@ Em tela cheia, o RBDM oculta a seta e fecha o menu. Ao sair, a seta reaparece. O
 2. Abra `RBDM.exe` na raiz. O pacote universal escolhe x86 ou x64 automaticamente. Se tiver escolhido gerar o pacote dependente do runtime, instale o [.NET Desktop Runtime 10 para Windows](https://dotnet.microsoft.com/download/dotnet/10.0) na mesma arquitetura.
 3. Para integrar os navegadores, selecione **Navegadores** e clique em **Instalar em todos**. O RBDM registra a ponte, detecta Chrome, Edge, Brave, Opera e Firefox e abre em cada um uma página com o passo a passo e botões de copiar. Quando a extensão é carregada, ele percebe sozinho e passa para o próximo. A extensão fica em `%LOCALAPPDATA%\RBDM\extensao`, é atualizada junto com o aplicativo e se recarrega sozinha no navegador. O modo desenvolvedor e o clique em Carregar sem compactação continuam necessários uma vez por navegador, porque a extensão não está nas lojas. No Firefox comum o carregamento é temporário; instalação permanente exige assinatura da Mozilla.
 
-O pacote usa URLs diretas HTTP/HTTPS. Links que dependem de cookies, tokens de sessão ou cabeçalhos específicos do navegador podem exigir que o download continue pelo próprio navegador. O motor HTTP direto não trata URLs `blob:`, listas de reprodução HLS/DASH ou DRM. O RBDM guarda a fila no perfil local do usuário, inclusive os links inseridos. Remova a entrada do histórico se o link for temporário ou sensível. Para armazenar a fila em outra pasta, defina `RBDM_DATA_DIR` antes de abrir o aplicativo. Para escolher outra raiz para a pasta RBDM Downloads, defina um caminho absoluto em `RBDM_DOWNLOAD_DIR`.
+O pacote usa URLs diretas HTTP/HTTPS. Links que dependem de cookies, tokens de sessão ou cabeçalhos específicos do navegador podem exigir que o download continue pelo próprio navegador. URLs `blob:` e DRM não são tratados. O RBDM guarda a fila no perfil local do usuário, inclusive os links inseridos. Remova a entrada do histórico se o link for temporário ou sensível. Para armazenar a fila em outra pasta, defina `RBDM_DATA_DIR` antes de abrir o aplicativo. Para escolher outra raiz para a pasta RBDM Downloads, defina um caminho absoluto em `RBDM_DOWNLOAD_DIR`.
 
 ## Atualizações automáticas
 

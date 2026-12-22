@@ -15,7 +15,7 @@ public sealed record DownloadRequest(string Url, string Folder, string? FileName
         if (Video is { } video)
         {
             video.Validate();
-            primary = YouTube.Canonical(primary);
+            if (!video.IsStream) primary = YouTube.Canonical(primary);
         }
         var urls = (Mirrors ?? []).Select(ValidateUrl).Distinct().Where(url => url != primary).ToArray();
         var hash = Sha256?.Trim().ToUpperInvariant();
@@ -25,6 +25,12 @@ public sealed record DownloadRequest(string Url, string Folder, string? FileName
             throw new ArgumentException("Use até oito espelhos por download.");
         if (urls.Length > 0 && string.IsNullOrEmpty(hash))
             throw new ArgumentException("Informe o SHA-256 esperado para usar espelhos.");
+        // Um link .m3u8 ou .mpd é só o índice do vídeo: baixa o vídeo, não o índice. Com SHA-256, vale o arquivo exato.
+        var media = Video ?? (Streams.IsManifest(primary) && urls.Length == 0 && string.IsNullOrEmpty(hash)
+            ? VideoSelection.Stream() : null);
+        var stream = media?.IsStream == true;
+        if (stream && (urls.Length > 0 || !string.IsNullOrEmpty(hash)))
+            throw new ArgumentException("Vídeos em HLS ou DASH não usam espelhos nem SHA-256.");
         if (string.IsNullOrWhiteSpace(Folder))
             throw new ArgumentException("Escolha uma pasta de destino.");
         if (Connections is < 1 or > 16)
@@ -32,7 +38,8 @@ public sealed record DownloadRequest(string Url, string Folder, string? FileName
         return this with
         {
             Url = primary, Mirrors = urls, Sha256 = string.IsNullOrEmpty(hash) ? null : hash,
-            Folder = Path.GetFullPath(Folder), FileName = string.IsNullOrWhiteSpace(FileName) ? null : CleanName(FileName)
+            Video = media, ExpectedSize = stream ? null : ExpectedSize,
+            Folder = Path.GetFullPath(Folder), FileName = stream ? Streams.NameFor(primary, FileName) : string.IsNullOrWhiteSpace(FileName) ? null : CleanName(FileName)
         };
     }
 

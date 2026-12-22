@@ -1,0 +1,185 @@
+using System.Diagnostics;
+using System.Text.Json;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
+using Rbdm.Core;
+
+/// <summary>HLS e DASH: nomes e detecção sempre; downloads reais contra um servidor local quando há yt-dlp e FFmpeg.</summary>
+static class StreamChecks
+{
+    private static void Check(bool ok, string detail) { if (!ok) throw new InvalidOperationException(detail); }
+
+    public static void Offline()
+    {
+        Check(Streams.IsManifest("https://a.example/v/master.m3u8?t=1") && Streams.IsManifest("http://a.example/v.MPD") &&
+              !Streams.IsManifest("https://a.example/v.mp4?x=.m3u8") && !Streams.IsManifest("file:///c:/v.m3u8") &&
+              !Streams.IsManifest(null), "links de manifesto");
+        Check(Streams.IsManifestType("Application/Vnd.Apple.MpegURL") && !Streams.IsManifestType("video/mp4"), "tipo do manifesto");
+        Check(Streams.NameFor("https://a.example/aulas/Aula%2001/master.m3u8") == "Aula 01.mp4" &&
+              Streams.NameFor("https://a.example/filme.mpd") == "filme.mp4" && Streams.NameFor("https://a.example/index.m3u8") == "video.mp4" &&
+              Streams.NameFor("https://a.example/x.m3u8", "Minha aula 1.5") == "Minha aula 1.5.mp4" &&
+              Streams.NameFor("https://a.example/x.m3u8", "aula.mp4") == "aula.mp4", "nome do vídeo");
+        var folder = Path.GetTempPath();
+        var request = new DownloadRequest("https://a.example/aula/master.m3u8", folder, ExpectedSize: 900).Validate();
+        Check(request is { Video.IsStream: true, FileName: "aula.mp4", ExpectedSize: null }, "manifesto vira vídeo");
+        Check(request.Validate() == request with { Mirrors = request.Validate().Mirrors } || request.Validate().FileName == request.FileName,
+            "validação repetida");
+        Check(new DownloadRequest("https://a.example/x.m3u8", folder, Sha256: new string('a', 64)).Validate().Video is null,
+            "com SHA-256 vale o arquivo exato");
+        var saved = JsonSerializer.Deserialize<DownloadRequest>(JsonSerializer.Serialize(request))!;
+        Check(saved.Video is { IsStream: true, Height: 16384 }, "vídeo preservado na fila salva");
+        using var sample = JsonDocument.Parse("""
+            {"duration":61.6,"is_live":null,"formats":[{"width":1280,"height":720},{"width":720,"height":1280},{"format_id":"audio"},
+             {"width":1920,"height":1080,"has_drm":true},{"width":640,"height":360}]}
+            """);
+        var info = Streams.Read(sample.RootElement);
+        Check(info.Heights.SequenceEqual([720, 360]) && info is { Seconds: 62, Live: false }, "resoluções do manifesto");
+        Console.WriteLine("HLS e DASH: detecção, nomes, fila e resoluções: OK.");
+    }
+
+    private static string Tool(string file) => new[] { VideoTools.Folder }
+        .Concat((Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator))
+        .Select(dir => Path.Combine(dir, file)).First(File.Exists);
+
+    private static string Run(string exe, string folder, params string[] args)
+    {
+        var start = new ProcessStartInfo(Tool(exe)) { WorkingDirectory = folder, RedirectStandardError = true, RedirectStandardOutput = true, CreateNoWindow = true };
+        foreach (var arg in args) start.ArgumentList.Add(arg);
+        using var process = Process.Start(start)!;
+        var errors = process.StandardError.ReadToEndAsync();
+        var output = process.StandardOutput.ReadToEnd();
+        process.WaitForExit();
+        Check(process.ExitCode == 0, exe + ": " + errors.Result);
+        return output;
+    }
+
+    private static string Probe(string file) => Run("ffprobe.exe", Path.GetDirectoryName(file)!, "-v", "error",
+        "-show_entries", "stream=codec_type,height:stream_tags=language:format=duration", "-of", "compact", file);
+
+    public static async Task LocalAsync()
+    {
+        if (!YouTube.ToolsFound)
+        {
+            Console.WriteLine("HLS e DASH contra servidor local: PULADO (yt-dlp, FFmpeg e Node.js ausentes).");
+            return;
+        }
+        var root = Path.Combine(Path.GetTempPath(), "rbdm-stream-" + Guid.NewGuid().ToString("N"));
+        var site = Directory.CreateDirectory(Path.Combine(root, "site")).FullName;
+        var output = Path.Combine(root, "out");
+        try
+        {
+            Run("ffmpeg.exe", site, "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=s=640x360:r=15:d=12", "-f", "lavfi", "-i", "sine=440:d=12",
+                "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-preset", "ultrafast", "-g", "15", "-c:a", "aac", "src.mp4");
+            foreach (var folder in new[] { "aula", "dash", "cifrado" }) Directory.CreateDirectory(Path.Combine(site, folder));
+            // HLS com duas resoluções e áudio separado em inglês (padrão) e português.
+            Run("ffmpeg.exe", Path.Combine(site, "aula"), "-loglevel", "error", "-i", "../src.mp4", "-map", "0:v", "-map", "0:v", "-map", "0:a", "-map", "0:a",
+                "-c:v", "libx264", "-preset", "ultrafast", "-g", "15", "-s:v:1", "320x180", "-c:a", "aac",
+                "-metadata:s:a:0", "language=eng", "-metadata:s:a:1", "language=por",
+                "-f", "hls", "-hls_time", "1", "-hls_playlist_type", "vod", "-master_pl_name", "master.m3u8",
+                "-var_stream_map", "v:0,agroup:a v:1,agroup:a a:0,agroup:a,language:en,default:yes a:1,agroup:a,language:pt-BR", "v%v.m3u8");
+            Run("ffmpeg.exe", Path.Combine(site, "dash"), "-loglevel", "error", "-i", "../src.mp4", "-c", "copy", "-f", "dash", "-seg_duration", "1", "manifest.mpd");
+            File.WriteAllBytes(Path.Combine(site, "cifrado", "k.key"), Enumerable.Range(1, 16).Select(i => (byte)i).ToArray());
+            File.WriteAllText(Path.Combine(site, "cifrado", "info.txt"), "k.key\nk.key\n");
+            Run("ffmpeg.exe", Path.Combine(site, "cifrado"), "-loglevel", "error", "-i", "../src.mp4", "-c", "copy", "-f", "hls", "-hls_time", "1",
+                "-hls_playlist_type", "vod", "-hls_key_info_file", "info.txt", "index.m3u8");
+            var plain = File.ReadAllText(Path.Combine(site, "cifrado", "index.m3u8"));
+            File.WriteAllText(Path.Combine(site, "cifrado", "vivo.m3u8"), plain.Replace("#EXT-X-ENDLIST", "").Replace("#EXT-X-PLAYLIST-TYPE:VOD", ""));
+            File.WriteAllText(Path.Combine(site, "cifrado", "drm.m3u8"), plain.Replace("METHOD=AES-128", "METHOD=SAMPLE-AES,KEYFORMAT=\"com.apple.streamingkeydelivery\""));
+
+            var builder = WebApplication.CreateBuilder();
+            builder.Logging.ClearProviders();
+            builder.WebHost.UseUrls("http://127.0.0.1:0");
+            await using var server = builder.Build();
+            var delay = 0;
+            var segments = 0;
+            server.Run(async context =>
+            {
+                var path = context.Request.Path.Value!;
+                if (path == "/aula/assistir") path = "/aula/master.m3u8";
+                var file = Path.Combine(site, path.TrimStart('/'));
+                if (!File.Exists(file)) { context.Response.StatusCode = path.Contains("negado") ? 403 : 404; return; }
+                context.Response.ContentType = Path.GetExtension(file) switch
+                    { ".m3u8" => "application/vnd.apple.mpegurl", ".mpd" => "application/dash+xml", _ => "application/octet-stream" };
+                if (Path.GetExtension(file) == ".ts") { Interlocked.Increment(ref segments); await Task.Delay(delay); }
+                await context.Response.SendFileAsync(file);
+            });
+            await server.StartAsync();
+            var address = server.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
+
+            await using var queue = new DownloadQueue(Path.Combine(root, "data"));
+            async Task<Transfer> EndAsync(Guid id)
+            {
+                using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+                while (true)
+                {
+                    var item = queue.Snapshot().Single(t => t.Id == id);
+                    if (item.State is TransferState.Completed or TransferState.Failed or TransferState.Paused) return item;
+                    await Task.Delay(50, limit.Token);
+                }
+            }
+            async Task<string> GoodAsync(Task<Guid> add, string name, string height)
+            {
+                var item = await EndAsync(await add);
+                Check(item.State == TransferState.Completed, name + ": " + item.Error);
+                var probe = Probe(item.Output!);
+                var seconds = double.Parse(probe.Split("duration=")[1].Trim(), System.Globalization.CultureInfo.InvariantCulture);
+                Check(Path.GetFileName(item.Output) == name && probe.Contains("height=" + height) && probe.Contains("codec_type=audio") &&
+                      seconds is > 11.5 and < 12.6, name + " incompleto: " + probe);
+                Check(item.Received == new FileInfo(item.Output!).Length, name + ": tamanho final");
+                return probe;
+            }
+            async Task BadAsync(string path, string message)
+            {
+                var item = await EndAsync(await queue.AddAsync(new(address + path, output)));
+                Check(item.State == TransferState.Failed && item.Error!.Contains(message), path + ": " + item.State + " " + item.Error);
+            }
+            // Os casos não dependem uns dos outros; a fila roda três por vez.
+            var best = GoodAsync(queue.AddAsync(new(address + "/aula/master.m3u8", output)), "aula.mp4", "360");
+            await Task.WhenAll(best,
+                GoodAsync(queue.AddAsync(new(address + "/aula/master.m3u8", output, "menor", Video: VideoSelection.Stream(240))), "menor.mp4", "180"),
+                GoodAsync(queue.AddAsync(new(address + "/dash/manifest.mpd", output, "dash")), "dash.mp4", "360"),
+                GoodAsync(queue.AddAsync(new(address + "/cifrado/index.m3u8", output)), "cifrado.mp4", "360"),
+                GoodAsync(queue.AddAsync(new(address + "/aula/assistir", output)), "assistir.mp4", "360"),
+                BadAsync("/cifrado/vivo.m3u8", "ao vivo"), BadAsync("/cifrado/drm.m3u8", "DRM"),
+                BadAsync("/negado.m3u8", "recusou"), BadAsync("/nada.mpd", "não encontrado"));
+            Check((await best).Contains("language=por"), "áudio em português preferido: " + await best);
+
+            // Pausar e retomar: continua das partes já baixadas.
+            delay = 400;
+            segments = 0;
+            var paused = await queue.AddAsync(new(address + "/cifrado/index.m3u8", output, "retomado", Connections: 1));
+            using (var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30)))
+                while (segments < 6) await Task.Delay(20, limit.Token);
+            queue.Pause(paused);
+            Check((await EndAsync(paused)).State == TransferState.Paused, "pausa do vídeo");
+            delay = 0;
+            segments = 0;
+            queue.Resume(paused);
+            await GoodAsync(Task.FromResult(paused), "retomado.mp4", "360");
+            Check(segments < 10, $"retomada pediu {segments} de 12 partes");
+            Console.WriteLine($"HLS, DASH, AES-128, idioma, resolução, recusas e retomada ({segments} partes restantes): OK.");
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    /// <summary>Uso: Rbdm.Checks --url LINK [altura]. Baixa um vídeo público de verdade e mostra o resultado.</summary>
+    public static async Task PublicAsync(string url, int height)
+    {
+        var root = Path.Combine(Path.GetTempPath(), "rbdm-stream-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var info = await Streams.ReadAsync(url, CancellationToken.None);
+            Console.WriteLine($"Resoluções: {string.Join(", ", info.Heights)}; duração: {info.Seconds}; ao vivo: {info.Live}");
+            await using var queue = new DownloadQueue(Path.Combine(root, "data"));
+            var watch = Stopwatch.StartNew();
+            var id = await queue.AddAsync(new(url, Path.Combine(root, "out"), Video: VideoSelection.Stream(height)));
+            Transfer item;
+            do { await Task.Delay(500); item = queue.Snapshot().Single(); }
+            while (item.State is TransferState.Running or TransferState.Queued);
+            Console.WriteLine($"{item.State} {item.Error} {item.DisplayName} {item.Received} bytes em {watch.Elapsed.TotalSeconds:0} s");
+            Check(item.State == TransferState.Completed, "download público");
+            Console.WriteLine(Probe(item.Output!));
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+}

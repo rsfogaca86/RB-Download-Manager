@@ -42,7 +42,7 @@ public partial class CaptureDialog : Window
                 FileName.Focus();
             };
         }
-        var format = media != null ? $"{media.Width} × {media.Height}  ·  {media.Ext.ToUpperInvariant()}" :
+        var format = media?.IsStream == true ? media.Ext.ToUpperInvariant() : media != null ? $"{media.Width} × {media.Height}  ·  {media.Ext.ToUpperInvariant()}" :
             Path.GetExtension(item.DisplayName).TrimStart('.').ToUpperInvariant();
         var size = item.Total is long bytes ? (media != null ? "≈ " : "") + TransferRow.Bytes(bytes) : Ui.T("Tamanho desconhecido");
         Summary.Text = string.Join("   ·   ", new[] { row.Origin, format, size,

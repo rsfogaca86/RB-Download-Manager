@@ -17,6 +17,7 @@ public partial class App : Application
         {
             try
             {
+                SettingsDialog.AdoptStartup();
                 IntegrationDialog.RegisterHost();
                 Shutdown();
             }
@@ -46,6 +47,7 @@ public partial class App : Application
                 ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RBDM")
                 : Path.GetFullPath(configured);
             UserSettings.Load(state);
+            SettingsDialog.AdoptStartup();
             var queue = new DownloadQueue(state);
             System.Windows.Forms.WindowsFormsSynchronizationContext.AutoInstall = false;
             var dashboard = new Dashboard(queue, state);
