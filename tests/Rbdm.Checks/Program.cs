@@ -336,6 +336,7 @@ var host = WebApplication.CreateBuilder(args);
 host.Logging.ClearProviders();
 host.WebHost.UseUrls("http://127.0.0.1:0");
 await using var server = host.Build();
+var fresh = 0;
 server.Run(async context =>
 {
     var file = context.Request.Path.Value!.Trim('/');
@@ -348,9 +349,10 @@ server.Run(async context =>
         context.Response.Headers.ETag = tag;
     else
     {
-        // Como o Yandex: sem ETag, só com a data. Em "dated-moved" ela muda depois da consulta; em "dated-fresh" é de agora.
+        // Como o Yandex: sem ETag, só com a data. Em "dated-moved" ela muda depois da consulta; em "dated-fresh" é de menos
+        // de um minuto e muda a cada pedido (a data HTTP só tem segundos: com a hora atual, dois pedidos podiam coincidir).
         var changed = file == "dated-moved" && context.Request.Headers.Range != "bytes=0-0" ? 2 : 1;
-        context.Response.GetTypedHeaders().LastModified = file == "dated-fresh" ? DateTimeOffset.UtcNow : new DateTimeOffset(2026, 11, changed, 0, 0, 0, TimeSpan.Zero);
+        context.Response.GetTypedHeaders().LastModified = file == "dated-fresh" ? DateTimeOffset.UtcNow.AddSeconds(Interlocked.Increment(ref fresh) - 40) : new DateTimeOffset(2026, 11, changed, 0, 0, 0, TimeSpan.Zero);
     }
     context.Response.ContentType = file == "html" ? "text/html" : "application/octet-stream";
     if (context.Request.Headers.IfMatch.Count != 0 && context.Request.Headers.IfMatch != tag)
