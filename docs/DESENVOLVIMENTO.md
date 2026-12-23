@@ -30,6 +30,14 @@ O RBDM começa a baixar em uma pasta temporária e aguarda **Confirmar e salvar*
 
 Em Downloads, o aplicativo cria **RBDM Downloads**. PDFs vão para **PDFs**, áudios (MP3, M4A, FLAC, WAV, OGG, Opus etc.) para **Musicas**, demais documentos para **Documentos** e vídeos para **Videos**. Os demais formatos, incluindo ZIP e ISO, vão para **Programas**. Uma pasta escolhida manualmente prevalece. Lotes usam a extensão do link.
 
+## Detecção de vídeos na aba
+
+Em **Vídeos desta aba**, **Ativar detecção** solicita acesso opcional aos sites HTTP e HTTPS, incluindo a página, o player incorporado e o servidor da mídia. Recarregue a página e reproduza o vídeo. A opção é independente da captura de downloads do navegador. YouTube e Cinema Livre mantêm seus controles próprios.
+
+Em `extensions/shared/background.js`, `webRequest.onResponseStarted` observa respostas GET 200/206. O detector usa o tipo MIME, o caminho e o nome do arquivo. Filtra fragmentos comuns e mantém até 24 fontes distintas por aba em `storage.session`. Navegar, fechar a aba ou revogar o acesso remove a lista. O painel omite a consulta da URL na tela. **Baixar** envia à ponte o endereço completo, o nome e, para arquivos diretos, o tamanho total quando conhecido. O RBDM usa a fila e o histórico habituais, sem receber cookies ou cabeçalhos do navegador.
+
+Com Edge e `playwright-core` disponíveis, rode `node tests/Rbdm.TrayChecks/media.cjs`. O teste monta uma cópia temporária com os sites pré-autorizados e simula a ponte. A suíte `Rbdm.Checks` verifica a confirmação de MP4 e HLS por MIME com arquivos gerados localmente. Para testar a permissão real, carregue a extensão montada, ative a detecção, reproduza um vídeo e desative a detecção no painel.
+
 ## HLS e DASH
 
 Links `.m3u8` (HLS) e `.mpd` (DASH) são índices de vídeos divididos em partes. Em **Novo download**, o RBDM lê o índice, mostra as resoluções em **Qualidade** e salva um MP4. Vários links colados juntos e links enviados pela extensão usam a melhor resolução. Um manifesto sem extensão no link é reconhecido pelo tipo informado pelo servidor.

@@ -13,6 +13,17 @@ button:disabled { opacity: .6; cursor: default; }
 .setting { display: flex; gap: 7px; align-items: flex-start; margin: 13px 0 10px; }
 .setting input { accent-color: #087054; }
 .secondary { background: white; color: #142a27; border-color: #a9bfba; }
-#status { margin: 9px 0 0; min-height: 18px; }
+section { border-bottom: 1px solid #cbd5e1; margin-bottom: 12px; padding-bottom: 12px; }
+.heading, .video { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+h2 { margin: 0; font-size: 15px; }
+section button { padding: 5px 8px; font-size: 13px; }
+#hint { color: #41536c; font-size: 13px; margin: 7px 0 0; }
+#videos { max-height: 158px; overflow-y: auto; }
+.video { padding: 8px 0; }
+.video + .video { border-top: 1px solid #dbe3ec; }
+.video div { min-width: 0; }
+.video small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #41536c; }
+#status { margin: 0 0 12px; overflow-wrap: anywhere; }
+#hint:empty, #status:empty { display: none; }
 #status[data-error=true] { color: #8c271e; }
 select { display: block; width: 100%; margin: 5px 0 14px; padding: 7px; font: inherit; border: 1px solid #a9bfba; border-radius: 6px; }

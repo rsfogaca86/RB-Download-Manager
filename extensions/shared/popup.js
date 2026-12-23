@@ -5,6 +5,84 @@ const minimum = document.querySelector("#minimum");
 const check = document.querySelector("#check");
 const status = document.querySelector("#status");
 const url = document.querySelector("#url");
+const detect = document.querySelector("#detect");
+const hint = document.querySelector("#hint");
+const videos = document.querySelector("#videos");
+const sites = { origins: ["http://*/*", "https://*/*"] };
+let mediaKey, tabTitle;
+
+function renderVideos(list = []) {
+    videos.replaceChildren();
+    hint.textContent = !list.length ? "Reproduza o vídeo. Se a lista ficar vazia, recarregue a página e tente novamente." :
+        list.filter(item => item.format === "hls").length > 1 ? "Para incluir o áudio, prefira o índice principal (master)." : "";
+    const title = tabTitle.replace(/[\\/]/g, "-").slice(0, 125).trim() || "Vídeo";
+    for (const item of list) {
+        const source = new URL(item.url);
+        const stream = item.format === "hls" || item.format === "dash";
+        const row = document.createElement("div");
+        row.className = "video";
+        const info = document.createElement("div");
+        const label = document.createElement("strong");
+        label.textContent = item.format.toUpperCase() + (item.size ? " · " + (item.size / 1048576).toFixed(1) + " MiB" : "");
+        const detail = document.createElement("small");
+        detail.textContent = source.hostname + " / " + (source.pathname.split("/").filter(Boolean).pop() || "vídeo");
+        detail.title = detail.textContent;
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = "Baixar";
+        button.setAttribute("aria-label", "Baixar " + label.textContent + " de " + detail.textContent);
+        button.addEventListener("click", () => {
+            const ext = "." + (stream ? "mp4" : item.format);
+            const fileName = title.toLowerCase().endsWith(ext) ? title : title + ext;
+            void show({ command: "add", url: item.url, fileName, size: item.size ?? undefined }, button);
+        });
+        info.append(label, detail);
+        row.append(info, button);
+        videos.append(row);
+    }
+}
+
+async function loadVideos() {
+    mediaKey = null;
+    videos.replaceChildren();
+    const enabled = await api.permissions.contains(sites);
+    detect.textContent = enabled ? "Desativar" : "Ativar detecção";
+    detect.setAttribute("aria-pressed", String(enabled));
+    detect.disabled = false;
+    if (!enabled) {
+        hint.textContent = "A detecção precisa de acesso aos sites e aos players incorporados.";
+        return;
+    }
+    const [tab] = await api.tabs.query({ active: true, currentWindow: true });
+    if (!/^https?:\/\//i.test(tab?.url)) {
+        hint.textContent = "Abra uma página de vídeo com acesso permitido à extensão.";
+        return;
+    }
+    const page = new URL(tab.url);
+    if (["www.youtube.com", "m.youtube.com"].includes(page.hostname) ||
+        (page.hostname === "cinemalivre.com.br" && page.pathname.startsWith("/filmes/"))) {
+        hint.textContent = "Use a seta do RBDM sobre o player para escolher a qualidade.";
+        return;
+    }
+    tabTitle = /^https?:\/\//i.test(tab.title) ? "" : tab.title || "";
+    mediaKey = "media:" + tab.id;
+    renderVideos((await api.storage.session.get(mediaKey))[mediaKey]);
+}
+
+api.storage.onChanged.addListener((changes, area) => {
+    if (area === "session" && mediaKey && changes[mediaKey]) renderVideos(changes[mediaKey].newValue);
+});
+detect.addEventListener("click", async () => {
+    detect.disabled = true;
+    try {
+        if (detect.getAttribute("aria-pressed") === "true") await api.permissions.remove(sites);
+        else await api.permissions.request(sites);
+        await loadVideos();
+    } catch {
+        detect.disabled = false;
+        hint.textContent = "Confira a permissão de acesso aos sites nas configurações da extensão.";
+    }
+});
 
 async function show(message, button) {
     button.disabled = true;
@@ -14,7 +92,7 @@ async function show(message, button) {
         const reply = await api.runtime.sendMessage(message);
         status.textContent = reply.message;
         status.dataset.error = String(!reply.ok);
-        if (reply.ok && message.command === "add") url.value = "";
+        if (reply.ok && form.contains(button)) url.value = "";
     } catch {
         status.textContent = "Não foi possível conectar. Recarregue a extensão e tente novamente.";
         status.dataset.error = "true";
@@ -45,3 +123,4 @@ form.addEventListener("submit", event => {
     void show({ command: "add", url: url.value.trim() }, form.querySelector("button"));
 });
 void init();
+void loadVideos();

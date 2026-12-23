@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "RB Download Manager",
   "version": "0.5.18",
-  "description": "Envie downloads, vídeos e playlists do YouTube para o RB Download Manager, o gerenciador de downloads para Windows.",
+  "description": "Detecte vídeos na aba e envie arquivos, vídeos e playlists do YouTube para o RB Download Manager no Windows.",
   "browser_specific_settings": {
     "gecko": {
       "id": "rbdm@rbdownloadmanager.local",
@@ -11,7 +11,8 @@
       "data_collection_permissions": { "required": ["none"] }
     }
   },
-  "permissions": ["alarms", "contextMenus", "downloads", "nativeMessaging", "storage"],
+  "permissions": ["alarms", "contextMenus", "downloads", "nativeMessaging", "storage", "webRequest"],
+  "optional_host_permissions": ["http://*/*", "https://*/*"],
   "content_scripts": [{
     "matches": ["https://www.youtube.com/*", "https://m.youtube.com/*"],
     "js": ["youtube.js"],

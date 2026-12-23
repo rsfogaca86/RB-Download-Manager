@@ -99,7 +99,8 @@ static class StreamChecks
                 var file = Path.Combine(site, path.TrimStart('/'));
                 if (!File.Exists(file)) { context.Response.StatusCode = path.Contains("negado") ? 403 : 404; return; }
                 context.Response.ContentType = Path.GetExtension(file) switch
-                    { ".m3u8" => "application/vnd.apple.mpegurl", ".mpd" => "application/dash+xml", _ => "application/octet-stream" };
+                    { ".m3u8" => "application/vnd.apple.mpegurl", ".mpd" => "application/dash+xml", ".mp4" => "video/mp4", _ => "application/octet-stream" };
+                if (path == "/src.mp4") context.Response.ContentLength = new FileInfo(file).Length;
                 if (Path.GetExtension(file) == ".ts") { Interlocked.Increment(ref segments); await Task.Delay(delay); }
                 await context.Response.SendFileAsync(file);
             });
@@ -133,6 +134,22 @@ static class StreamChecks
                 var item = await EndAsync(await queue.AddAsync(new(address + path, output)));
                 Check(item.State == TransferState.Failed && item.Error!.Contains(message), path + ": " + item.State + " " + item.Error);
             }
+            // Mesmo caminho da confirmação da extensão, inclusive quando a URL não tem sufixo.
+            async Task<Guid> CaptureAsync(string path, string name, long? size = null)
+            {
+                var id = await queue.CaptureAsync(new(address + path, output, name, ExpectedSize: size), CancellationToken.None);
+                var item = queue.Snapshot().Single(t => t.Id == id);
+                Check(item.Pending && item.Request.Folder == Path.Combine(output, "Videos") &&
+                      item.Request.FileName == name, "confirmação do vídeo " + name);
+                queue.Accept(id, item.Request.Folder, name);
+                return id;
+            }
+            var src = Path.Combine(site, "src.mp4");
+            await GoodAsync(CaptureAsync("/src.mp4?x=1", "direto.mp4", new FileInfo(src).Length), "direto.mp4", "360");
+            Check(File.ReadAllBytes(src).SequenceEqual(File.ReadAllBytes(Path.Combine(output, "Videos", "direto.mp4"))),
+                "bytes do vídeo capturado");
+            await GoodAsync(CaptureAsync("/aula/assistir?x=1", "Aula - 1.mp4"), "Aula - 1.mp4", "360");
+            Console.WriteLine("Captura da extensão: MP4 direto e HLS por MIME confirmados na pasta Videos.");
             // Os casos não dependem uns dos outros; a fila roda três por vez.
             var best = GoodAsync(queue.AddAsync(new(address + "/aula/master.m3u8", output)), "aula.mp4", "360");
             await Task.WhenAll(best,

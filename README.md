@@ -7,6 +7,7 @@ Gerenciador de downloads para Windows 10 e 11. Acelera downloads dividindo o arq
 - Até 16 conexões em paralelo por arquivo, com pausa e retomada
 - Fila com vários downloads simultâneos, limite de velocidade e horário agendado
 - Captura automática de downloads no Chrome, Edge, Firefox e Opera
+- Detecção opcional de vídeos diretos, HLS e DASH na aba, inclusive em players incorporados
 - Download de vídeos do YouTube com escolha de resolução e idioma do áudio
 - Download de vídeos em HLS (`.m3u8`) e DASH (`.mpd`), salvos em MP4
 - Download de filmes do Cinema Livre, para contas com acesso ao filme completo
@@ -15,6 +16,12 @@ Gerenciador de downloads para Windows 10 e 11. Acelera downloads dividindo o arq
 - Funciona na bandeja do sistema e pode iniciar com o Windows
 - Interface em português, inglês e espanhol
 - Atualização automática com um clique
+
+## Vídeos desta aba
+
+No painel da extensão, clique em **Ativar detecção** e permita o acesso aos sites. Recarregue a página, reproduza o vídeo e abra o painel novamente. Em **Vídeos desta aba**, escolha **Baixar** e confirme o destino no RBDM. Se houver vários links HLS, prefira o índice principal, geralmente chamado `master.m3u8`.
+
+Use vídeos que você tem autorização para baixar. O RBDM precisa de um arquivo ou manifesto HTTP(S) acessível sem a sessão do navegador. DRM, transmissões ao vivo e players que só expõem fragmentos podem impedir o download.
 
 ## Baixar
 

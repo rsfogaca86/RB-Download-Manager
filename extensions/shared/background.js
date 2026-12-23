@@ -3,6 +3,7 @@ const host = "com.rbdownloadmanager.bridge";
 const forwarding = new Set();
 const attempted = new Set();
 const defaults = { automatic: true, minimumMiB: 0 };
+const mediaSites = ["http://*/*", "https://*/*"];
 
 async function feedback(reply) {
     await api.action.setBadgeText({ text: reply.ok ? "OK" : "!" });
@@ -18,6 +19,79 @@ function directLink(value) {
         return false;
     }
 }
+
+// Um player com src="blob:…" pode buscar o manifesto por fetch/XHR, até em outro domínio.
+// Observe só a resposta HTTP. Nunca encaminhe cabeçalhos nem inicie downloads aqui.
+const videoTypes = new Map([
+    ["application/vnd.apple.mpegurl", "hls"], ["application/x-mpegurl", "hls"],
+    ["application/dash+xml", "dash"], ["video/mp4", "mp4"], ["video/webm", "webm"],
+    ["video/quicktime", "mov"], ["video/x-matroska", "mkv"], ["video/x-m4v", "m4v"],
+    ["video/x-msvideo", "avi"], ["video/mpeg", "mpeg"], ["video/ogg", "ogv"],
+    ["video/3gpp", "3gp"], ["video/x-ms-wmv", "wmv"], ["video/x-flv", "flv"]
+]);
+
+function detectVideo({ url, method, statusCode, responseHeaders = [] }) {
+    if (method !== "GET" || ![200, 206].includes(statusCode) || url.length > 8192 || !directLink(url)) return;
+    const { hostname, pathname } = new URL(url);
+    if (/(^|\.)(googlevideo|sproutvideo)\.com$/i.test(hostname)) return;
+    const path = pathname.toLowerCase().replace(/\/+$/, "");
+    const header = name => responseHeaders.find(h => h.name.toLowerCase() === name)?.value;
+    const mime = header("content-type")?.split(";")[0].trim().toLowerCase();
+    if (mime === "text/html" || mime === "application/xhtml+xml" || mime === "application/json") return;
+    if (path.endsWith(".m3u8")) return { url, format: "hls" };
+    if (path.endsWith(".mpd")) return { url, format: "dash" };
+    const type = videoTypes.get(mime);
+    if (type === "hls" || type === "dash") return { url, format: type };
+    // Alguns servidores rotulam até a inicialização e os fragmentos como video/mp4.
+    if (/\.(ts|m4s|m4a|cmfv|cmfa|aac|vtt|key)$/.test(path) ||
+        /\/(?:init|seg(?:ment)?|frag(?:ment)?|chunk)(?:[-_.\d][^/]*)?\.(mp4|webm)$/.test(path)) return;
+    const file = header("content-disposition")?.match(/filename\*?\s*=\s*"?([^";]+)/i)?.[1];
+    const suffix = /\.(mp4|webm|mkv|mov|m4v|avi|mpg|mpeg|ogv|3gp|wmv|flv)$/i;
+    if (!type && mime && mime !== "application/octet-stream" && mime !== "binary/octet-stream") return;
+    const format = type || (suffix.exec(path) || suffix.exec(file))?.[1].toLowerCase();
+    if (!format) return;
+    const size = Number(statusCode === 206 ? header("content-range")?.split("/")[1] : header("content-length"));
+    return { url, format, size: Number.isSafeInteger(size) && size > 0 ? size : null };
+}
+
+// Uma alteração por vez em cada aba: o player pode pedir várias faixas no mesmo instante.
+// storage.session sobrevive à suspensão do worker, sem gravar os links no disco.
+const pendingMedia = new Map();
+function updateMedia(tabId, video) {
+    const key = "media:" + tabId;
+    const task = (pendingMedia.get(tabId) ?? Promise.resolve()).then(async () => {
+        if (!video) return api.storage.session.remove(key);
+        if (!await api.permissions.contains({ origins: mediaSites })) return;
+        const list = (await api.storage.session.get(key))[key] ?? [];
+        if (list.some(item => item.url === video.url)) return;
+        list.push(video);
+        if (list.length > 24) {
+            const direct = list.findIndex(item => item.format !== "hls" && item.format !== "dash");
+            list.splice(Math.max(0, direct), 1);
+        }
+        await api.storage.session.set({ [key]: list });
+    }).catch(() => console.warn("RBDM: não foi possível atualizar os vídeos da aba.")).finally(() => {
+        if (pendingMedia.get(tabId) === task) pendingMedia.delete(tabId);
+    });
+    pendingMedia.set(tabId, task);
+}
+
+api.webRequest.onResponseStarted.addListener(details => {
+    if (details.tabId < 0) return;
+    const video = detectVideo(details);
+    if (video) updateMedia(details.tabId, video);
+}, { urls: mediaSites, types: ["media", "xmlhttprequest", "object", "other", "sub_frame", "main_frame"] },
+["responseHeaders"]);
+api.tabs.onUpdated.addListener((tabId, change) => {
+    if (change.status === "loading" || change.url) updateMedia(tabId);
+});
+api.tabs.onRemoved.addListener(tabId => updateMedia(tabId));
+api.permissions.onRemoved.addListener(async permissions => {
+    if (!permissions.origins?.length) return;
+    await Promise.all([...pendingMedia.values()]);
+    const keys = Object.keys(await api.storage.session.get(null)).filter(key => key.startsWith("media:"));
+    await api.storage.session.remove(keys);
+});
 
 async function send(command) {
     if (command.command === "add" && !directLink(command.url)) {
@@ -138,7 +212,7 @@ api.runtime.onMessage.addListener((message, sender, respond) => {
     }
     if (sender.url !== api.runtime.getURL("popup.html")) return false;
     if (!["add", "ping"].includes(message?.command)) return false;
-    send({ command: message.command, url: message.url }).then(respond);
+    send({ command: message.command, url: message.url, fileName: message.fileName, size: message.size }).then(respond);
     return true;
 });
 
