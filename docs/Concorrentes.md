@@ -31,6 +31,6 @@ O recorte anterior abrange 13 produtos. A revisão priorizou tarefas diárias no
 | [IDM](https://www.internetdownloadmanager.com/support/using_idm/options.html) | Conexão, pastas, integração, proxy e opções gerais | Configuração de pasta, conexões, captura no navegador e preferências locais. Proxy manual e logins de sites permanecem ausentes. |
 | [Free Download Manager](https://www.freedownloadmanager.org/features.htm) | Idiomas, agenda, tráfego e transferência remota | Três idiomas para a interface principal, início diário por horário e limite HTTP. Controle remoto, conversão e BitTorrent permanecem ausentes. |
 | [Gopeed](https://github.com/GopeedLab/gopeed/releases) | Classificação automática e verificação HTTP | Pastas por categoria com opção de desligar e verificação por SHA-256. Sem regras personalizadas por extensão. |
-| [aria2](https://aria2.github.io/manual/en/html/aria2c.html) | Concorrência de tarefas e divisão de arquivos | Uma a oito tarefas e até 16 conexões por transferência HTTP elegível. Sem Metalink ou RPC. |
+| [aria2](https://aria2.github.io/manual/en/html/aria2c.html) | Concorrência de tarefas e divisão de arquivos | Uma a oito tarefas e até 32 conexões por transferência HTTP elegível. Sem Metalink ou RPC. |
 
 JDownloader e DownThemAll continuam referências para seleção de links em lote. Uma prévia seletiva de lotes, importação de listas e captura de sites completos não fazem parte deste pacote. A tradução cobre o fluxo principal do aplicativo Windows. Diagnósticos técnicos, extensão e documentação ainda têm textos em português.

@@ -308,6 +308,8 @@ var requests = new ConcurrentBag<(string Name, long Start, bool Complete)>();
 var running = 0;
 var peak = 0;
 var concurrency = new object();
+var busy = new ConcurrentDictionary<string, int>();
+var most = new ConcurrentDictionary<string, int>();
 var host = WebApplication.CreateBuilder(args);
 host.Logging.ClearProviders();
 host.WebHost.UseUrls("http://127.0.0.1:0");
@@ -319,7 +321,8 @@ server.Run(async context =>
         context.Response.Headers.ContentDisposition = "attachment; filename*=UTF-8''Servidor%20final.iso";
     var data = file == "wrong" ? wrong : bytes;
     var tag = $"\"{file}-1\"";
-    if (!file.StartsWith("dated", StringComparison.Ordinal))
+    if (file is "untagged" or "slow") { } // Aceita partes, mas não informa versão: nem ETag nem data.
+    else if (!file.StartsWith("dated", StringComparison.Ordinal))
         context.Response.Headers.ETag = tag;
     else
     {
@@ -361,6 +364,31 @@ server.Run(async context =>
             lock (concurrency) peak = Math.Max(peak, ++running);
         }
         requests.Add((file, start, false));
+        if (file is "few" or "cut" or "slow")
+        {
+            // "few" responde 429 e "cut" derruba acima de três conexões; "slow" limita cada conexão a cerca de 2 MiB/s.
+            var now = busy.AddOrUpdate(file, 1, (_, n) => n + 1);
+            try
+            {
+                most.AddOrUpdate(file, now, (_, n) => Math.Max(n, now));
+                if (file != "slow" && now > 3)
+                {
+                    if (file == "cut") { context.Abort(); return; }
+                    context.Response.Headers.ContentRange = default;
+                    context.Response.ContentLength = 0;
+                    context.Response.StatusCode = 429;
+                    return;
+                }
+                for (var sent = 0; sent < size; sent += 65536)
+                {
+                    await Task.Delay(31, context.RequestAborted);
+                    await context.Response.Body.WriteAsync(data.AsMemory((int)start + sent, Math.Min(65536, size - sent)), context.RequestAborted);
+                }
+                requests.Add((file, start, true));
+            }
+            finally { busy.AddOrUpdate(file, 0, (_, n) => n - 1); }
+            return;
+        }
         try
         {
             if (file == "offline")
@@ -392,12 +420,11 @@ try
 {
     using var inspector = new TransferEngine();
     var info = await inspector.PreviewAsync($"{address}/preview", CancellationToken.None);
-    Check(info is { Name: "Servidor final.iso", SuggestedConnections: 8, StrongTag: true } &&
+    Check(info is { Name: "Servidor final.iso", CanSplit: true, StrongTag: true } &&
         info.Length == bytes.Length, "prévia de arquivo com nome UTF-8");
     var single = await inspector.PreviewAsync($"{address}/plain", CancellationToken.None);
-    Check((info with { Length = 32 * 1024 * 1024 }).SuggestConnections(16) == 16 && info.SuggestConnections(2) == 2, "limite personalizado");
-    Check(single.SuggestedConnections == 1 && single.SuggestConnections(16) == 1, "prévia de fluxo único");
-    Console.WriteLine("Prévia, nome, tamanho e conexões sugeridas: OK.");
+    Check(!single.CanSplit, "prévia de fluxo único");
+    Console.WriteLine("Prévia, nome, tamanho e divisão: OK.");
     Guid resume;
     string[] saved;
     await using (var scheduled = new DownloadQueue(Path.Combine(root, "scheduled")))
@@ -467,7 +494,10 @@ try
         Check(Path.GetFileName(plainResult.Output) == "file (1).bin" && File.ReadAllText(existing) == "arquivo anterior",
             "colisão preserva arquivo");
         var liar = await queue.AddAsync(new($"{address}/liar", output, "lied.bin"));
-        VerifyFile(await WaitAsync(queue, liar, TransferState.Completed));
+        var lied = await WaitAsync(queue, liar, TransferState.Completed);
+        VerifyFile(lied);
+        Check(plainResult.Notice is { Reason: ConnectionLimit.NoRanges, Used: 1, Wanted: 8 } &&
+            lied.Notice is { Reason: ConnectionLimit.WrongParts, Used: 1 }, "motivo do fluxo único");
         var empty = await queue.AddAsync(new($"{address}/empty", output, "empty.bin"));
         Check(new FileInfo((await WaitAsync(queue, empty, TransferState.Completed)).Output!).Length == 0, "arquivo vazio");
         Console.WriteLine("Fluxo único, Range recusado, arquivo vazio e colisão de nome: OK.");
@@ -479,8 +509,37 @@ try
         }
         Check(requests.Count(item => item.Name == "dated" && item.Complete) >= 4, "data estável divide o arquivo");
         Check(requests.Any(item => item.Name == "dated-moved"), "data que muda no meio volta ao fluxo único");
-        Check(requests.All(item => item.Name != "dated-fresh"), "arquivo recém-alterado não é dividido");
+        Check(queue.Snapshot().Single(t => t.Request.FileName == "dated-fresh.bin").Notice?.Reason == ConnectionLimit.WrongParts,
+            "arquivo que muda durante o download volta ao fluxo único");
         Console.WriteLine("Divisão pela data de modificação, sem ETag: OK.");
+
+        async Task<(Transfer Result, TimeSpan Time)> TimedAsync(string kind, int wanted)
+        {
+            var clock = Stopwatch.StartNew();
+            var id = await queue.AddAsync(new($"{address}/{kind}", output, $"{kind}-{wanted}.bin", Connections: wanted));
+            var result = await WaitAsync(queue, id, TransferState.Completed);
+            VerifyFile(result);
+            return (result, clock.Elapsed);
+        }
+        var untagged = await TimedAsync("untagged", 16);
+        Check(untagged.Result is { Notice: null, Connections.Length: 16 }, "servidor sem ETag nem data usa todas as conexões");
+        var one = await TimedAsync("slow", 1);
+        var eight = await TimedAsync("slow", 8);
+        var many = await TimedAsync("slow", 32);
+        Check(most["slow"] == 32 && many.Result.Notice is null, "32 conexões ao mesmo tempo");
+        Check(eight.Time * 4 < one.Time && many.Time < eight.Time, $"aceleração: {one.Time} / {eight.Time} / {many.Time}");
+        Console.WriteLine($"Aceleração (servidor limita cada conexão): 1 = {one.Time.TotalSeconds:F1} s, 8 = {eight.Time.TotalSeconds:F1} s, 32 = {many.Time.TotalSeconds:F1} s.");
+        foreach (var kind in new[] { "few", "cut" })
+        {
+            ConnectionNotice? live = null;
+            var id = await queue.AddAsync(new($"{address}/{kind}", output, kind + ".bin", Connections: 8));
+            await UntilAsync(() => (live = queue.Snapshot().Single(t => t.Id == id).Notice) is { Used: <= 3 });
+            Check(live is { Wanted: 8, Used: > 0 } && (kind == "few" ? live is { Reason: ConnectionLimit.Refused, Status: 429 }
+                : live.Reason == ConnectionLimit.Dropped), "aviso durante o download: " + live);
+            VerifyFile(await WaitAsync(queue, id, TransferState.Completed));
+            Check(requests.Where(r => r.Name == kind && r.Complete).GroupBy(r => r.Start).All(g => g.Count() == 1), "nenhuma parte baixada duas vezes");
+            Console.WriteLine($"Servidor que aceita só três conexões ({kind}): continua com as aceitas e avisa: OK.");
+        }
 
         queue.Remove(plain);
         Check(File.Exists(plainResult.Output), "remoção da lista preserva arquivo");

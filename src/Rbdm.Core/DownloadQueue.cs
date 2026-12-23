@@ -59,7 +59,7 @@ public sealed class DownloadQueue : IAsyncDisposable
     {
         lock (gate)
             return transfers.Select(entry => active.TryGetValue(entry.Id, out var run)
-                ? entry with { Sources = run.Stats(), Connections = run.ConnectionStats() } : entry).ToArray();
+                ? entry with { Sources = run.Stats(), Connections = run.ConnectionStats(), Notice = run.Notice } : entry).ToArray();
     }
 
     public string? StorageError
@@ -85,8 +85,7 @@ public sealed class DownloadQueue : IAsyncDisposable
                 throw new IOException("O servidor não confirmou o arquivo. Continue pelo navegador.");
             var name = DownloadRequest.ResolveName(request.FileName, preview.Name, request.Url, request.Url, null);
             request = preview.IsStream ? (request with { Video = VideoSelection.Stream() }).Validate() :
-                request with { FileName = name, ExpectedSize = preview.Length is > 0 ? preview.Length : null,
-                    Connections = preview.SuggestConnections(request.Connections) };
+                request with { FileName = name, ExpectedSize = preview.Length is > 0 ? preview.Length : null };
         }
         var target = categorize ? DownloadFolders.ForFile(request.Folder, request.FileName!) : request.Folder;
         return Enqueue([request with { Folder = target, WorkRoot = target }], token, true)[0];
@@ -337,7 +336,7 @@ public sealed class DownloadQueue : IAsyncDisposable
                     transfers[index] = transfers[index] with { FileName = transfers[index].Request.Video?.IsAuto == true ? name :
                         transfers[index].Request.FileName ?? name, Total = total, Received = received };
                 }
-            }, token, approval);
+            }, token, approval, notice => run.Notice = notice);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception ex) { error = ex.Message; }
@@ -347,7 +346,7 @@ public sealed class DownloadQueue : IAsyncDisposable
             var index = Find(entry.Id);
             var state = path is not null ? TransferState.Completed :
                 token.IsCancellationRequested ? TransferState.Paused : TransferState.Failed;
-            transfers[index] = transfers[index] with { State = state, Output = path, Error = error, Sources = run.Stats(), Connections = run.ConnectionStats(),
+            transfers[index] = transfers[index] with { State = state, Output = path, Error = error, Sources = run.Stats(), Connections = run.ConnectionStats(), Notice = run.Notice,
                 Finished = path is not null ? DateTimeOffset.Now : transfers[index].Finished };
             active.Remove(entry.Id);
             run.Stop.Dispose();
@@ -401,6 +400,9 @@ public sealed class DownloadQueue : IAsyncDisposable
 
     private sealed class Run(DownloadRequest request)
     {
+        /// <summary>Preenchido quando o download usa menos conexões do que o pedido.</summary>
+        public volatile ConnectionNotice? Notice;
+
         public ConnectionMeter[] Connections { get; } = Enumerable.Range(1, request.Connections)
             .Select(number => new ConnectionMeter(number)).ToArray();
 

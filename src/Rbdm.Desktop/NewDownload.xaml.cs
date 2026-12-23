@@ -70,17 +70,16 @@ public partial class NewDownload : Window
             if (AutoFolder)
                 Folder.Text = name.Length == 0 ? root : DownloadFolders.ForFile(root, customName && Path.HasExtension(FileName.Text) ? FileName.Text : name);
             if (!customConnections)
-                Connections.Text = Math.Min(connections, UserSettings.Current.Connections).ToString();
+                Connections.Text = connections.ToString();
         }
         finally { editingSuggestions = false; }
     }
 
     private void ShowPreview(DownloadPreview info)
     {
-        Suggest(info.Name, info.SuggestConnections(UserSettings.Current.Connections));
+        Suggest(info.Name, UserSettings.Current.Connections);
         var size = info.Length is { } bytes ? TransferRow.Bytes(bytes) : Ui.T("Tamanho desconhecido");
-        var mode = !info.Ranges || info.SuggestConnections(UserSettings.Current.Connections) == 1 ? Ui.T("Fluxo único") :
-            info.StrongTag || Hash.Text.Trim().Length == 64 ? Ui.T("Aceita conexões paralelas") : Ui.T("Paralelismo requer SHA-256");
+        var mode = Ui.T(info.CanSplit ? "Aceita conexões paralelas" : "O servidor só permite uma conexão");
         PreviewInfo.Text = $"{info.Host}   ·   {size}   ·   {mode}";
     }
 
@@ -217,7 +216,7 @@ public partial class NewDownload : Window
         try
         {
             if (!int.TryParse(Connections.Text, out var count))
-                throw new ArgumentException("Escolha entre 1 e 16 conexões.");
+                throw new ArgumentException($"Escolha entre 1 e {DownloadRequest.MaxConnections} conexões.");
             var links = Links;
             if (links.Length == 0)
                 throw new ArgumentException("Cole um link HTTP ou HTTPS.");

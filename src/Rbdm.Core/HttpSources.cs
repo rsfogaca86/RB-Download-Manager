@@ -9,11 +9,20 @@ internal sealed record Source(string Endpoint, long? Length, string? Tag, bool R
     /// <summary>Há como garantir que todas as partes são do mesmo arquivo: ETag forte ou data de modificação.</summary>
     public bool Verifiable => Tag is not null || Modified is not null;
     public string? Identity => Tag ?? Modified?.ToString("O");
+    /// <summary>Pista fraca (ETag fraca ou data recente). Não garante a versão, mas mudar no meio revela outro arquivo.</summary>
+    public string? Hint { get; init; }
 
     internal SourceMeter Meter { get; init; } = null!;
 }
 
 internal sealed class RangeRejected() : IOException("A origem retornou um intervalo diferente do solicitado.");
+
+/// <summary>A origem não quis atender esta conexão: respondeu com erro (Status) ou nem respondeu.</summary>
+internal sealed class SourceRefused(string message, int? status = null, TimeSpan? retryAfter = null) : IOException(message)
+{
+    public int? Status => status;
+    public TimeSpan? RetryAfter => retryAfter;
+}
 
 internal sealed class HttpSources : IDisposable
 {
@@ -47,7 +56,7 @@ internal sealed class HttpSources : IDisposable
     {
         UseCookies = false, AllowAutoRedirect = true, MaxAutomaticRedirections = 10,
         AutomaticDecompression = DecompressionMethods.None, ConnectTimeout = TimeSpan.FromSeconds(8),
-        PooledConnectionLifetime = TimeSpan.FromMinutes(5), MaxConnectionsPerServer = 16
+        PooledConnectionLifetime = TimeSpan.FromMinutes(5), MaxConnectionsPerServer = 256
     }) { Timeout = System.Threading.Timeout.InfiniteTimeSpan };
 
     public async Task<Source> ProbeAsync(string url, CancellationToken token)
@@ -76,7 +85,26 @@ internal sealed class HttpSources : IDisposable
         return new Source(endpoint, supportsRange ? range!.Length : response.Content.Headers.ContentLength,
             response.Headers.ETag is { IsWeak: false } eTag ? eTag.ToString() : null, supportsRange,
             string.IsNullOrWhiteSpace(contentName) ? DownloadRequest.NameFromUrl(endpoint) : DownloadRequest.CleanName(contentName),
-            response.Content.Headers.ContentType?.MediaType, StableDate(response));
+            response.Content.Headers.ContentType?.MediaType, StableDate(response)) { Hint = HintOf(response) };
+    }
+
+    private static string? HintOf(HttpResponseMessage response) =>
+        response.Headers.ETag?.ToString() ?? response.Content.Headers.LastModified?.ToString("O");
+
+    /// <summary>Impressão digital do começo do arquivo, para retomar partes de um servidor que não informa versão.</summary>
+    public async Task<string?> SampleAsync(Source source, CancellationToken token)
+    {
+        try
+        {
+            var size = Math.Min(65536, source.Length!.Value);
+            using var response = await SendAsync(source.Endpoint, 0, size - 1, null, token);
+            if (response.StatusCode != HttpStatusCode.PartialContent || response.Content.Headers.ContentRange?.Length != source.Length) return null;
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+            deadline.CancelAfter(Timeout);
+            var data = await response.Content.ReadAsByteArrayAsync(deadline.Token);
+            return data.Length == size ? Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(data)) : null;
+        }
+        catch (Exception ex) when (ex is IOException or HttpRequestException or OperationCanceledException && !token.IsCancellationRequested) { return null; }
     }
 
     /// <summary>
@@ -127,15 +155,20 @@ internal sealed class HttpSources : IDisposable
         if (first is { } start)
         {
             var range = response.Content.Headers.ContentRange;
+            // 412 e 416: o arquivo mudou. Outros erros são recusa desta conexão, não do arquivo.
+            if ((int)response.StatusCode is >= 400 and not (412 or 416))
+                throw Refusal(response);
             if (response.StatusCode != HttpStatusCode.PartialContent || range?.Unit != "bytes" ||
                 range.From != start || range.To != last || range.Length != source.Length)
                 throw new RangeRejected();
             // Sem ETag, cada parte precisa trazer a mesma data; se não, baixa o arquivo inteiro de uma vez.
             if (source.Tag is null && source.Modified is { } modified && response.Content.Headers.LastModified != modified)
                 throw new RangeRejected();
+            if (!source.Verifiable && HintOf(response) != source.Hint)
+                throw new RangeRejected();
         }
         else if (response.StatusCode != HttpStatusCode.OK)
-            throw new IOException($"A origem recusou o download (HTTP {(int)response.StatusCode}).");
+            throw Refusal(response);
 
         if (length is not null && response.Content.Headers.ContentLength is { } declared && declared != length)
             throw new IOException("O tamanho informado pela origem mudou.");
@@ -183,9 +216,15 @@ internal sealed class HttpSources : IDisposable
         deadline.CancelAfter(Timeout);
         try { return await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token); }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
-        { throw new IOException("A origem demorou para responder."); }
+        { throw new SourceRefused("A origem demorou para responder."); }
         catch (HttpRequestException)
-        { throw new IOException("Não foi possível conectar à origem."); }
+        { throw new SourceRefused("Não foi possível conectar à origem."); }
+    }
+
+    private static SourceRefused Refusal(HttpResponseMessage response)
+    {
+        var wait = response.Headers.RetryAfter is not { } after ? null : after.Delta ?? after.Date - DateTimeOffset.UtcNow;
+        return new($"A origem recusou o download (HTTP {(int)response.StatusCode}).", (int)response.StatusCode, wait > TimeSpan.Zero ? wait : null);
     }
 
     private static void EnsureIdentity(HttpResponseMessage response)

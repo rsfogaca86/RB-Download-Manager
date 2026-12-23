@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using Microsoft.Win32;
+using Rbdm.Core;
 
 namespace Rbdm.Desktop;
 
@@ -36,7 +37,7 @@ public partial class SettingsDialog : Window
     {
         InitializeComponent();
         Concurrent.ItemsSource = Enumerable.Range(1, 8);
-        Connections.ItemsSource = Enumerable.Range(1, 16);
+        Connections.ItemsSource = Enumerable.Range(1, DownloadRequest.MaxConnections);
         StartHour.ItemsSource = EndHour.ItemsSource = Enumerable.Range(0, 24).Select(h => $"{h:00}:00").ToArray();
         Speed.ItemsSource = new[] { Ui.T("Sem limite"), "1 MB/s", "2 MB/s", "5 MB/s", "10 MB/s", "20 MB/s", "50 MB/s" };
         Speed.SelectedIndex = speed;

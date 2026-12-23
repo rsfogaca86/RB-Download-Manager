@@ -308,7 +308,8 @@ public static class YouTube
 
     /// <summary>Baixa o vídeo e devolve o nome final do arquivo.</summary>
     internal static async Task<string> DownloadAsync(DownloadRequest request, string assembled, SourceMeter source,
-        ConnectionMeter[] connections, Action<string,long?,long> report, CancellationToken token)
+        ConnectionMeter[] connections, Action<string,long?,long> report, CancellationToken token,
+        Action<ConnectionNotice?>? notify = null)
     {
         var selection = request.Video!;
         selection.Validate();
@@ -342,12 +343,14 @@ public static class YouTube
                 "download:RBDM|%(info.format_id)s|%(progress.downloaded_bytes)s", "--progress-delta", "0.4",
                 "--concurrent-fragments", fragments.ToString(), "--abort-on-unavailable-fragments",
                 "-f", format, "-o", stem.Replace("%","%%") + ".%(ext)s" };
+            // Uma faixa https sai em uma conexão só. "dashy" pede ao yt-dlp a mesma faixa em partes simultâneas.
+            if (fragments > 1) args.AddRange(["--extractor-args", "youtube:formats=dashy"]);
             if (combined) args.AddRange(["--merge-output-format", selection.Ext, "--remux-video", selection.Ext]);
             var counts = new Dictionary<string,long>();
             var connection = connections[index];
             var status = "Falha";
             source.Start();
-            connection.Start(source.Host, 0, length);
+            connection.Start(source.Host, 0, length, fragments);
             try
             {
                 await RunAsync(request.Url, args.ToArray(), line =>
@@ -374,20 +377,21 @@ public static class YouTube
         {
             if (ids.Length == 1)
             {
-                await FetchAsync(0, selection.Format, output, selection.Bytes, true, Math.Min(4, connections.Length), token);
+                await FetchAsync(0, selection.Format, output, selection.Bytes, true, connections.Length, token);
                 return;
             }
-            var fragments = Math.Clamp(connections.Length / 2, 1, 4);
+            // O áudio é bem menor: fica com um quarto das conexões e o vídeo com o resto.
+            var forSound = Math.Max(1, connections.Length / 4);
             var picture = Path.Combine(root, "parallel-picture");
             var sound = Path.Combine(root, "parallel-sound");
             using var pair = CancellationTokenSource.CreateLinkedTokenSource(token);
-            async Task TrackAsync(int index, string stem, long? size)
+            async Task TrackAsync(int index, string stem, long? size, int fragments)
             {
                 try { await FetchAsync(index, ids[index], stem, size, false, fragments, pair.Token); }
                 catch { await pair.CancelAsync(); throw; }
             }
-            await Task.WhenAll(TrackAsync(0, picture, selection.VideoBytes),
-                TrackAsync(1, sound, selection.Bytes - selection.VideoBytes));
+            await Task.WhenAll(TrackAsync(0, picture, selection.VideoBytes, connections.Length - forSound),
+                TrackAsync(1, sound, selection.Bytes - selection.VideoBytes, forSound));
             static string Locate(string stem) => new[] { ".mp4", ".webm", ".m4a", ".mkv", ".opus" }
                 .Select(ext => stem + ext).FirstOrDefault(File.Exists) ?? throw new IOException("Faixa incompleta.");
             token.ThrowIfCancellationRequested();
@@ -410,6 +414,7 @@ public static class YouTube
                 {
                     parallel = false;
                     source.State = "Tentando em modo tradicional";
+                    notify?.Invoke(new(ConnectionLimit.VideoFallback, 1, connections.Length));
                     total = 0;
                     report(name, selection.Bytes, 0);
                     File.Delete(path);

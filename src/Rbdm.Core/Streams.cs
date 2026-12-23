@@ -92,13 +92,14 @@ public static class Streams
             var counts = new Dictionary<string, (long Received, long Total)>();
             var status = "Falha";
             source.Start();
-            connection.Start(source.Host, 0, null);
+            fragments = Math.Clamp(fragments, 1, DownloadRequest.MaxConnections);
+            connection.Start(source.Host, 0, null, fragments);
             try
             {
                 await YouTube.RunAsync(request.Url, ["--ies", "generic", "--no-playlist", "--match-filters", "!is_live",
                     "--newline", "--quiet", "--progress", "--progress-delta", "0.4", "--progress-template",
                     "download:RBDM|%(info.format_id)s|%(progress.downloaded_bytes)s|%(progress.total_bytes,progress.total_bytes_estimate)s",
-                    "--concurrent-fragments", Math.Clamp(fragments, 1, 8).ToString(), "--abort-on-unavailable-fragments",
+                    "--concurrent-fragments", fragments.ToString(), "--abort-on-unavailable-fragments",
                     "-f", Format, "-S", $"res:{selection.Height},vcodec:h264",
                     "--merge-output-format", "mp4", "--remux-video", "mp4",
                     "-o", stem.Replace("%", "%%") + ".%(ext)s"], line =>

@@ -231,6 +231,13 @@ internal static class Program
         var transferList = (System.Windows.Controls.ListBox)window.FindName("TransferList");
         TransferRow? Listed() => transferList.Items.OfType<TransferRow>().FirstOrDefault(row => row.Title == "renomeado.bin");
         await UntilAsync(() => Listed() is { Status: "Completed", Missing: false });
+        if (Listed() is not { NoticeVisibility: System.Windows.Visibility.Collapsed, Entry.Notice: { Reason: ConnectionLimit.NoRanges, Used: 1 } } single)
+            throw new Exception("Aviso de conexões: " + Listed()?.Entry.Notice);
+        single.Expanded = true;
+        if (single.NoticeVisibility != System.Windows.Visibility.Visible || single.NoticeText !=
+            $"Using 1 of {single.Entry.Notice!.Wanted} connections. The server does not allow splitting this file.")
+            throw new Exception("Texto do aviso: " + single.NoticeText);
+        Console.WriteLine("Aviso de conexões com o motivo: OK.");
         var aside = file + ".fora";
         File.Move(file, aside);
         await UntilAsync(() => Listed() is { Missing: true, Status: "Deleted", TitleBrush: "#AD3424", CanAct: false });

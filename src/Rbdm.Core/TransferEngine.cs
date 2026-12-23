@@ -5,14 +5,14 @@ namespace Rbdm.Core;
 
 public sealed record DownloadPreview(string Name, string Host, long? Length, bool Ranges, bool StrongTag, bool IsPage = false, bool IsStream = false)
 {
-    public int SuggestedConnections => SuggestConnections(8);
-    public int SuggestConnections(int limit) => !Ranges || Length is null ? 1 :
-        (int)Math.Clamp(1 + (Length.Value - 1) / (1024 * 1024), 1, Math.Clamp(limit, 1, 16));
+    /// <summary>O servidor permite dividir o arquivo entre as conexões configuradas.</summary>
+    public bool CanSplit => Ranges && Length is > 0;
 }
 
 public sealed class TransferEngine : IDisposable
 {
-    private const long MiB = 1024 * 1024;
+    private const long SmallestPart = 256 * 1024;
+    private const long LargestPart = 16 * 1024 * 1024;
     private const string Assembled = "assembled.part";
     private const string Receipt = "destination.json";
     private readonly HttpSources http = new();
@@ -36,7 +36,8 @@ public sealed class TransferEngine : IDisposable
     }
 
     internal async Task<string> RunAsync(Transfer transfer, SourceMeter[] meters, ConnectionMeter[] connections,
-        Action<string, long?, long> report, CancellationToken token, Task<DownloadRequest>? approval = null)
+        Action<string, long?, long> report, CancellationToken token, Task<DownloadRequest>? approval = null,
+        Action<ConnectionNotice?>? notify = null)
     {
         var request = transfer.Request;
         var work = transfer.WorkDirectory;
@@ -57,7 +58,7 @@ public sealed class TransferEngine : IDisposable
             return await StreamAsync();
         if (request.Video is not null)
         {
-            var video = await YouTube.DownloadAsync(request, assembled, meters[0], connections, report, token);
+            var video = await YouTube.DownloadAsync(request, assembled, meters[0], connections, report, token, notify);
             return await FinishAsync(video);
         }
 
@@ -75,7 +76,13 @@ public sealed class TransferEngine : IDisposable
         var available = probed.OfType<Source>().Where(source => source.Length == lengthExpected).ToArray();
         foreach (var source in probed.OfType<Source>())
             source.Meter.State = source.Length == lengthExpected ? "Disponível" : "Tamanho divergente";
-        var ranges = available.Where(source => source.Ranges && (source.Verifiable || request.Sha256 is not null)).ToArray();
+        // Sem ETag nem data, cada parte ainda é conferida pelo intervalo e pelo tamanho total. Exigir mais que isso
+        // deixava servidores que aceitam partes em uma conexão só.
+        var ranges = available.Where(source => source.Ranges).ToArray();
+        void Notice(ConnectionLimit reason, int used = 1, int? status = null)
+        {
+            if (request.Connections > used) notify?.Invoke(new(reason, used, request.Connections, status));
+        }
         long received = 0;
         var progressGate = new object();
         void Advance(long count)
@@ -92,18 +99,20 @@ public sealed class TransferEngine : IDisposable
         if (lengthExpected is > 0 && ranges.Length > 0)
         {
             var useWhole = false;
-            try { await CopyPartsAsync(transfer, lengthExpected.Value, ranges, connections, assembled, Advance, token); }
+            try { await CopyPartsAsync(transfer, lengthExpected.Value, ranges, connections, assembled, Advance, notify, token); }
             catch (RangeRejected) when (!token.IsCancellationRequested) { useWhole = true; }
             if (useWhole || (request.Sha256 is not null && !await MatchesAsync(assembled, request.Sha256, token)))
             {
                 ClearParts(work);
                 Advance(-received);
+                Notice(ConnectionLimit.WrongParts);
                 await CopyWholeAsync(available, connections[0], assembled, lengthExpected, request.Sha256, Advance, token);
             }
         }
         else
         {
             ClearParts(work);
+            if (lengthExpected != 0) Notice(lengthExpected is null ? ConnectionLimit.UnknownSize : ConnectionLimit.NoRanges);
             await CopyWholeAsync(available, connections[0], assembled, lengthExpected, request.Sha256, Advance, token);
         }
         return await FinishAsync(name);
@@ -134,61 +143,145 @@ public sealed class TransferEngine : IDisposable
         catch (Exception ex) when (ex is IOException or HttpRequestException) { meter.State = "Indisponível"; return null; }
     }
 
+    /// <summary>
+    /// Divide o arquivo em partes e mantém todas as conexões ocupadas até o fim. Quando o servidor recusa conexões
+    /// extras, as que funcionam continuam, as recusadas descansam e tentam de novo, e o motivo vai para o aviso.
+    /// </summary>
     private async Task CopyPartsAsync(Transfer transfer, long length, Source[] sources, ConnectionMeter[] connections, string assembled,
-        Action<long> progress, CancellationToken token)
+        Action<long> progress, Action<ConnectionNotice?>? notify, CancellationToken token)
     {
         var work = transfer.WorkDirectory;
         var request = transfer.Request;
-        var chunkSize = Math.Max(MiB, Math.Max(1 + (length - 1) / 1024, 1 + (length - 1) / (request.Connections * 4)));
+        var wanted = request.Connections;
+        var identity = request.Sha256 ?? sources[0].Endpoint + "\n" + (sources[0].Verifiable ? sources[0].Identity :
+            sources[0].Hint + "\n" + (await http.SampleAsync(sources[0], token) ?? Guid.NewGuid().ToString()));
+        // Partes pequenas o bastante para sobrar trabalho a todas as conexões até o fim, sem pedidos demais.
+        var chunkSize = Math.Max(1 + (length - 1) / 4096, Math.Clamp(1 + (length - 1) / (wanted * 8), SmallestPart, LargestPart));
         var layout = Path.Combine(work, "layout.json");
-        var signature = JsonSerializer.Serialize(new
-        {
-            length,
-            chunkSize,
-            identity = request.Sha256 ?? sources[0].Endpoint + "\n" + sources[0].Identity
-        });
-        if (!File.Exists(layout) || File.ReadAllText(layout) != signature)
+        // Partes já baixadas valem mesmo se a quantidade de conexões ou a versão do RBDM mudou.
+        if (ReadLayout(layout) is { } saved && saved.length == length && saved.identity == identity && saved.chunkSize > 0)
+            chunkSize = saved.chunkSize;
+        else
         {
             ClearParts(work);
-            WriteAtomic(layout, signature);
+            WriteAtomic(layout, JsonSerializer.Serialize(new Layout(length, chunkSize, identity)));
         }
 
         var count = (int)(1 + (length - 1) / chunkSize);
-        var next = -1;
+        var waiting = new System.Collections.Concurrent.ConcurrentQueue<int>();
+        for (var index = 0; index < count; index++)
+        {
+            var file = new FileInfo(PartPath(index));
+            if (file.Exists && file.Length == SizeOf(index)) progress(file.Length);
+            else waiting.Enqueue(index);
+        }
+        var left = waiting.Count;
+        var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gate = new Lock();
+        var working = Enumerable.Repeat(true, Math.Min(wanted, left)).ToArray();
+        var small = count < wanted ? new ConnectionNotice(ConnectionLimit.SmallFile, count, wanted) : null;
+        notify?.Invoke(small);
+        ConnectionNotice? limit = null;
         using var workers = CancellationTokenSource.CreateLinkedTokenSource(token);
-        var workerCount = Math.Min(request.Connections, count);
-        await Task.WhenAll(Enumerable.Range(0, workerCount).Select(WorkerAsync));
+        await Task.WhenAll(working.Select((_, worker) => WorkerAsync(worker)));
 
         await using var output = new FileStream(assembled, FileMode.Create, FileAccess.Write, FileShare.None, 65536, true);
         for (var index = 0; index < count; index++)
         {
             await using var input = File.OpenRead(PartPath(index));
-            await input.CopyToAsync(output, token);
+            await input.CopyToAsync(output, 1024 * 1024, token);
         }
         await output.FlushAsync(token);
         output.Flush(flushToDisk: true);
 
         string PartPath(int index) => Path.Combine(work, $"{index:D4}.chunk");
+        long SizeOf(int index) => Math.Min(chunkSize, length - index * chunkSize);
+
+        // Só recua se outra conexão continua funcionando: a última insiste até dar certo ou falhar de vez.
+        bool StepBack(int worker, SourceRefused? refusal)
+        {
+            lock (gate)
+            {
+                if (!working.Where((active, index) => active && index != worker).Any()) return false;
+                working[worker] = false;
+                limit = new(refusal?.Status is null ? ConnectionLimit.Dropped : ConnectionLimit.Refused, 0, wanted, refusal?.Status);
+                Announce();
+                return true;
+            }
+        }
+        void Recover(int worker)
+        {
+            lock (gate)
+            {
+                if (working[worker]) return;
+                working[worker] = true;
+                Announce();
+            }
+        }
+        void Announce() => notify?.Invoke(working.All(active => active) || limit is null ? small :
+            limit with { Used = working.Count(active => active) });
+        Task RestAsync(TimeSpan time) => Task.WhenAny(finished.Task, Task.Delay(time, workers.Token));
 
         async Task WorkerAsync(int worker)
         {
+            var strikes = 0;
+            var retreats = 0;
+            var turn = worker;
             try
             {
-                while (true)
+                while (Volatile.Read(ref left) > 0)
                 {
                     workers.Token.ThrowIfCancellationRequested();
-                    var part = Interlocked.Increment(ref next);
-                    if (part >= count)
-                        return;
-                    var start = part * chunkSize;
-                    var size = Math.Min(chunkSize, length - start);
-                    var path = PartPath(part);
-                    if (File.Exists(path) && new FileInfo(path).Length == size)
+                    if (!waiting.TryDequeue(out var part))
                     {
-                        progress(size);
+                        // Tudo distribuído: fica à disposição caso outra conexão devolva a parte dela.
+                        await RestAsync(TimeSpan.FromMilliseconds(200));
                         continue;
                     }
-                    await FetchPartAsync(sources, worker, connections[worker], path, start, size, progress, workers.Token);
+                    long transferred = 0;
+                    try
+                    {
+                        var path = PartPath(part);
+                        var start = part * chunkSize;
+                        await http.CopyAsync(sources[turn % sources.Length], connections[worker], path + ".tmp",
+                            start, start + SizeOf(part) - 1, SizeOf(part), bytes =>
+                            {
+                                if (transferred == 0) Recover(worker);
+                                transferred += bytes;
+                                progress(bytes);
+                            }, workers.Token);
+                        File.Move(path + ".tmp", path, overwrite: true);
+                        strikes = retreats = 0;
+                        if (Interlocked.Decrement(ref left) == 0) finished.TrySetResult();
+                    }
+                    catch (Exception ex) when (ex is IOException or HttpRequestException)
+                    {
+                        progress(-transferred);
+                        waiting.Enqueue(part);
+                        strikes++;
+                        turn++;
+                        if (ex is RangeRejected && strikes >= Math.Max(2, sources.Length)) throw;
+                        var refusal = ex as SourceRefused;
+                        // Com espelhos, tenta as outras fontes antes de reduzir as conexões.
+                        if (ex is not RangeRejected && strikes >= sources.Length + (refusal is null ? 1 : 0) && StepBack(worker, refusal))
+                        {
+                            connections[worker].Stop(ConnectionStats.Refused);
+                            strikes = 0;
+                            if (++retreats > 4) return;
+                            var pause = refusal?.RetryAfter ?? TimeSpan.FromSeconds(4 << (retreats - 1));
+                            await RestAsync(pause < TimeSpan.FromMinutes(1) ? pause : TimeSpan.FromMinutes(1));
+                            continue;
+                        }
+                        if (strikes >= Math.Max(5, sources.Length * 2))
+                            throw new IOException($"Não foi possível concluir um segmento. {ex.Message}");
+                        var wait = refusal?.Status is 429 or 503 ? refusal.RetryAfter ?? TimeSpan.FromSeconds(strikes) : TimeSpan.FromMilliseconds(200 * strikes);
+                        await Task.Delay(wait < TimeSpan.FromSeconds(30) ? wait : TimeSpan.FromSeconds(30), workers.Token);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        progress(-transferred);
+                        throw;
+                    }
                 }
             }
             catch
@@ -199,39 +292,12 @@ public sealed class TransferEngine : IDisposable
         }
     }
 
-    private async Task FetchPartAsync(Source[] sources, int worker, ConnectionMeter connection, string path, long start, long size,
-        Action<long> progress, CancellationToken token)
+    private sealed record Layout(long length, long chunkSize, string identity);
+
+    private static Layout? ReadLayout(string path)
     {
-        Exception? lastError = null;
-        for (var attempt = 0; attempt < Math.Max(3, sources.Length * 2); attempt++)
-        {
-            long transferred = 0;
-            try
-            {
-                await http.CopyAsync(sources[(worker + attempt) % sources.Length], connection, path + ".tmp",
-                    start, start + size - 1, size, count =>
-                    {
-                        transferred += count;
-                        progress(count);
-                    }, token);
-                File.Move(path + ".tmp", path, overwrite: true);
-                return;
-            }
-            catch (Exception ex) when (ex is IOException or HttpRequestException)
-            {
-                progress(-transferred);
-                lastError = ex;
-                await Task.Delay(TimeSpan.FromMilliseconds(Math.Min(2000, 150 * (attempt + 1))), token);
-            }
-            catch (OperationCanceledException) when (token.IsCancellationRequested)
-            {
-                progress(-transferred);
-                throw;
-            }
-        }
-        if (lastError is RangeRejected)
-            throw lastError;
-        throw new IOException($"Não foi possível concluir um segmento. {lastError?.Message}");
+        try { return File.Exists(path) ? JsonSerializer.Deserialize<Layout>(File.ReadAllText(path)) : null; }
+        catch (JsonException) { return null; }
     }
 
     private async Task CopyWholeAsync(Source[] sources, ConnectionMeter connection, string path, long? size, string? hash,

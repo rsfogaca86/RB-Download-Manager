@@ -4,7 +4,7 @@ Gerenciador de downloads para Windows 10 e 11. Acelera downloads dividindo o arq
 
 ## Funções
 
-- Até 16 conexões em paralelo por arquivo, com pausa e retomada
+- Até 32 conexões em paralelo por arquivo, com pausa, retomada e aviso do motivo quando o servidor aceita menos
 - Fila com vários downloads simultâneos, limite de velocidade e horário agendado
 - Captura automática de downloads no Chrome, Edge, Firefox e Opera
 - Alt + clique num link para baixar pelo navegador, sem o RBDM

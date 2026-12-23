@@ -9,6 +9,8 @@ public sealed record DownloadRequest(string Url, string Folder, string? FileName
     string[]? Mirrors = null, string? Sha256 = null, int Connections = 8, long? ExpectedSize = null,
     VideoSelection? Video = null, string? WorkRoot = null)
 {
+    public const int MaxConnections = 32;
+
     public DownloadRequest Validate()
     {
         var primary = ValidateUrl(Url);
@@ -33,8 +35,8 @@ public sealed record DownloadRequest(string Url, string Folder, string? FileName
             throw new ArgumentException("Vídeos em HLS ou DASH não usam espelhos nem SHA-256.");
         if (string.IsNullOrWhiteSpace(Folder))
             throw new ArgumentException("Escolha uma pasta de destino.");
-        if (Connections is < 1 or > 16)
-            throw new ArgumentException("Escolha entre 1 e 16 conexões.");
+        if (Connections is < 1 or > MaxConnections)
+            throw new ArgumentException($"Escolha entre 1 e {MaxConnections} conexões.");
         return this with
         {
             Url = primary, Mirrors = urls, Sha256 = string.IsNullOrEmpty(hash) ? null : hash,
@@ -99,7 +101,7 @@ public sealed record DownloadRequest(string Url, string Folder, string? FileName
 public sealed record Transfer(Guid Id, DownloadRequest Request, TransferState State = TransferState.Queued,
     long Received = 0, long? Total = null, string? FileName = null, string? Output = null, string? Error = null, SourceStats[]? Sources = null,
     ConnectionStats[]? Connections = null, bool Pending = false,
-    DateTimeOffset? Added = null, DateTimeOffset? Finished = null)
+    DateTimeOffset? Added = null, DateTimeOffset? Finished = null, ConnectionNotice? Notice = null)
 {
     [JsonIgnore] public string DisplayName => FileName ?? Request.FileName ?? DownloadRequest.NameFromUrl(Request.Url);
     [JsonIgnore] public string WorkDirectory => Path.Combine(Request.WorkRoot ?? Request.Folder, $".rbdm-{Id:N}");

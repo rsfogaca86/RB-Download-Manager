@@ -5,7 +5,7 @@ using Rbdm.Core;
 namespace Rbdm.Desktop;
 
 internal sealed record UserSettings(string Language = "pt-BR", string Folder = "", int Concurrent = 3,
-    int Connections = 8, bool Categorize = true, bool Notify = false, bool Schedule = false,
+    int Connections = 16, bool Categorize = true, bool Notify = false, bool Schedule = false,
     int StartHour = 0, int EndHour = 8, bool RememberWindow = true)
 {
     private static string path = "";
@@ -32,7 +32,7 @@ internal sealed record UserSettings(string Language = "pt-BR", string Folder = "
 
     private void Validate()
     {
-        if (Concurrent is < 1 or > 8 || Connections is < 1 or > 16 ||
+        if (Concurrent is < 1 or > 8 || Connections is < 1 or > DownloadRequest.MaxConnections ||
             StartHour is < 0 or > 23 || EndHour is < 0 or > 23 || Language is not ("pt-BR" or "en" or "es"))
             throw new ArgumentException(Ui.T("Confira as configurações."));
         if (Schedule && StartHour == EndHour)

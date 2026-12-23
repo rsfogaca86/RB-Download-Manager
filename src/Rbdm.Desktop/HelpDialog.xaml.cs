@@ -15,6 +15,8 @@ public partial class HelpDialog : Window
             "Segure Alt (esquerdo ou direito) ao clicar no link. O RBDM ignora esse download e o navegador baixa normalmente. Vale só para aquele clique."),
         ("Downloads do navegador",
             "Clique no link como sempre. O RBDM assume o download, cancela o do navegador e abre a confirmação na frente. Se o site exigir login ou o servidor recusar, o navegador continua sozinho."),
+        ("Conexões e velocidade",
+            "O RBDM divide cada arquivo entre as conexões escolhidas em Configurações, de 1 a 32. Se o servidor aceitar menos, o download continua com as que funcionam e um aviso amarelo mostra quantas estão em uso e o motivo."),
         ("YouTube",
             "Clique na seta verde sobre o vídeo, escolha o idioma do áudio e a resolução. Para baixar uma playlist, abra um vídeo dela e use Baixar a playlist inteira."),
         ("YouTube Premium e pedido de confirmação",

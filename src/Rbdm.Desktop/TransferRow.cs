@@ -8,7 +8,26 @@ public sealed class TransferRow(Transfer entry, double sampledAt) : INotifyPrope
     private double sample = sampledAt;
     private long[] previous = [];
     private double[] rates = [];
-    public bool Expanded { get; set; }
+    private bool expanded;
+    public bool Expanded
+    {
+        get => expanded;
+        set { expanded = value; PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(NoticeVisibility))); }
+    }
+    /// <summary>Aviso de que o download usa menos conexões que o configurado, com o motivo.</summary>
+    public string NoticeText => Entry.Notice is not { } notice ? "" :
+        string.Format(Ui.T("Usando {0} de {1} conexões."), notice.Used, notice.Wanted) + " " + string.Format(Ui.T(notice.Reason switch
+        {
+            ConnectionLimit.NoRanges => "O servidor não permite dividir este arquivo.",
+            ConnectionLimit.UnknownSize => "O servidor não informou o tamanho do arquivo.",
+            ConnectionLimit.WrongParts => "O servidor não entregou corretamente as partes pedidas.",
+            ConnectionLimit.Refused => "O servidor recusou as demais (HTTP {0}).",
+            ConnectionLimit.Dropped => "O servidor não respondeu às demais ou as encerrou.",
+            ConnectionLimit.SmallFile => "O arquivo é pequeno demais para dividir mais.",
+            _ => "O YouTube não aceitou o download em partes."
+        }), notice.Status);
+    public System.Windows.Visibility NoticeVisibility => Entry.Notice is not null && (Expanded || Entry.State != TransferState.Completed)
+        ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
     public string Format => System.IO.Path.GetExtension(Title).TrimStart('.').ToUpperInvariant() switch
     {
         "" => "ARQ",
@@ -36,7 +55,8 @@ public sealed class TransferRow(Transfer entry, double sampledAt) : INotifyPrope
     public static bool FileGone(string path) => !System.IO.File.Exists(path) && System.IO.Directory.Exists(System.IO.Path.GetPathRoot(path));
     public string Location => Entry.Error ?? Entry.Output ?? Entry.Request.Folder;
     public string SourceLabel => (Sources.Length == 1 ? Ui.T("1 fonte") : $"{Sources.Length}{Ui.T(" fontes")}") +
-        (Connections.Length == 0 ? "" : Connections.Length == 1 ? Ui.T(" · 1 conexão") : $" · {Connections.Length}{Ui.T(" conexões")}");
+        (InUse == 0 ? "" : InUse == 1 ? Ui.T(" · 1 conexão") : $" · {InUse}{Ui.T(" conexões")}");
+    private int InUse => (Entry.Connections ?? []).Where(connection => connection.Status != ConnectionStats.Refused).Sum(connection => connection.Parallel);
     public ConnectionLine[] Connections { get; private set; } = [];
     private readonly Dictionary<int, (long Traffic, double Time, double Speed)> samples = [];
     public SourceLine[] Sources { get; private set; } = [];
@@ -191,7 +211,7 @@ public sealed class SourceLine(SourceStats source, int index, double rate, Trans
 public sealed class ConnectionLine(ConnectionStats data, double rate, TransferState state)
 {
     public string Number => data.Number.ToString("D2");
-    public string Host => data.Host;
+    public string Host => data.Host + (data.Parallel > 1 ? $" · {data.Parallel}{Ui.T(" conexões")}" : "");
     public string Status => state == TransferState.Paused && data.Status != "Concluída" ? Ui.T("Pausada") : Ui.T(data.Status);
     public string Speed => state == TransferState.Running && data.Status == "Baixando"
         ? TransferRow.Bytes(rate) + "/s" : "—";

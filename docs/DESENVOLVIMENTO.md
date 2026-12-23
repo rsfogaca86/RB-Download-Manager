@@ -1,9 +1,9 @@
 # RB Download Manager — guia detalhado
 
-Gerenciador de downloads para Windows 10 e Windows 11, com interface nativa em português. O RBDM acelera links HTTP/HTTPS dividindo arquivos em segmentos e distribuindo o trabalho entre até 16 conexões por transferência. Os trabalhadores livres assumem o próximo segmento disponível. O ganho depende da origem e do limite da conexão.
+Gerenciador de downloads para Windows 10 e Windows 11, com interface nativa em português. O RBDM acelera links HTTP/HTTPS dividindo arquivos em segmentos e distribuindo o trabalho entre até 32 conexões por transferência (16 em uma instalação nova). Conexões livres assumem o próximo segmento disponível. O ganho depende da origem e do limite da conexão.
 
 - Consulte a versão em execução abaixo de **Navegadores** na barra lateral ou passe o mouse sobre o ícone do RBDM na bandeja.
-- Ao colar uma URL, o aplicativo consulta o servidor, sugere nome e conexões e mostra tamanho e suporte a paralelismo. Campos alterados manualmente têm prioridade.
+- Ao colar uma URL, o aplicativo consulta o servidor, sugere o nome, usa as conexões configuradas e mostra tamanho e suporte a paralelismo. Campos alterados manualmente têm prioridade.
 - Para baixar vários arquivos, cole um link por linha em Novo download. A fila valida o lote e elimina links repetidos. Para combinar fontes do mesmo arquivo, use o campo Espelhos.
 - Use a barra lateral para combinar estado e tipo de arquivo. Pausar todos e Retomar todos operam sobre a fila completa. O limite de velocidade da fila HTTP é agregado e fica salvo entre sessões.
 - O aplicativo lembra posição, tamanho e estado normal ou maximizado da janela. Se você sair com a janela minimizada, ela volta no último estado visível. As preferências ficam em `preferences.json` na pasta de dados da conta, separadas de `queue.json`.
@@ -13,12 +13,14 @@ Gerenciador de downloads para Windows 10 e Windows 11, com interface nativa em p
 - Se o nome personalizado vier sem extensão, o RBDM procura a extensão nos metadados, nos links e nos tipos MIME reconhecidos. Uma extensão explícita tem prioridade.
 - De uma a oito transferências simultâneas, três por padrão, com fila persistente, pausa, retomada e histórico.
 - Espelhos simultâneos e troca de fonte em novas tentativas. Para combinar espelhos, informe o SHA-256 confiável publicado para o arquivo.
+- Se o servidor aceitar menos conexões que o configurado, o download continua com as aceitas, tenta as demais de novo mais tarde e mostra um aviso com o motivo: sem suporte a partes, tamanho não informado, partes incorretas, recusa (com o código HTTP), falta de resposta, arquivo pequeno ou recusa do YouTube.
+- Servidores que aceitam partes sem informar ETag forte nem data também são acelerados. Cada parte é conferida pelo intervalo e pelo tamanho total. Ao retomar, o começo do arquivo precisa ser igual ao anterior; se mudou, o download recomeça. Para garantia completa do conteúdo, informe o SHA-256.
 - A retomada reutiliza segmentos completos quando o servidor aceita HTTP Range e fornece ETag forte ou data de modificação estável (`Last-Modified` ao menos um minuto anterior à resposta, conferida em cada parte), ou quando há um SHA-256 esperado. No modo de fluxo único, retomar reinicia a transferência.
 - Extensões para Chrome, Edge, Firefox e Opera. Use o menu de contexto ou cole o link no painel da extensão. A captura automática começa ativa, sem tamanho mínimo, e respeita as preferências salvas. Ao colar o link na barra de endereços, pressione Enter. Uma captura abre a confirmação com URL, tamanho, progresso e destino. A janela principal pode ficar na bandeja. Para links que abrem uma prévia, use o painel da extensão. A transferência automática exige tamanho conhecido e classificação segura pelo navegador.
 
 ## Configurações
 
-Abra **Configurações** na barra lateral. Escolha português do Brasil, inglês ou espanhol para a interface principal do Windows. A extensão, o guia e algumas mensagens de diagnóstico continuam em português. Defina pasta, subpastas, avisos de conclusão, limite HTTP, número de downloads simultâneos e máximo de conexões sugeridas. Reduzir a concorrência não interrompe transferências já iniciadas.
+Abra **Configurações** na barra lateral. Escolha português do Brasil, inglês ou espanhol para a interface principal do Windows. A extensão, o guia e algumas mensagens de diagnóstico continuam em português. Defina pasta, subpastas, avisos de conclusão, limite HTTP, número de downloads simultâneos e conexões por arquivo. Reduzir a concorrência não interrompe transferências já iniciadas.
 
 O horário diário controla o início de tarefas, inclusive ao cruzar meia-noite. Deixe o RBDM em execução, inclusive na bandeja. Fora do intervalo, os itens ficam aguardando. Trabalhos interrompidos por uma saída completa continuam sujeitos à retomada manual. **Restaurar padrões** só altera as opções após salvar. Opções gerais ficam em `settings.json` na pasta da fila.
 
