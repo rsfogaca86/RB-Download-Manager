@@ -1,24 +1,28 @@
 <Window x:Class="Rbdm.Desktop.IntegrationDialog" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="{DynamicResource Ui.BrowserIntegration}" Width="620"
         SizeToContent="Height" ResizeMode="NoResize" WindowStartupLocation="CenterOwner"
-        Background="White" Style="{StaticResource {x:Type Window}}">
-  <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="{Binding Source={x:Static SystemParameters.WorkArea}, Path=Height}">
+        Background="{DynamicResource Surface}" Style="{StaticResource {x:Type Window}}">
+  <DockPanel Background="{DynamicResource Surface}" MaxHeight="{Binding Source={x:Static SystemParameters.WorkArea}, Path=Height}">
+  <Border Style="{StaticResource Footer}">
+    <DockPanel LastChildFill="False">
+      <Button x:Name="RemoveButton" Click="RemoveAll" DockPanel.Dock="Left"/>
+      <Button x:Name="InstallAllButton" Style="{StaticResource Primary}" Click="InstallAll" DockPanel.Dock="Right"/>
+    </DockPanel>
+  </Border>
+  <ScrollViewer VerticalScrollBarVisibility="Auto">
     <StackPanel Margin="24,20,24,22">
-      <TextBlock Text="{DynamicResource Ui.BrowserIntegration}" Foreground="{StaticResource Ink}" FontSize="21" FontWeight="SemiBold"/>
-      <TextBlock x:Name="Lead" Foreground="{StaticResource Muted}" TextWrapping="Wrap" FontSize="13" Margin="0,5,0,14"/>
+      <TextBlock Text="{DynamicResource Ui.BrowserIntegration}" Style="{StaticResource Heading}"/>
+      <TextBlock x:Name="Lead" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" FontSize="13" Margin="0,5,0,14"/>
       <StackPanel x:Name="Browsers"/>
-      <Border x:Name="Steps" Visibility="Collapsed" Background="{StaticResource Mint}" CornerRadius="6" Padding="14,12" Margin="0,14,0,0">
+      <Border x:Name="Steps" Visibility="Collapsed" Background="{DynamicResource Mint}" CornerRadius="9" Padding="14,12" Margin="0,14,0,0">
         <StackPanel>
-          <TextBlock x:Name="StepsTitle" FontWeight="SemiBold" Foreground="{StaticResource Ink}" TextWrapping="Wrap"/>
-          <TextBlock x:Name="StepsText" Foreground="{StaticResource Ink}" TextWrapping="Wrap" Margin="0,6,0,0" LineHeight="20"/>
+          <TextBlock x:Name="StepsTitle" FontWeight="SemiBold" Foreground="{DynamicResource Ink}" TextWrapping="Wrap"/>
+          <TextBlock x:Name="StepsText" Foreground="{DynamicResource Ink}" TextWrapping="Wrap" Margin="0,6,0,0" LineHeight="20"/>
         </StackPanel>
       </Border>
       <TextBlock x:Name="Result" AutomationProperties.LiveSetting="Polite" TextWrapping="Wrap" Margin="0,12,0,0"
-                 Foreground="{StaticResource Muted}"/>
-      <DockPanel Margin="0,18,0,0" LastChildFill="False">
-        <Button x:Name="RemoveButton" Click="RemoveAll" DockPanel.Dock="Left"/>
-        <Button x:Name="InstallAllButton" Style="{StaticResource Primary}" Click="InstallAll" DockPanel.Dock="Right"/>
-      </DockPanel>
+                 Foreground="{DynamicResource Muted}"/>
     </StackPanel>
   </ScrollViewer>
+  </DockPanel>
 </Window>

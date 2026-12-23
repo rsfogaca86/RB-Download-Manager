@@ -3,91 +3,326 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Instalação do RB Download Manager</title>
+  <title>Guia do RB Download Manager</title>
+  <link rel="icon" href="guia/logo.png">
+  <script>
+    // Antes de desenhar: usa a última escolha ou o tema do sistema.
+    try { document.documentElement.dataset.theme = localStorage.rbdmTheme || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"); }
+    catch { document.documentElement.dataset.theme = "light"; }
+  </script>
   <style>
-    body { background: #f1f5f4; color: #142a27; font: 16px/1.55 "Segoe UI", sans-serif; margin: 0; }
-    main { max-width: 780px; margin: 0 auto; padding: 30px 20px 54px; }
-    article { background: white; border: 1px solid #dce7e3; border-radius: 14px; padding: 22px 26px; margin: 18px 0; }
-    h1 { font-size: clamp(28px, 6vw, 42px); margin: 0 0 8px; }
-    h2 { font-size: 22px; margin-top: 0; }
-    a { color: #065b44; }
-    code { background: #e2f7ee; padding: 1px 4px; border-radius: 4px; overflow-wrap: anywhere; }
-    li + li { margin-top: 8px; }
+    :root { color-scheme: light; --canvas: #e9edf4; --surface: #fcfdfe; --field: #fff; --ink: #0f1b33; --muted: #4f5d78; --line: #d3dbe8; --soft: #e3e9f3; --accent: #1d4ed0; --brass: #8a6412; --tick: #aebbd0;
+      --warn: #6b4300; --warn-soft: #f8ebd5; --aura: radial-gradient(60rem 34rem at 88% 0, #fff 0, #cfdffc8c 45%, #cfdffc00); --shadow: 0 2px 4px #1b32631a, 0 28px 56px -24px #1b326366; }
+    :root[data-theme=dark] { color-scheme: dark; --canvas: #0a1122; --surface: #121c33; --field: #18243f; --ink: #ecf1fb; --muted: #a7b4cf; --line: #24335a; --soft: #1b2847; --accent: #ddbf76; --brass: #ddbf76; --tick: #3d5080;
+      --warn: #f4cf94; --warn-soft: #3b3018; --aura: radial-gradient(60rem 34rem at 88% 0, #2c56b859 0, #1f3f8c2e 50%, #1f3f8c00); --shadow: 0 0 0 1px #24335a, 0 28px 56px -24px #000c; }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; scroll-padding-top: 28px; }
+    body { margin: 0; color: var(--ink); background: var(--aura) no-repeat, var(--canvas); font: 17px/1.62 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; }
+    a { color: var(--accent); text-underline-offset: 3px; }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 4px; }
+    ::selection { background: #7ea6ff66; }
+
+    nav { position: fixed; inset: 0 auto 0 0; width: 272px; display: flex; flex-direction: column; padding: 22px 14px 16px; color: #c2cee6; background: linear-gradient(165deg, #17377c, #0c1f47 34%, #0a1a3a); }
+    .brand { display: flex; align-items: center; gap: 11px; padding: 0 8px 18px; color: #fff; font-weight: 600; line-height: 1.25; text-decoration: none; }
+    .brand img { width: 48px; height: 48px; }
+    nav input { width: 100%; padding: 9px 12px; border: 1px solid #40588f; border-radius: 9px; background: #0a1633; color: #fff; font: inherit; font-size: 15px; }
+    nav input::placeholder { color: #a3b3d4; opacity: 1; }
+    nav ul { flex: 1; min-height: 0; margin: 12px 0; padding: 0; overflow-y: auto; list-style: none; scrollbar-width: thin; scrollbar-color: #465985 transparent; }
+    nav li a { display: block; padding: 7px 12px; border-radius: 8px; color: inherit; font-size: 15px; text-decoration: none; transition: background .14s, color .14s; }
+    nav li a:hover { background: #ffffff14; color: #fff; }
+    nav li a[aria-current] { background: #1e3b78; color: #fff; font-weight: 600; }
+    nav :focus-visible { outline-color: #ddbf76; }
+    .theme { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; padding: 3px; border-radius: 10px; background: #081430; }
+    .theme button { padding: 7px; border: 0; border-radius: 7px; background: none; color: #c2cee6; font: inherit; font-size: 14px; cursor: pointer; transition: background .16s, color .16s; }
+    .theme button[aria-pressed=true] { background: #ddbf76; color: #1e1702; font-weight: 600; }
+
+    main { margin-left: 272px; padding: 56px clamp(24px, 5vw, 76px) 96px; }
+    main > * { max-width: 980px; }
+    h1, h2, h3 { font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; font-weight: 600; line-height: 1.18; text-wrap: balance; }
+    h1 { margin: 0; font-size: clamp(34px, 4.6vw, 54px); letter-spacing: -.022em; }
+    .lead { max-width: 60ch; margin: 16px 0 34px; color: var(--muted); font-size: 20px; line-height: 1.5; }
+    section { padding-top: 60px; }
+    /* Régua do aplicativo no lugar de uma linha comum */
+    section::before { content: ""; display: block; height: 13px; margin-bottom: 26px; background:
+      repeating-linear-gradient(90deg, var(--tick) 0 1.5px, transparent 1.5px 80px) 0 100% / 100% 13px no-repeat, repeating-linear-gradient(90deg, var(--tick) 0 1.5px, transparent 1.5px 8px) 0 100% / 100% 7px no-repeat; }
+    h2 { margin: 0 0 14px; font-size: 32px; letter-spacing: -.014em; }
+    h3 { margin: 32px 0 6px; font-size: 20px; }
+    p, li { max-width: 68ch; }
+    p { margin: 0 0 14px; }
+    ol, ul { margin: 0 0 18px; padding-left: 24px; }
+    li { margin-bottom: 7px; }
+    li::marker { color: var(--brass); font-weight: 600; font-variant-numeric: tabular-nums; }
+    strong { font-weight: 600; }
+    code, kbd { font: .88em "Cascadia Mono", Consolas, monospace; overflow-wrap: anywhere; }
+    code { padding: 1px 5px; border-radius: 5px; background: var(--soft); }
+    kbd { display: inline-block; min-width: 1.9em; padding: 1px 7px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 6px; background: var(--field); text-align: center; }
+    figure { margin: 26px 0 30px; }
+    figure img { display: block; max-width: 100%; height: auto; border-radius: 14px; box-shadow: var(--shadow); }
+    figcaption { margin-top: 12px; color: var(--muted); font-size: 15px; }
+    :root:not([data-theme=dark]) .dark, :root[data-theme=dark] .light { display: none; }
+    .pair { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 24px 48px; align-items: start; }
+    .pair figure { margin: 4px 0 0; }
+    table { width: 100%; max-width: 760px; margin: 12px 0 22px; border-collapse: collapse; font-size: 16px; }
+    th, td { padding: 10px 16px 10px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+    th { font-weight: 600; }
+    td:first-child { white-space: nowrap; }
+    .care { max-width: 760px; margin: 20px 0; padding: 15px 20px; border-radius: 12px; background: var(--warn-soft); color: var(--warn); }
+    .care p { margin: 0; }
+    mark { background: #ddbf7680; color: inherit; border-radius: 3px; }
+    #none { padding-top: 40px; color: var(--muted); }
+    [hidden] { display: none !important; }
+    @media (max-width: 900px) {
+      nav { position: static; width: auto; padding: 16px; }
+      nav ul { max-height: 210px; }
+      main { margin-left: 0; padding-top: 36px; }
+      .pair { grid-template-columns: 1fr; }
+      td:first-child { white-space: normal; }
+    }
+    @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } * { transition: none !important; } }
+    @media print { nav { display: none; } main { margin: 0; padding: 0; } body { background: none; } section { break-inside: avoid-page; } }
   </style>
 </head>
 <body>
+<nav aria-label="Seções do guia">
+  <a class="brand" href="#inicio"><img src="guia/logo.png" alt="" width="48" height="48">RB Download Manager</a>
+  <input id="search" type="search" placeholder="Buscar no guia" aria-label="Buscar no guia">
+  <ul id="index"></ul>
+  <div class="theme" role="group" aria-label="Tema"><button type="button" data-set="light">Claro</button><button type="button" data-set="dark">Escuro</button></div>
+</nav>
 <main>
-  <h1>RB Download Manager</h1>
-  <p>Instalação local para Windows e integração com navegadores.</p>
-  <article>
-    <h2>Configurações</h2>
-    <p>Na barra lateral, escolha idioma, pasta, organização automática, avisos, memória da janela, conexões, velocidade e downloads simultâneos. Clique em Salvar. O horário diário restringe novos inícios enquanto o aplicativo estiver aberto ou na bandeja. Transferências em curso continuam.</p>
-  </article>
-  <article>
-    <h2>Preparar o RBDM</h2>
+  <header id="inicio">
+    <h1>Guia do RBDM</h1>
+    <p class="lead">Baixe arquivos, vídeos e torrents com várias conexões ao mesmo tempo, assista na hora e mande para o celular.</p>
+    <figure>
+      <img class="light" src="guia/lista-claro.webp" width="1227" height="965" alt="Janela principal do RBDM no tema claro, com sete downloads na lista">
+      <img class="dark" src="guia/lista-escuro.webp" width="1227" height="965" alt="Janela principal do RBDM no tema escuro, com sete downloads na lista">
+    </figure>
+  </header>
+  <p id="none" role="status" hidden>Nenhuma seção fala disso. Tente outra palavra.</p>
+
+  <section id="instalar">
+    <h2>Instalar e abrir</h2>
     <ol>
-      <li>Extraia toda a pasta do ZIP. Mantenha <code>RBDM.exe</code>, a ponte e as extensões na mesma estrutura.</li>
-      <li>Abra <code>RBDM.exe</code> na raiz da pasta extraída. No pacote universal, o aplicativo escolhe x86 ou x64 conforme o Windows. Mantenha a pasta <code>app</code> no lugar. Se o pacote foi gerado com dependência do runtime, instale o .NET Desktop Runtime 10 na arquitetura do pacote.
-        <a href="https://dotnet.microsoft.com/download/dotnet/10.0">Baixar o runtime</a></li>
-      <li>No aplicativo, clique em <strong>Navegadores</strong> e depois em <strong>Reparar integração</strong>. Se mover esta pasta, registre a ponte novamente.</li>
+      <li>Abra o <strong>RBDM-Setup</strong>. Ele começa no idioma do Windows, e você pode trocar na primeira janela.</li>
+      <li>Siga até o fim. A instalação vale só para a sua conta e não pede administrador.</li>
+      <li>No RBDM, clique em <strong>Navegadores</strong> para ligar a extensão.</li>
     </ol>
-  </article>
-  <article>
-    <h2>Manter os downloads em segundo plano</h2>
-    <p>O <strong>X</strong> oculta a janela e deixa os downloads ativos. Procure o ícone do RBDM perto do relógio ou na seta de ícones ocultos. Dê dois cliques para voltar ou clique com o botão direito e escolha <strong>Abrir</strong> ou <strong>Sair</strong>. Sair pausa as transferências e salva a fila.</p>
-  </article>
-  <article>
-    <h2>Carregar a extensão</h2>
-    <p>No RBDM, abra <strong>Navegadores</strong> e clique em <strong>Instalar</strong>. A página que abre mostra os passos, com botões de copiar.</p>
+    <p>O player e os codecs de áudio e vídeo já vêm juntos. Não é preciso instalar pacote de codecs.</p>
+    <h3>Pela pasta ZIP</h3>
+    <p>Extraia a pasta inteira e abra o <code>RBDM.exe</code> que fica na raiz. Mantenha a pasta <code>app</code> no lugar. Se mudar a pasta de lugar, abra <strong>Navegadores</strong> e clique em <strong>Reconectar</strong>.</p>
+  </section>
+
+  <section id="navegadores">
+    <h2>Ligar aos navegadores</h2>
+    <p>Abra <strong>Navegadores</strong> e clique em <strong>Instalar</strong> no navegador que você usa. A página que abre mostra cada passo, com botões de copiar.</p>
     <ul>
-      <li><strong>Chrome, Edge, Brave e Opera:</strong> a primeira carga é manual, uma vez por navegador. Deixe o <strong>Modo do desenvolvedor</strong> ligado: sem ele o navegador desativa a extensão.</li>
-      <li><strong>Firefox:</strong> confirme em <strong>Adicionar</strong>. A extensão é assinada pela Mozilla e fica instalada.</li>
+      <li><strong>Chrome, Edge, Brave e Opera:</strong> a primeira carga é manual, uma vez por navegador. Deixe o <strong>Modo do desenvolvedor</strong> ligado, porque sem ele o navegador desativa a extensão.</li>
+      <li><strong>Firefox:</strong> confirme em <strong>Adicionar</strong>.</li>
     </ul>
-    <p>Depois disso, a extensão se atualiza junto com o RBDM. Em <strong>Navegadores</strong>, <strong>Verificar</strong> confere a conexão, <strong>Atualizar</strong> aplica a versão nova na hora e <strong>Remover</strong> tira a extensão.</p>
-  </article>
-  <article>
-    <h2>Confirmar e salvar</h2>
-    <p>O download começa em segundo plano. Confira a URL, o tamanho, o nome e a pasta. Clique em <strong>Confirmar e salvar</strong> para receber o arquivo. Cancelar ou fechar essa janela descarta os dados temporários, mesmo após 100%.</p>
-    <p>A pasta <strong>Downloads / RBDM Downloads</strong> reúne <strong>Documentos</strong>, <strong>PDFs</strong>, <strong>Musicas</strong>, <strong>Videos</strong>, <strong>Programas</strong> e <strong>Torrents</strong>. ZIP, ISO e demais formatos sem categoria ficam em Programas. Você pode escolher outro destino.</p>
-  </article>
-  <article>
+    <p>Depois disso, a extensão se atualiza junto com o RBDM. Se o navegador não responder, clique em <strong>Atualizar</strong> ou <strong>Reconectar</strong> e recarregue a página.</p>
+    <h3>Janelas anônimas e privativas</h3>
+    <p>O navegador bloqueia extensões nessas janelas até você liberar, uma única vez. Em <strong>Navegadores</strong>, clique em <strong>Liberar</strong> e ligue a opção na página que abrir:</p>
+    <table>
+      <tr><th>Navegador</th><th>Opção</th></tr>
+      <tr><td>Chrome</td><td>Permitir na navegação anônima</td></tr>
+      <tr><td>Edge</td><td>Permitir no modo InPrivate</td></tr>
+      <tr><td>Firefox</td><td>Executar em janelas privativas: Permitir</td></tr>
+    </table>
+    <p>Os downloads feitos nessas janelas continuam aparecendo na lista do RBDM. Para tirá-los da vista, use <a href="#ocultar">Ocultar</a>.</p>
+  </section>
+
+  <section id="baixar">
+    <h2>Baixar arquivos</h2>
+    <p>Clique no link como sempre. O RBDM assume o download e abre a confirmação na frente. O arquivo já vai baixando enquanto você confere o nome e a pasta.</p>
+    <figure>
+      <img class="light" src="guia/confirmar-claro.webp" alt="Janela que confirma o nome e a pasta de um download">
+      <img class="dark" src="guia/confirmar-escuro.webp" alt="Janela que confirma o nome e a pasta de um download">
+      <figcaption>Cancelar ou fechar esta janela descarta o que já foi baixado.</figcaption>
+    </figure>
+    <h3>Outros jeitos de adicionar</h3>
+    <ul>
+      <li>Pressione <kbd>Ctrl</kbd> + <kbd>N</kbd> e cole um ou vários links, um por linha.</li>
+      <li>Clique com o botão direito em um link e escolha <strong>Baixar com RB Download Manager</strong>.</li>
+      <li>Cole o link no painel da extensão, no ícone do RBDM no navegador.</li>
+    </ul>
+    <h3>Baixar pelo navegador, sem o RBDM</h3>
+    <p>Segure <kbd>Alt</kbd> ao clicar no link. Vale só para aquele clique. Para desligar de vez, use a chave <strong>Capturar downloads automaticamente</strong> no painel da extensão.</p>
+    <p>Se o site exigir login ou recusar o RBDM, o próprio navegador continua o download.</p>
+    <h3>Onde os arquivos ficam</h3>
+    <p>Em <strong>Downloads / RBDM Downloads</strong>, separados em Documentos, PDFs, Musicas, Videos, Programas e Torrents. ZIP, ISO e formatos sem categoria vão para Programas. A pasta muda em <strong>Configurações</strong>.</p>
+  </section>
+
+  <section id="lista">
+    <h2>Acompanhar a lista</h2>
+    <div class="pair">
+      <div>
+        <p>A régua mostra quanto já baixou. Enquanto os dados chegam, uma luz percorre os traços. Clique nas conexões, no canto do item, para ver cada uma trabalhando.</p>
+        <p>Clique com o botão direito em um item para ver tudo o que dá para fazer com ele: reproduzir, enviar para o celular, procurar mais fontes, copiar o link, ocultar ou remover.</p>
+        <h3>Fechar não interrompe</h3>
+        <p>O <strong>X</strong> esconde a janela e os downloads continuam. O ícone do RBDM fica perto do relógio. Dê dois cliques para voltar, ou clique com o botão direito e escolha <strong>Sair</strong> para pausar tudo e encerrar.</p>
+      </div>
+      <figure>
+        <img class="light" src="guia/menu-claro.webp" alt="Menu do botão direito em um torrent concluído">
+        <img class="dark" src="guia/menu-escuro.webp" alt="Menu do botão direito em um torrent concluído">
+      </figure>
+    </div>
+  </section>
+
+  <section id="player">
+    <h2>Assistir, ouvir e ver</h2>
+    <p>Dê dois cliques em um vídeo, áudio ou imagem da lista, ou selecione o item e pressione <kbd>Enter</kbd>. O player é do próprio RBDM e abre os formatos mais usados, como MP4, MKV, AVI, MOV, WebM, MP3, FLAC, JPG, PNG, WebP e GIF.</p>
+    <figure>
+      <img src="guia/player.webp" alt="Player do RBDM tocando um áudio, com mostrador de relógio no centro">
+      <figcaption>O player lembra onde você parou e passa para o próximo arquivo da pasta.</figcaption>
+    </figure>
+    <table>
+      <tr><th>Tecla</th><th>O que faz</th></tr>
+      <tr><td><kbd>Espaço</kbd></td><td>Reproduz ou pausa</td></tr>
+      <tr><td><kbd>←</kbd> <kbd>→</kbd></td><td>Volta ou avança 10 segundos; nas imagens, troca de foto</td></tr>
+      <tr><td><kbd>↑</kbd> <kbd>↓</kbd></td><td>Ajusta o volume</td></tr>
+      <tr><td><kbd>N</kbd> <kbd>P</kbd></td><td>Próximo ou anterior</td></tr>
+      <tr><td><kbd>M</kbd></td><td>Tira ou devolve o som</td></tr>
+      <tr><td><kbd>F</kbd></td><td>Tela cheia</td></tr>
+      <tr><td><kbd>R</kbd> <kbd>Z</kbd></td><td>Nas imagens, gira ou ajusta à janela</td></tr>
+      <tr><td><kbd>Esc</kbd></td><td>Sai da tela cheia ou fecha</td></tr>
+    </table>
+    <p>Em um torrent, <strong>Assistir</strong> abre o vídeo antes de o download acabar. Arquivos protegidos por DRM não abrem.</p>
+  </section>
+
+  <section id="celular">
+    <h2>Enviar para o celular</h2>
+    <div class="pair">
+      <div>
+        <ol>
+          <li>Clique com o botão direito no item concluído e escolha <strong>Enviar para o celular…</strong></li>
+          <li>Aponte a câmera do celular para o código.</li>
+          <li>No celular, baixe o arquivo ou abra na hora.</li>
+        </ol>
+        <p>O celular precisa estar no mesmo Wi-Fi do computador. Na primeira vez, o Windows pode perguntar se o RBDM pode usar a rede: permita.</p>
+        <p>O arquivo vai direto de um aparelho para o outro, sem passar pela internet. O endereço é secreto, muda a cada envio e deixa de funcionar quando você fecha a janela.</p>
+      </div>
+      <figure>
+        <img class="light" src="guia/celular-claro.webp" width="330" alt="Janela com o código QR para o celular">
+        <img class="dark" src="guia/celular-escuro.webp" width="330" alt="Janela com o código QR para o celular">
+      </figure>
+    </div>
+  </section>
+
+  <section id="torrents">
     <h2>Torrents</h2>
-    <p>Clique num link magnet ou num arquivo <code>.torrent</code> no navegador, cole o magnet em <strong>Novo download</strong> ou arraste o arquivo para a janela. Marque os arquivos que quer e clique em <strong>Baixar</strong>. Na lista, a etiqueta <strong>Torrent</strong> identifica esses downloads, <strong>Copiar magnet</strong> copia o link para compartilhar e <strong>Assistir</strong> abre o vídeo no seu player antes de terminar.</p>
-    <p>Quem baixa um torrent também envia partes a outras pessoas, e o seu endereço IP fica visível para elas. Por padrão, o RBDM compartilha até enviar o tamanho do que baixou, a no máximo 2 MB/s. Mude isso em <strong>Configurações</strong>, na seção Torrents, ou clique em <strong>Parar de compartilhar</strong> na lista. Baixe só conteúdo que você tem autorização para baixar.</p>
-  </article>
-  <article>
-    <h2>Vídeos do YouTube</h2>
-    <p>Use vídeos que você tem autorização para baixar. Na primeira vez, o RBDM baixa sozinho os componentes de vídeo (<a href="https://github.com/yt-dlp/yt-dlp">yt-dlp</a>, FFmpeg e Node.js) e confere cada um. Se você abrir um vídeo antes de terminar, o botão do RBDM no YouTube mostra o progresso e continua sozinho.</p>
-    <p>Clique na seta verde no player, selecione o <strong>Idioma do áudio</strong>, escolha a resolução e confirme o destino. A preferência inicial é português do Brasil, depois outras faixas em português e o áudio original identificado. Tamanhos são estimativas. O recurso não oferece transmissões ao vivo ou conteúdo com DRM.</p>
-    <p>A conta é opcional. Para ver também os formatos Premium da sua assinatura, ou se o YouTube pedir confirmação para liberar o download, clique em <strong>Conectar conta do YouTube</strong> na lista. Os cookies do YouTube vão só para o RBDM neste computador.</p>
-  </article>
-  <article>
-    <h2>Vídeos desta aba</h2>
-    <p>A detecção já vem ativada. Reproduza o vídeo e use a seta verde no player ou abra o painel e escolha <strong>Baixar</strong>. Confirme o destino no RBDM. O acesso também cobre players hospedados em outros domínios. Para desligar a detecção, clique em <strong>Desativar</strong> no painel da extensão. No Firefox, quem atualiza de uma versão até a 0.5.28 pode precisar clicar uma vez em <strong>Ativar detecção</strong> no painel que se abre.</p>
-    <p>No Facebook e no Instagram, imagem e som vêm separados e o RBDM junta os dois num só MP4. A lista mostra as qualidades que a página ofereceu.</p>
-    <p>O RBDM recebe o link escolhido sem cookies ou cabeçalhos da sessão. Vídeos que exigem login, DRM ou uma montagem exclusiva do player podem ficar indisponíveis.</p>
-    </article>
-    <article>
-    <h2>Vídeos em HLS e DASH</h2>
-    <p>Em <strong>Novo download</strong>, cole o link do vídeo que termina em <code>.m3u8</code> ou <code>.mpd</code>, escolha a <strong>Qualidade</strong> e inicie. O RBDM baixa as partes e salva um MP4. Use vídeos que você tem autorização para baixar. Transmissões ao vivo, conteúdo com DRM e links que exigem login não funcionam.</p>
-  </article>
-  <article>
-    <h2>Filmes do Cinema Livre</h2>
-    <p>Entre na sua conta em cinemalivre.com.br, abra a página do filme, clique na seta verde no player e escolha a resolução. É preciso ter acesso ao filme completo no site: para visitantes e contas grátis, o RBDM só mostra um aviso. Se o link expirar, recarregue a página.</p>
-  </article>
-  <article>
-    <h2>Janelas anônimas e privativas</h2>
-    <p>O navegador bloqueia extensões nessas janelas até você liberar, uma única vez. No Chrome e no Edge, a extensão abre uma página com o passo assim que é instalada ou atualizada. Se você a fechou, abra <strong>Navegadores</strong> no RBDM e clique em <strong>Liberar</strong>. No Chrome, ligue <strong>Permitir na navegação anônima</strong>. No Edge, <strong>Permitir no modo InPrivate</strong>. No Firefox, em <strong>Executar em janelas privativas</strong>, escolha <strong>Permitir</strong>. Os downloads feitos nelas continuam aparecendo na lista do RBDM.</p>
-    <p>A conta do YouTube só é necessária para os formatos Premium. Às vezes o próprio YouTube recusa por um tempo downloads sem conta, até de vídeos públicos. Se isso acontecer, clique em <strong>Tentar de novo sem conta</strong> mais tarde. Usar a conta da janela normal é opcional: o YouTube associa aquele download a ela.</p>
-  </article>
-  <article>
-    <h2>Enviar downloads</h2>
-    <p>Clique com o botão direito em um link e escolha <strong>Baixar com RB Download Manager</strong>. Também é possível colar um link direto no painel da extensão. O destino sugerido depende do tipo de arquivo.</p>
-    <p><strong>Alt + clique</strong> num link baixa pelo navegador, sem o RBDM.</p>
-    <p>A captura automática começa ligada, sem mínimo, e respeita configurações salvas. Confira essas opções no painel da extensão. Cole um link direto na barra de endereços e pressione Enter. Quando o navegador iniciar um download elegível, o RBDM abrirá uma janela para confirmar a transferência. O navegador poderá mostrar sua cópia como cancelada. Se aparecer uma prévia ou uma página, envie o link direto pelo painel da extensão. A extensão tenta transferir downloads HTTP ou HTTPS com tamanho conhecido e que o navegador classifica como seguros. Se o servidor recusar a verificação inicial, os tamanhos divergirem ou a ponte falhar, a extensão solicita a retomada no navegador. Depois do aceite, o RBDM gerencia a transferência. Links privados que exigem cookies devem continuar pelo navegador.</p>
-    <p>Para combinar múltiplas fontes, adicione a URL principal no aplicativo e informe os espelhos e o SHA-256 publicado para o arquivo.</p>
-    <p>Para desligar a integração, abra <strong>Navegadores</strong> e clique em <strong>Remover de todos</strong>.</p>
-  </article>
+    <p>Clique em um link magnet ou <code>.torrent</code> no navegador, arraste o arquivo para a janela ou cole o link com <kbd>Ctrl</kbd> + <kbd>N</kbd>. Marque os arquivos que quer e clique em <strong>Baixar</strong>.</p>
+    <figure>
+      <img class="light" src="guia/conexoes-claro.webp" alt="Torrent com 84 conexões abertas, mostrando programa, tipo e velocidade de cada uma">
+      <img class="dark" src="guia/conexoes-escuro.webp" alt="Torrent com 84 conexões abertas, mostrando programa, tipo e velocidade de cada uma">
+      <figcaption>Cada pessoa conectada aparece em uma linha.</figcaption>
+    </figure>
+    <h3>Fontes, seeds e leechers</h3>
+    <ul>
+      <li><strong>Seed</strong> tem o arquivo inteiro e só envia.</li>
+      <li><strong>Leecher</strong> ainda está baixando e troca partes com você.</li>
+      <li><strong>Fonte</strong> é qualquer um dos dois. Quanto mais fontes, maior a chance de baixar rápido.</li>
+    </ul>
+    <p>O RBDM procura fontes sozinho o tempo todo. Se estiver lento, clique com o botão direito e escolha <strong>Procurar mais fontes</strong>. Um torrent com poucos seeds no mundo continuará lento em qualquer programa.</p>
+    <h3>Compartilhar depois de baixar</h3>
+    <p>Quando o torrent termina, a chave <strong>Compartilhando</strong> fica verde e outras pessoas podem baixar de você. Clique nela para desligar. Em <strong>Configurações</strong>, na seção Torrents, você escolhe até quanto compartilhar e o limite de envio. <strong>Copiar magnet</strong> gera o link para passar adiante.</p>
+    <div class="care"><p>Em um torrent, seu endereço IP fica visível para as outras pessoas conectadas. Baixe e compartilhe só o que você tem autorização para distribuir.</p></div>
+  </section>
+
+  <section id="videos">
+    <h2>Vídeos de sites</h2>
+    <p>Reproduza o vídeo e clique no botão do RBDM que aparece sobre ele, com a nuvem e a seta dourada. Escolha a qualidade e confirme a pasta.</p>
+    <h3>YouTube</h3>
+    <p>Escolha o idioma do áudio e a resolução. Para baixar uma playlist, abra um vídeo dela e use <strong>Baixar a playlist inteira</strong>. Na primeira vez, o RBDM prepara os componentes de vídeo sozinho.</p>
+    <p>A conta é opcional. <strong>Conectar conta do YouTube</strong> mostra os formatos Premium da sua assinatura e ajuda quando o YouTube pede confirmação. Os cookies do YouTube vão só para o RBDM, neste computador.</p>
+    <h3>Facebook, Instagram e outros sites</h3>
+    <p>O RBDM junta imagem e som em um só MP4 e mostra as qualidades que a página ofereceu. Se o botão não aparecer, dê play, espere um instante e veja em <strong>Vídeos desta aba</strong>, no painel da extensão.</p>
+    <h3>Cinema Livre</h3>
+    <p>Entre na sua conta e abra a página do filme. É preciso ter acesso ao filme completo no site. Se o link expirar, recarregue a página.</p>
+    <h3>Links .m3u8 e .mpd</h3>
+    <p>Cole em <strong>Novo download</strong>, escolha a qualidade e inicie. O RBDM baixa as partes e salva um MP4.</p>
+    <div class="care"><p>Baixe só vídeos que você tem autorização para baixar. Transmissões ao vivo, conteúdo com DRM e vídeos que exigem login podem não funcionar.</p></div>
+  </section>
+
+  <section id="ocultar">
+    <h2>Ocultar da lista</h2>
+    <p>Para esconder um item, clique nele com o botão direito e escolha <strong>Ocultar da lista</strong>. Para esconder tudo, clique em <strong>Ocultar todos</strong>, ao lado de Limpar todos, ou pressione <kbd>Ctrl</kbd> + <kbd>H</kbd>. O botão vira <strong>Mostrar todos</strong> e traz tudo de volta.</p>
+    <p>Itens ocultos somem da busca, das contagens e dos avisos, e continuam baixando normalmente.</p>
+    <div class="care"><p>Ocultar não é uma senha. Quem usa este computador ainda pode clicar em Mostrar todos ou abrir a pasta dos arquivos.</p></div>
+  </section>
+
+  <section id="ajustes">
+    <h2>Configurações</h2>
+    <figure>
+      <img class="light" src="guia/ajustes-claro.webp" alt="Configurações, seção Geral, com a escolha de tema e idioma">
+      <img class="dark" src="guia/ajustes-escuro.webp" alt="Configurações, seção Geral, com a escolha de tema e idioma">
+    </figure>
+    <table>
+      <tr><th>Seção</th><th>O que você ajusta</th></tr>
+      <tr><td>Geral</td><td>Tema claro, escuro ou igual ao Windows, idioma, início com o Windows e avisos</td></tr>
+      <tr><td>Downloads</td><td>Pasta, separação por tipo, downloads ao mesmo tempo e conexões por arquivo</td></tr>
+      <tr><td>Velocidade e horário</td><td>Limite de velocidade e o horário em que novos downloads podem começar</td></tr>
+      <tr><td>Torrents</td><td>Quanto compartilhar, limite de envio e quem abre links magnet</td></tr>
+    </table>
+    <p>Mais conexões aceleram quando o servidor aceita. Se ele aceitar menos, o download segue com as que funcionam e um aviso amarelo mostra o motivo.</p>
+  </section>
+
+  <section id="problemas">
+    <h2>Resolver problemas</h2>
+    <h3>O navegador baixou sozinho</h3>
+    <p>Abra <strong>Navegadores</strong>, clique em <strong>Atualizar</strong> ou <strong>Reconectar</strong> e recarregue a página. Confira também se a chave de captura está ligada no painel da extensão.</p>
+    <h3>O torrent não sai do lugar</h3>
+    <p>Procure mais fontes pelo botão direito. Se o Windows perguntou sobre a rede e você negou, permita o RBDM no Firewall do Windows. Se não houver nenhum seed, só resta esperar ou usar outro torrent.</p>
+    <h3>O celular não abre o endereço</h3>
+    <p>Confira se os dois estão no mesmo Wi-Fi e se o Firewall do Windows permite o RBDM. Redes de visitantes costumam bloquear um aparelho do outro.</p>
+    <h3>O vídeo do YouTube foi recusado</h3>
+    <p>Às vezes o YouTube bloqueia por um tempo os downloads sem conta. Clique em <strong>Tentar de novo sem conta</strong> mais tarde ou conecte a sua conta.</p>
+    <h3>Desligar a integração</h3>
+    <p>Abra <strong>Navegadores</strong> e clique em <strong>Remover de todos</strong>.</p>
+  </section>
 </main>
+<script>
+  const sections = [...document.querySelectorAll("main section")], index = document.querySelector("#index"), search = document.querySelector("#search");
+  const plain = text => text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  const links = new Map(sections.map(section => {
+    const item = document.createElement("li"), link = document.createElement("a");
+    link.href = "#" + section.id;
+    link.textContent = section.querySelector("h2").textContent;
+    item.append(link);
+    index.append(item);
+    return [section, link];
+  }));
+  // Marca no índice a seção que está na tela.
+  function here() {
+    const shown = sections.filter(section => !section.hidden);
+    const end = innerHeight + scrollY >= document.documentElement.scrollHeight - 4;
+    const now = end && scrollY > 0 ? shown.at(-1) : shown.findLast(section => section.getBoundingClientRect().top < innerHeight * .35);
+    for (const [section, link] of links) section === now ? link.setAttribute("aria-current", "true") : link.removeAttribute("aria-current");
+  }
+  addEventListener("scroll", here, { passive: true });
+  search.addEventListener("input", () => {
+    const words = plain(search.value).split(/\s+/).filter(Boolean);
+    let found = 0;
+    for (const [section, link] of links) {
+      const text = plain(section.textContent), match = words.every(word => text.includes(word));
+      section.hidden = link.parentElement.hidden = !match;
+      found += match;
+    }
+    document.querySelector("#inicio").hidden = words.length > 0;
+    document.querySelector("#none").hidden = found > 0;
+    scrollTo(0, 0);
+    here();
+  });
+  const buttons = document.querySelectorAll("[data-set]");
+  function paint(theme) {
+    document.documentElement.dataset.theme = theme;
+    for (const button of buttons) button.setAttribute("aria-pressed", String(button.dataset.set === theme));
+  }
+  for (const button of buttons) button.addEventListener("click", () => {
+    paint(button.dataset.set);
+    try { localStorage.rbdmTheme = button.dataset.set; } catch { /* sem armazenamento, vale só agora */ }
+  });
+  paint(document.documentElement.dataset.theme);
+  here();
+</script>
 </body>
 </html>

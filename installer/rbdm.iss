@@ -43,14 +43,23 @@ Compression=lzma2/max
 SolidCompression=yes
 LZMAUseSeparateProcess=yes
 LZMANumBlockThreads=4
-WizardStyle=modern
+; Claro ou escuro, igual ao Windows, com a marca do aplicativo.
+WizardStyle=modern dynamic windows11
+WizardImageFile=lateral-1x.png,lateral-2x.png
+WizardImageFileDynamicDark=lateral-1x.png,lateral-2x.png
+WizardSmallImageFile=logo.png
+WizardSmallImageFileDynamicDark=logo.png
+DisableWelcomePage=no
+; O primeiro diálogo já vem no idioma do Windows e permite trocar. Sem tradução, vale o primeiro da lista: inglês.
+LanguageDetectionMethod=uilanguage
+ShowLanguageDialog=yes
 CloseApplications=yes
 RestartApplications=no
 MinVersion=10.0
 
 [Languages]
-Name: "ptbr"; MessagesFile: "compiler:Languages\BrazilianPortuguese.isl"
 Name: "en"; MessagesFile: "compiler:Default.isl"
+Name: "ptbr"; MessagesFile: "compiler:Languages\BrazilianPortuguese.isl"
 Name: "es"; MessagesFile: "compiler:Languages\Spanish.isl"
 
 [Tasks]
@@ -82,7 +91,21 @@ Root: HKCU; Subkey: "Software\Opera Software\Opera Stable\NativeMessagingHosts\{
 Root: HKCU; Subkey: "Software\BraveSoftware\Brave-Browser\NativeMessagingHosts\{#BridgeHost}"; Flags: uninsdeletekey dontcreatekey
 Root: HKCU; Subkey: "Software\Mozilla\NativeMessagingHosts\{#BridgeHost}"; Flags: uninsdeletekey dontcreatekey
 
+[Code]
+// O RBDM abre pela primeira vez no idioma usado aqui. Depois vale o que a pessoa escolher em Configurações.
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Code: String;
+begin
+  if CurStep <> ssPostInstall then Exit;
+  Code := ActiveLanguage;
+  if Code = 'ptbr' then Code := 'pt-BR';
+  ForceDirectories(ExpandConstant('{localappdata}\RBDM'));
+  SaveStringToFile(ExpandConstant('{localappdata}\RBDM\idioma.txt'), Code, False);
+end;
+
 [UninstallDelete]
+Type: files; Name: "{localappdata}\RBDM\idioma.txt"
 Type: filesandordirs; Name: "{localappdata}\RBDM\tools"
 ; Pasta fixa da extensão e manifestos da ponte criados pelo aplicativo.
 Type: filesandordirs; Name: "{localappdata}\RBDM\extensao"

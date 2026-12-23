@@ -12,6 +12,34 @@
     <Using Remove="System.Drawing" />
     <ProjectReference Include="../Rbdm.Core/Rbdm.Core.csproj" />
     <Resource Include="Rbdm.ico" />
+    <Resource Include="LogoCloud.png" />
+    <Resource Include="LogoArrow.png" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="LibVLCSharp" Version="3.10.2" />
+    <PackageReference Include="VideoLAN.LibVLC.Windows" Version="3.0.24" />
+    <PackageReference Include="QRCoder" Version="1.10.0" />
+  </ItemGroup>
+  <!-- Motor do player: só a arquitetura publicada e só os módulos de reprodução. Ficam de fora os codificadores (inclusive o x264, GPL),
+       transmissão, captura, visualizações e scripts. -->
+  <PropertyGroup>
+    <VlcWindowsX64Enabled>true</VlcWindowsX64Enabled>
+    <VlcWindowsX64Enabled Condition="'$(RuntimeIdentifier)' == 'win-x86' or '$(RuntimeIdentifier)' == 'win-arm64'">false</VlcWindowsX64Enabled>
+    <VlcWindowsX86Enabled>false</VlcWindowsX86Enabled>
+    <VlcWindowsX86Enabled Condition="'$(RuntimeIdentifier)' == 'win-x86'">true</VlcWindowsX86Enabled>
+    <VlcWindowsArm64Enabled>false</VlcWindowsArm64Enabled>
+    <VlcWindowsArm64Enabled Condition="'$(RuntimeIdentifier)' == 'win-arm64'">true</VlcWindowsArm64Enabled>
+  </PropertyGroup>
+  <ItemGroup>
+    <PlayerFile Include="libvlc.dll;libvlccore.dll" />
+    <PlayerFile Include="plugins\access\libfilesystem_plugin.dll;plugins\access\libhttp_plugin.dll;plugins\access\libhttps_plugin.dll;plugins\access\libtcp_plugin.dll;plugins\access\libattachment_plugin.dll" />
+    <PlayerFile Include="plugins\audio_filter\%2A;plugins\audio_mixer\%2A;plugins\audio_output\%2A;plugins\codec\%2A;plugins\d3d11\%2A;plugins\d3d9\%2A;plugins\demux\%2A" />
+    <PlayerFile Include="plugins\misc\libxml_plugin.dll;plugins\packetizer\%2A;plugins\spu\%2A;plugins\stream_filter\%2A;plugins\text_renderer\%2A" />
+    <PlayerFile Include="plugins\video_chroma\%2A;plugins\video_filter\%2A;plugins\video_output\%2A" />
+    <PlayerSkip Include="plugins\codec\libx26410b_plugin.dll;plugins\codec\libqsv_plugin.dll;plugins\codec\libtwolame_plugin.dll;plugins\codec\libfluidsynth_plugin.dll;plugins\video_output\libcaca_plugin.dll" />
+    <VlcWindowsX64IncludeFiles Include="@(PlayerFile)" /><VlcWindowsX64ExcludeFiles Include="@(PlayerSkip)" />
+    <VlcWindowsX86IncludeFiles Include="@(PlayerFile)" /><VlcWindowsX86ExcludeFiles Include="@(PlayerSkip)" />
+    <VlcWindowsArm64IncludeFiles Include="@(PlayerFile)" /><VlcWindowsArm64ExcludeFiles Include="@(PlayerSkip)" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Rbdm.TrayChecks" />

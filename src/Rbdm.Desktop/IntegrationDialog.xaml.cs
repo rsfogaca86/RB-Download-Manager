@@ -1,4 +1,4 @@
-﻿using System.IO;
+using System.IO;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
@@ -71,9 +71,8 @@ public partial class IntegrationDialog : Window
         }
         foreach (var target in targets)
         {
-            var name = new TextBlock { Text = target.Name, FontWeight = FontWeights.SemiBold, FontSize = 14,
-                Foreground = (Brush)FindResource("Ink") };
-            var status = new TextBlock { FontSize = 12, Margin = new Thickness(0, 2, 12, 0), TextWrapping = TextWrapping.Wrap };
+            var name = new TextBlock { Text = target.Name, FontWeight = FontWeights.SemiBold, FontSize = 15 }.Paint(TextBlock.ForegroundProperty, "Ink");
+            var status = new TextBlock { FontSize = 13, Margin = new Thickness(0, 2, 12, 0), TextWrapping = TextWrapping.Wrap };
             var action = new Button { VerticalAlignment = VerticalAlignment.Center, MinWidth = 96 };
             var remove = new Button { Content = Ui.T("Remover"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
             System.Windows.Automation.AutomationProperties.SetName(remove, Ui.T("Remover") + " " + target.Name);
@@ -84,11 +83,12 @@ public partial class IntegrationDialog : Window
             var info = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             info.Children.Add(name);
             info.Children.Add(status);
-            var allow = new Hyperlink(new Run(Ui.T("Liberar"))) { Foreground = (Brush)FindResource("Accent") };
+            var allow = new Hyperlink(new Run(Ui.T("Liberar")));
+            allow.SetResourceReference(TextElement.ForegroundProperty, "Accent");
             System.Windows.Automation.AutomationProperties.SetName(allow, $"{Ui.T("Liberar")} {Ui.T(target.PrivateWindows)} {target.Name}");
             allow.Click += (_, _) => Run(() => AllowPrivate(target));
-            var hidden = new TextBlock { FontSize = 12, Margin = new Thickness(0, 2, 12, 0), TextWrapping = TextWrapping.Wrap,
-                Foreground = (Brush)FindResource("Muted"), Visibility = Visibility.Collapsed };
+            var hidden = new TextBlock { FontSize = 13, Margin = new Thickness(0, 2, 12, 0), TextWrapping = TextWrapping.Wrap,
+                Visibility = Visibility.Collapsed }.Paint(TextBlock.ForegroundProperty, "Muted");
             info.Children.Add(hidden);
             var line = new DockPanel { LastChildFill = true };
             line.Children.Add(action);
@@ -96,9 +96,9 @@ public partial class IntegrationDialog : Window
             line.Children.Add(info);
             Browsers.Children.Add(new Border
             {
-                Child = line, Padding = new Thickness(0, 10, 0, 10),
-                BorderBrush = (Brush)FindResource("Line"), BorderThickness = new Thickness(0, 0, 0, 1)
-            });
+                Child = line, Padding = new Thickness(0, 12, 0, 12),
+                BorderThickness = new Thickness(0, 0, 0, 1)
+            }.Paint(Border.BorderBrushProperty, "Line"));
             rows.Add(new(target, status, action, remove, hidden, allow));
         }
     }
@@ -230,7 +230,7 @@ public partial class IntegrationDialog : Window
                 _ when !bridge => Ui.T("Extensão instalada. Clique em Reconectar."),
                 _ => status.Version is { } version ? string.Format(Ui.T("Versão {0} conectada ao RBDM."), version) : Ui.T("Extensão instalada e conectada ao RBDM.")
             };
-            row.Status.Foreground = (Brush)FindResource(!busy && status.State == ExtensionState.Ready && bridge ? "Accent" : "Muted");
+            row.Status.Paint(TextBlock.ForegroundProperty, !busy && status.State == ExtensionState.Ready && bridge ? "Ok" : "Muted");
             row.Action.Content = Ui.T(status.State switch
             {
                 ExtensionState.Missing or ExtensionState.Temporary => "Instalar",

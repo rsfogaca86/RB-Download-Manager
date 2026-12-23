@@ -15,7 +15,7 @@ const accountAccess = {
 
 async function feedback(reply) {
     await api.action.setBadgeText({ text: reply.ok ? "OK" : "!" });
-    await api.action.setBadgeBackgroundColor({ color: reply.ok ? "#087054" : "#9E3427" });
+    await api.action.setBadgeBackgroundColor({ color: reply.ok ? "#1D4ED0" : "#A82B33" });
     await api.storage.local.set({ lastMessage: reply.message });
 }
 

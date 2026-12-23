@@ -140,6 +140,25 @@ public static class YouTube
                formats.OrderBy(Short).ThenBy(f => f.Premium).ThenByDescending(f => f.Ext == "mp4").FirstOrDefault();
     }
 
+    /// <summary>
+    /// Primeiro quadro de uma imagem em PNG, para formatos que o Windows não abre (WebP, AVIF, HEIC).
+    /// Nulo quando o FFmpeg ainda não está neste computador ou não reconhece o arquivo.
+    /// </summary>
+    public static byte[]? PictureAsPng(string path)
+    {
+        if (Tool("ffmpeg.exe") is not { } tool) return null;
+        var start = new ProcessStartInfo(tool) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true };
+        foreach (var part in new[] { "-v", "quiet", "-nostdin", "-protocol_whitelist", "file", "-i", "file:" + path, "-frames:v", "1", "-c:v", "png", "-f", "image2pipe", "-" }) start.ArgumentList.Add(part);
+        using var process = Process.Start(start);
+        if (process is null) return null;
+        // Arquivo malformado não pode prender o processo para sempre.
+        using var limit = new Timer(_ => { try { process.Kill(); } catch (InvalidOperationException) { } catch (System.ComponentModel.Win32Exception) { } }, null, 20_000, Timeout.Infinite);
+        using var png = new MemoryStream();
+        process.StandardOutput.BaseStream.CopyTo(png);
+        process.WaitForExit();
+        return process.ExitCode == 0 && png.Length > 0 ? png.ToArray() : null;
+    }
+
     private static string? Tool(string file) =>
         new[] { VideoTools.Folder }
             .Concat((Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator))

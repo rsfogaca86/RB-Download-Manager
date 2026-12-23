@@ -52,7 +52,7 @@ account.addEventListener("click", async () => {
         } else {
             const granted = await api.permissions.request(accountAccess);
             if (granted && await backToVideo()) return;
-            await loadAccount(granted ? "Pronto. Volte ao vídeo e clique na seta do RBDM." : "");
+            await loadAccount(granted ? "Pronto. Volte ao vídeo e clique no botão do RBDM." : "");
         }
     } catch { await loadAccount("Confira as permissões da extensão no navegador."); }
 });
@@ -108,7 +108,7 @@ async function loadVideos() {
     detect.setAttribute("aria-pressed", String(enabled));
     detect.disabled = false;
     if (!enabled) {
-        hint.textContent = allowed ? "Detecção desligada. Ative para ver a seta do RBDM nos vídeos dos sites." :
+        hint.textContent = allowed ? "Detecção desligada. Ative para ver o botão do RBDM nos vídeos dos sites." :
             "Falta permitir o acesso aos sites. Clique em Ativar detecção e aceite o pedido do navegador, uma única vez.";
         return;
     }
@@ -120,7 +120,7 @@ async function loadVideos() {
     const page = new URL(tab.url);
     if (["www.youtube.com", "m.youtube.com"].includes(page.hostname) ||
         (page.hostname === "cinemalivre.com.br" && page.pathname.startsWith("/filmes/"))) {
-        hint.textContent = "Use a seta do RBDM sobre o player para escolher a qualidade.";
+        hint.textContent = "Use o botão do RBDM sobre o player para escolher a qualidade.";
         return;
     }
     tabTitle = /^https?:\/\//i.test(tab.title) ? "" : tab.title || "";

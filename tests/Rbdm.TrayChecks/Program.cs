@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using System.Net.Http;
 using System.IO.Pipes;
 using System.Reflection;
 using System.Text.Json;
@@ -98,6 +99,8 @@ internal static class Program
         };
         if (settings.ShowDialog() != true || new SettingsDialog(0).Title != "Settings")
             throw new Exception("Idioma não aplicado.");
+        foreach (var (installer, windows, first) in new[] { (null, "pt", "pt-BR"), (null, "es", "es"), (null, "de", "en"), ("es", "pt", "es"), ("pt-BR", "en", "pt-BR"), ("xx", "en", "en"), ((string?)"", "pt", "pt-BR") })
+            if (UserSettings.FirstLanguage(installer, windows) != first) throw new Exception($"Idioma inicial: {installer}/{windows}.");
         Console.WriteLine("Janela normal, maximizada, bandeja e troca de idioma OK.");
         var help = new HelpDialog();
         help.Show();
@@ -279,7 +282,7 @@ internal static class Program
         Console.WriteLine("Aviso de conexões com o motivo: OK.");
         var aside = file + ".fora";
         File.Move(file, aside);
-        await UntilAsync(() => Listed() is { Missing: true, Status: "Deleted", TitleBrush: "#AD3424", CanAct: false });
+        await UntilAsync(() => Listed() is { Missing: true, Status: "Deleted", Tone: "bad", HasError: true, CanAct: false });
         if (Environment.GetEnvironmentVariable("RBDM_RENDER_LIST") is { } listPng)
         {
             await Task.Delay(400);
@@ -316,6 +319,10 @@ internal static class Program
         Console.WriteLine("Categorias, recusa em andamento, X e descarte após 100% OK.");
         menu[0].PerformClick();
         await TorrentsAsync(window, root, folders);
+        await LookAsync(window, root);
+        await PrivacyAsync(window, root);
+        await PhoneAsync(root);
+        await PlayerAsync(root);
         window.Close();
         await SendAsync(server.Urls.Single() + "/active.bin");
         await UntilAsync(() => Capture() != null);
@@ -359,7 +366,7 @@ internal static class Program
         var list = Find<System.Windows.Controls.ListBox>(window, "TransferList");
         TransferRow? Row() => list.Items.OfType<TransferRow>().FirstOrDefault(row => row.IsTorrent);
         await UntilAsync(() => Row() is { Status: "Finding peers", WatchVisibility: System.Windows.Visibility.Visible });
-        if (Row() is not { Title: "Curso de exemplo", Format: "TOR", MagnetText: "Copy magnet", SeedingVisibility: System.Windows.Visibility.Collapsed })
+        if (Row() is not { Title: "Curso de exemplo", Format: "TOR", MagnetText: "Copy magnet", ShareVisibility: System.Windows.Visibility.Collapsed, CanSearch: true })
             throw new Exception("Linha do torrent.");
         var queue = (DownloadQueue)typeof(Dashboard).GetField("queue", hidden)!.GetValue(window)!;
         var link = queue.ShareLink(Row()!.Entry.Id);
@@ -375,8 +382,11 @@ internal static class Program
         again.Close();
         var entry = Row()!.Entry;
         if (!await queue.CancelAsync(entry.Id) || Directory.EnumerateDirectories(Path.Combine(folders, "Torrents")).Any()) throw new Exception("Cancelar torrent.");
+        // Com arquivo desmarcado faltam partes: a chave não aparece.
+        if (new TransferRow(entry with { State = TransferState.Completed, Output = content }, 0).ShareVisibility != System.Windows.Visibility.Collapsed) throw new Exception("Chave em torrent parcial.");
+        entry = entry with { Request = entry.Request with { Torrent = entry.Request.Torrent! with { Files = null } } };
         var seeding = new TransferRow(entry with { State = TransferState.Completed, Seeding = true, Output = content, Swarm = new("", 2, 0, 3_145_728, 1_048_576, true) }, 0);
-        if (seeding is not { Status: "Sharing", Origin: "2 people connected · ↑ 1 MB/s · 3 MB uploaded", ActionText: "Show in folder", SeedingVisibility: System.Windows.Visibility.Visible })
+        if (seeding is not { Status: "Completed", Sharing: true, Origin: "2 people connected · ↑ 1 MB/s · 3 MB uploaded", ActionText: "Show in folder", ShareVisibility: System.Windows.Visibility.Visible, SourceLabel: "2 connections" })
             throw new Exception("Compartilhando: " + seeding.Origin);
         Press((System.Windows.Controls.Button)Find<System.Windows.Controls.StackPanel>(window, "Categories").Children[0]);
         var options = new SettingsDialog(0);
@@ -389,6 +399,333 @@ internal static class Program
         CheckRegistration();
         Console.WriteLine("Torrent: janela, escolha de arquivos, etiqueta, magnet, categoria, repetido, cancelamento e ajustes: OK.");
     }
+
+    /// <summary>Ocultar tira o item de tudo o que aparece, sem parar o download, e continua valendo depois de reabrir.</summary>
+    private static async Task PrivacyAsync(Dashboard window, string root)
+    {
+        var hidden = BindingFlags.Instance | BindingFlags.NonPublic;
+        var queue = (DownloadQueue)typeof(Dashboard).GetField("queue", hidden)!.GetValue(window)!;
+        void Refresh() => typeof(Dashboard).GetMethod("Refresh", hidden)!.Invoke(window, null);
+        var list = (System.Windows.Controls.ListBox)window.FindName("TransferList");
+        var button = (System.Windows.Controls.Button)window.FindName("HideAll");
+        string Count() => System.Windows.Controls.TextSearch.GetText(((System.Windows.Controls.StackPanel)window.FindName("Navigation")).Children[0]);
+        Refresh();
+        var total = list.Items.Count;
+        if (total == 0 || (string)button.Content != "Hide all" || !button.IsEnabled) throw new Exception("Ocultar: lista com " + total);
+        var one = (TransferRow)list.Items[0]!;
+        System.Windows.Controls.MenuItem? Hide(bool right) => window.MenuFor(one, right).Items.OfType<System.Windows.Controls.MenuItem>().SingleOrDefault(item => item.Header is "Hide from list");
+        if (Hide(false) is not null || Hide(true) is not { } entry) throw new Exception("Ocultar da lista deve estar só no clique direito.");
+        entry.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.MenuItem.ClickEvent));
+        if (list.Items.Count != total - 1 || Count() != (total - 1).ToString() || (string)button.Content != "Show all") throw new Exception("Ocultar um item: " + list.Items.Count);
+        ((System.Windows.Controls.TextBox)window.FindName("Search")).Text = one.Title;
+        if (list.Items.OfType<TransferRow>().Any(row => row.Entry.Id == one.Entry.Id)) throw new Exception("A busca revelou um item oculto.");
+        ((System.Windows.Controls.TextBox)window.FindName("Search")).Clear();
+        var saved = JsonSerializer.Deserialize<Transfer[]>(File.ReadAllText(Path.Combine(root, "state", "queue.json")))!;
+        if (!saved.Single(item => item.Id == one.Entry.Id).Hidden) throw new Exception("Ocultar não ficou guardado.");
+        Press(button);
+        if (list.Items.Count != total || (string)button.Content != "Hide all") throw new Exception("Mostrar todos.");
+        Press(button);
+        if (list.Items.Count != 0 || Count() != "0" || !queue.Snapshot().Where(item => !item.Pending).All(item => item.Hidden)) throw new Exception("Ocultar todos.");
+        // Limpar todos só alcança o que está à mostra.
+        if (await queue.ClearAsync() != 0 || queue.Snapshot().Count(item => !item.Pending) != total) throw new Exception("Limpar alcançou itens ocultos.");
+        Press(button);
+        if (list.Items.Count != total) throw new Exception("Voltar da lista oculta.");
+        Console.WriteLine("Ocultar um item, ocultar todos, mostrar todos, busca, contagem e limpar: OK.");
+    }
+
+    /// <summary>Envio ao celular: endereço sorteado, só o arquivo escolhido, retomada e fim do acesso ao fechar. Só 127.0.0.1.</summary>
+    private static async Task PhoneAsync(string root)
+    {
+        var file = Path.Combine(root, "Vídeo <de> teste.mp4".Replace("<", "(").Replace(">", ")"));
+        var data = new byte[3_000_000];
+        new Random(7).NextBytes(data);
+        File.WriteAllBytes(file, data);
+        var dialog = new PhoneDialog(file, System.Net.IPAddress.Loopback);
+        dialog.Show();
+        using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
+        var page = await client.GetStringAsync(dialog.Address);
+        var link = System.Text.RegularExpressions.Regex.Match(page, "href=\"(baixar/[^\"]+)\"").Groups[1].Value;
+        if (link.Length == 0 || !page.Contains("Download") || page.Contains(root)) throw new Exception("Página do celular.");
+        var uri = new Uri(dialog.Address);
+        foreach (var wrong in new[] { "/", "/" + new string('A', 32) + "/", uri.AbsolutePath + "baixar/1/x", uri.AbsolutePath + "baixar/../../x" })
+            if ((await client.GetAsync(new Uri(uri, wrong))).IsSuccessStatusCode) throw new Exception("Endereço errado aceito: " + wrong);
+        var part = new HttpRequestMessage(HttpMethod.Get, dialog.Address + link);
+        part.Headers.Range = new(1_000_000, 1_000_099);
+        if (!(await (await client.SendAsync(part)).Content.ReadAsByteArrayAsync()).AsSpan().SequenceEqual(data.AsSpan(1_000_000, 100))) throw new Exception("Retomada no celular.");
+        var whole = await client.GetAsync(dialog.Address + link);
+        if (!(await whole.Content.ReadAsByteArrayAsync()).AsSpan().SequenceEqual(data) || whole.Content.Headers.ContentDisposition?.DispositionType != "attachment") throw new Exception("Arquivo do celular.");
+        await UntilAsync(() => ((System.Windows.Controls.TextBlock)dialog.FindName("State")).Text.StartsWith("Sent"));
+        var address = dialog.Address;
+        dialog.Close();
+        try { await client.GetStringAsync(address); throw new Exception("O endereço continuou aberto."); }
+        catch (HttpRequestException) { }
+        File.Delete(file);
+        Console.WriteLine("Envio ao celular: página, endereço secreto, retomada, conteúdo e encerramento: OK.");
+    }
+
+    /// <summary>Player: áudio e imagem gerados aqui e, com RBDM_MEDIA, todos os arquivos daquela pasta. Sem som.</summary>
+    private static async Task PlayerAsync(string root)
+    {
+        PlayerEngine.Silent = true;
+        var folder = Directory.CreateDirectory(Path.Combine(root, "midia")).FullName;
+        var wave = Path.Combine(folder, "faixa 2.wav");
+        using (var writer = new BinaryWriter(File.Create(wave)))
+        {
+            const int rate = 8000, seconds = 6;
+            writer.Write("RIFF"u8); writer.Write(36 + rate * seconds * 2); writer.Write("WAVEfmt "u8); writer.Write(16); writer.Write((short)1); writer.Write((short)1);
+            writer.Write(rate); writer.Write(rate * 2); writer.Write((short)2); writer.Write((short)16); writer.Write("data"u8); writer.Write(rate * seconds * 2);
+            for (var i = 0; i < rate * seconds; i++) writer.Write((short)(8000 * Math.Sin(i * .3)));
+        }
+        File.Copy(wave, Path.Combine(folder, "faixa 10.wav"));
+        File.WriteAllText(Path.Combine(folder, "leia.txt"), "x");
+        using (var picture = new Bitmap(64, 48)) picture.Save(Path.Combine(folder, "capa.png"));
+        if (string.Join("|", MediaFiles.In(folder).Select(item => item.Title)) != "faixa 2.wav|faixa 10.wav" || MediaFiles.Of(folder) != MediaKind.Audio) throw new Exception("Ordem da pasta no player.");
+        var window = new PlayerWindow();
+        window.Open(MediaFiles.In(folder), 0);
+        await UntilAsync(() => window.Report() is { State: LibVLCSharp.Shared.VLCState.Playing, Length: > 5000, Time: > 200 });
+        if (Environment.GetEnvironmentVariable("RBDM_RENDER_LOOK") is { } target)
+        {
+            // Só para a tela do manual: em português.
+            var language = UserSettings.Current.Language;
+            Ui.Language("pt-BR");
+            window.Open(MediaFiles.In(folder), 0);
+            await Task.Delay(2200);
+            Picture((System.Windows.FrameworkElement)window.Content, Path.Combine(target, "player-audio.png"));
+            Ui.Language(language);
+        }
+        if (!((System.Windows.UIElement)window.FindName("Sound")).IsVisible) throw new Exception("Mostrador de áudio.");
+        window.Open([new("capa.png", Path.Combine(folder, "capa.png"), MediaKind.Image)], 0);
+        await UntilAsync(() => window.ShowsPicture);
+        File.WriteAllBytes(Path.Combine(folder, "quebrado.mp4"), new byte[5000]);
+        window.Open([new("quebrado.mp4", Path.Combine(folder, "quebrado.mp4"), MediaKind.Video)], 0);
+        await UntilAsync(() => window.HasTrouble);
+        if (Environment.GetEnvironmentVariable("RBDM_MEDIA") is { Length: > 0 } samples)
+        {
+            var bad = new List<string>();
+            foreach (var path in Directory.GetFiles(samples).Order())
+            {
+                var kind = MediaFiles.Kind(path);
+                window.Open([new(Path.GetFileName(path), path, kind)], 0);
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                bool Good() => kind == MediaKind.Image && window.ShowsPicture || window.Report() is var now && now.State is (LibVLCSharp.Shared.VLCState.Playing or LibVLCSharp.Shared.VLCState.Paused) && (kind == MediaKind.Audio ? now.Time > 200 : now.Width > 0);
+                while (!Good() && !window.HasTrouble && watch.Elapsed < TimeSpan.FromSeconds(6)) await Task.Delay(30);
+                if (!Good()) bad.Add(Path.GetFileName(path) + " " + window.Report() + " " + ((System.Windows.Controls.TextBlock)window.FindName("TroubleText")).Text);
+                Console.WriteLine($"  {Path.GetFileName(path)}: {(Good() ? "abre" : "NÃO ABRE")} em {watch.ElapsedMilliseconds} ms");
+            }
+            // Janela de verdade, com a área de vídeo que o WPF não desenha: normal, tela cheia e imagem.
+            if (Environment.GetEnvironmentVariable("RBDM_RENDER_LOOK") is { } gallery)
+                foreach (var (sample, name, full) in new[] { ("h264.mp4", "player-video", false), ("h264.mp4", "player-cheia", true), ("i.jpg", "player-imagem", false) })
+                {
+                    if (!File.Exists(Path.Combine(samples, sample))) continue;
+                    window.Open([new(sample, Path.Combine(samples, sample), MediaFiles.Kind(sample))], 0);
+                    if (full) typeof(PlayerWindow).GetMethod("FullScreen", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(window, [true]);
+                    await Task.Delay(1500);
+                    var handle = new System.Windows.Interop.WindowInteropHelper(window).Handle;
+                    GetWindowRect(handle, out var area);
+                    using var shot = new Bitmap(area.Right - area.Left, area.Bottom - area.Top);
+                    using (var canvas = Graphics.FromImage(shot)) { var target2 = canvas.GetHdc(); PrintWindow(handle, target2, 2); canvas.ReleaseHdc(target2); }
+                    shot.Save(Path.Combine(gallery, name + ".png"));
+                    if (full) typeof(PlayerWindow).GetMethod("FullScreen", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(window, [false]);
+                }
+            if (bad.Count > 0) Console.WriteLine("Formatos sem suporte: " + string.Join(", ", bad));
+        }
+        await window.FinishAsync();
+        window.Close();
+        File.Delete(wave);
+        Console.WriteLine("Player: áudio, imagem, ordem da pasta, arquivo quebrado e arquivo solto ao fechar: OK.");
+    }
+
+    /// <summary>Temas, chave Compartilhando, menu do botão direito e lista de conexões, com dados de exemplo. Pode salvar imagens.</summary>
+    private static async Task LookAsync(Dashboard window, string root)
+    {
+        var hidden = BindingFlags.Instance | BindingFlags.NonPublic;
+        var timer = (System.Windows.Threading.DispatcherTimer)typeof(Dashboard).GetField("timer", hidden)!.GetValue(window)!;
+        var list = (System.Windows.Controls.ListBox)window.FindName("TransferList");
+        var real = list.ItemsSource;
+        // Nas telas do manual, um caminho neutro no lugar da pasta temporária desta conta.
+        var folder = Environment.GetEnvironmentVariable("RBDM_RENDER_LOOK") is null ? Path.Combine(root, "exemplo") : @"D:\Downloads";
+        const long MB = 1024 * 1024;
+        var magnet = new TorrentSelection(new string('a', 40));
+        var peers = Enumerable.Range(1, 84).Select(i => new PeerStats($"203.0.113.{i}:{50000 + i}", i % 3 == 0 ? "qBittorrent 5.1" : i % 3 == 1 ? "µTorrent 3.6" : "Transmission 4.1",
+            i % 3 == 0, i % 4 == 0, i % 3 == 0 ? 100 : i, i * MB, i * MB / 9, i < 30 ? 900_000 - i * 20_000 : 0, i % 5 == 0 ? 90_000 : 0)).ToArray();
+        var parts = Enumerable.Range(0, 8).Select(i => new ConnectionStats(i + 1, "releases.exemplo.com", i * 800 * MB, 800 * MB, (300 + i * 40) * MB, (300 + i * 40) * MB, 50, "Recebendo")).ToArray();
+        TransferRow Sample(string name, TransferState state, long done, long? total, TorrentStats? swarm = null, string? error = null, bool seeding = false, ConnectionStats[]? connections = null, bool torrent = false) =>
+            new(new Transfer(Guid.NewGuid(), new DownloadRequest(torrent ? "magnet:?xt=urn:btih:" + new string('a', 40) : "https://releases.exemplo.com/" + Uri.EscapeDataString(name), folder, name, Torrent: torrent ? magnet : null),
+                state, done, total, name, state == TransferState.Completed ? Path.Combine(folder, name) : null, error,
+                connections is null ? null : [new("releases.exemplo.com", done, 8, 0, 50, "Ativa")], connections, Added: DateTimeOffset.Now, Finished: DateTimeOffset.Now, Seeding: seeding) { Swarm = swarm }, 0);
+        TransferRow[] rows =
+        [
+            Sample("ubuntu-26.04-desktop-amd64.iso", TransferState.Running, 3900 * MB, 6100 * MB, connections: parts),
+            Sample("Sintel (2010) 4K", TransferState.Running, 1800 * MB, 4900 * MB, new("", 84, 28, 120 * MB, 2 * MB) { Connected = peers, Waiting = 41 }, torrent: true),
+            Sample("debian-13-netinst.iso", TransferState.Completed, 795 * MB, 795 * MB, new("", 12, 3, 1100 * MB, 3 * MB, true) { Connected = peers[..12] }, seeding: true, torrent: true),
+            Sample("Curso de fotografia", TransferState.Completed, 795 * MB, 795 * MB, torrent: true),
+            Sample("Aula 07 - Arquitetura de redes.mp4", TransferState.Paused, 412 * MB, 790 * MB),
+            Sample("Relatório anual 2026.pdf", TransferState.Completed, 18 * MB, 18 * MB),
+            Sample("Fotos da viagem.zip", TransferState.Failed, 1400 * MB, 2000 * MB, error: Ui.T("Falha"))
+        ];
+        timer.Stop();
+        list.ItemsSource = rows;
+        window.WindowState = System.Windows.WindowState.Normal;
+        (window.Width, window.Height) = (1240, 1000);
+        ((System.Windows.UIElement)window.FindName("Empty")).Visibility = System.Windows.Visibility.Collapsed;
+        await Task.Delay(300);
+        System.Windows.FrameworkElement Line(TransferRow row) => (System.Windows.FrameworkElement)list.ItemContainerGenerator.ContainerFromItem(row);
+        static IEnumerable<T> Parts<T>(System.Windows.DependencyObject from) where T : System.Windows.DependencyObject
+        {
+            for (var i = 0; i < System.Windows.Media.VisualTreeHelper.GetChildrenCount(from); i++)
+            {
+                var child = System.Windows.Media.VisualTreeHelper.GetChild(from, i);
+                if (child is T found) yield return found;
+                foreach (var deeper in Parts<T>(child)) yield return deeper;
+            }
+        }
+        System.Windows.Media.Color Shade(string key) => ((System.Windows.Media.SolidColorBrush)System.Windows.Application.Current.Resources.MergedDictionaries[^1][key]).Color;
+        System.Windows.Media.Color Pill(TransferRow row) => ((System.Windows.Media.SolidColorBrush)Parts<System.Windows.Controls.Border>(Parts<SwitchButton>(Line(row)).Single()).Single(part => part.Name == "Track").Background).Color;
+        System.Windows.Controls.Border Off(TransferRow row) => Parts<System.Windows.Controls.Border>(Parts<SwitchButton>(Line(row)).Single()).Single(part => part.Name == "Off");
+        foreach (var theme in new[] { Theme.Dark, Theme.Light })
+        {
+            Theme.Apply(theme);
+            await Task.Delay(150);
+            if (Theme.IsDark != (theme == Theme.Dark) || ((System.Windows.Controls.RadioButton)window.FindName(Theme.IsDark ? "ThemeDark" : "ThemeLight")).IsChecked != true ||
+                ((System.Windows.Media.SolidColorBrush)window.Background).Color != Shade("Canvas")) throw new Exception("Tema " + theme);
+            if (Pill(rows[2]) != Shade("Share") || Off(rows[2]).IsVisible || Shade("Share").G <= Math.Max(Shade("Share").R, Shade("Share").B) ||
+                Pill(rows[3]) != Shade("Muted") || !Off(rows[3]).IsVisible || Parts<SwitchButton>(Line(rows[1])).Single().IsVisible || Parts<SwitchButton>(Line(rows[5])).Single().IsVisible)
+                throw new Exception("Chave Compartilhando no tema " + theme);
+        }
+        string Menu(TransferRow row) => string.Join("|", window.MenuFor(row).Items.OfType<System.Windows.Controls.MenuItem>().Select(item => item.Header + (item.IsEnabled ? "" : "*")));
+        if (Menu(rows[1]) != "Pause|Find more sources|Copy magnet link|Cancel download…" ||
+            Menu(rows[2]) != "Show in folder|Send to phone…|Find more sources|Turn sharing off|Copy magnet link|Remove from list…" ||
+            Menu(rows[3]) != "Show in folder|Send to phone…|Find more sources*|Turn sharing on|Copy magnet link|Remove from list…" ||
+            Menu(rows[4]) != "Resume|Copy download link|Cancel download…") throw new Exception("Menus: " + string.Join(" // ", rows.Select(Menu)));
+        rows[1].Expanded = true;
+        await Task.Delay(300);
+        var table = Parts<System.Windows.Controls.ListBox>(Line(rows[1])).Single();
+        if (rows[1].Peers.Count != 84 || table.Items.Count != 84 || Parts<System.Windows.Controls.ListBoxItem>(table).Count() is 0 or > 40)
+            throw new Exception("Lista de conexões: " + Parts<System.Windows.Controls.ListBoxItem>(table).Count());
+        var first = rows[1].Peers[0];
+        rows[1].Update(rows[1].Entry with { Swarm = rows[1].Entry.Swarm! with { Peers = 10, Connected = peers[..10] } }, 1);
+        if (rows[1].Peers.Count != 10 || rows[1].Peers[0] != first) throw new Exception("Conexões encerradas continuam na lista.");
+        rows[1].Update(rows[1].Entry with { Swarm = rows[1].Entry.Swarm! with { Peers = 84, Connected = peers } }, 2);
+        rows[1].Expanded = false;
+        // Prévia do tema em Configurações: aparece na hora e cancelar devolve o salvo.
+        var before = Theme.IsDark;
+        var preview = new SettingsDialog(0);
+        preview.Show();
+        ((System.Windows.Controls.ListBox)preview.FindName("Look")).SelectedIndex = before ? 1 : 2;
+        if (Theme.IsDark == before) throw new Exception("Prévia do tema.");
+        preview.Close();
+        var after = Theme.IsDark;
+        Theme.Apply(UserSettings.Current.Theme);
+        if (Theme.IsDark != after) throw new Exception("Tema salvo não voltou.");
+        Console.WriteLine("Temas ao vivo, chave verde e cinza, menu do botão direito e lista de conexões: OK.");
+        if (Environment.GetEnvironmentVariable("RBDM_RENDER_LOOK") is { } target)
+        {
+            Directory.CreateDirectory(target);
+            var language = UserSettings.Current.Language;
+            Ui.Language("pt-BR");
+            typeof(Dashboard).GetMethod("Refresh", hidden)!.Invoke(window, null);
+            list.ItemsSource = rows;
+            ((System.Windows.UIElement)window.FindName("Empty")).Visibility = System.Windows.Visibility.Collapsed;
+            foreach (var row in rows) row.Update(row.Entry, 3);
+            foreach (var (name, value) in new[] { ("Summary", "2 em andamento, restam 46 s"), ("SpeedMetric", "70 MB/s"), ("CountLabel", "7 itens") })
+                ((System.Windows.Controls.TextBlock)window.FindName(name)).Text = value;
+            var trend = (System.Windows.Shapes.Polyline)window.FindName("Trend");
+            trend.Points = new(Enumerable.Range(0, 51).Select(i => new System.Windows.Point(i * 3, 26 - i * .4 + 4 * Math.Sin(i / 3d))));
+            trend.Visibility = System.Windows.Visibility.Visible;
+            var queue = (DownloadQueue)typeof(Dashboard).GetField("queue", hidden)!.GetValue(window)!;
+            foreach (var theme in new[] { Theme.Light, Theme.Dark })
+            {
+                Theme.Apply(theme);
+                async Task Save(System.Windows.Window dialog, string name)
+                {
+                    dialog.Show();
+                    await Task.Delay(350);
+                    Picture((System.Windows.FrameworkElement)dialog.Content, Path.Combine(target, $"{name}-{theme}.png"));
+                    dialog.Close();
+                }
+                async Task Board(string name)
+                {
+                    await Task.Delay(350);
+                    Picture((System.Windows.FrameworkElement)window.Content, Path.Combine(target, $"{name}-{theme}.png"));
+                }
+                rows[3].Playable = MediaKind.Video;
+                await Board("principal");
+                // Custo dos efeitos com dois downloads animados na tela, em % de um núcleo.
+                using (var me = System.Diagnostics.Process.GetCurrentProcess())
+                {
+                    var spent = me.TotalProcessorTime;
+                    await Task.Delay(3000);
+                    me.Refresh();
+                    Console.WriteLine($"Efeitos na lista ({theme}): {(me.TotalProcessorTime - spent).TotalMilliseconds / 30:0.0}% de um núcleo.");
+                }
+                rows[3].Playable = MediaKind.None;
+                rows[1].Expanded = true;
+                await Board("conexoes");
+                rows[1].Expanded = false;
+                rows[0].Expanded = true;
+                (window.Width, window.Height) = (970, 700);
+                await Board("estreita");
+                rows[0].Expanded = false;
+                (window.Width, window.Height) = (1240, 1000);
+                foreach (var section in new[] { "General", "Files", "Pace", "Sharing" })
+                {
+                    var options = new SettingsDialog(0);
+                    options.Loaded += (_, _) => Theme.Apply(theme);
+                    ((System.Windows.Controls.RadioButton)options.FindName(section)).IsChecked = true;
+                    ((System.Windows.Controls.ComboBox)options.FindName("Locale")).SelectedIndex = 0;
+                    await Save(options, "ajustes-" + section);
+                    Theme.Apply(theme);
+                }
+                var send = new PhoneDialog(typeof(Dashboard).Assembly.Location, System.Net.IPAddress.Loopback);
+                send.Loaded += (_, _) => send.Dispatcher.InvokeAsync(() => ((System.Windows.Controls.TextBlock)send.FindName("Target")).Text = "Viagem ao litoral.mp4");
+                await Save(send, "celular");
+                await Save(new PlaylistDialog(queue, "PLexemplo", _ => { }, false), "playlist");
+                await Save(new HelpDialog(), "ajuda");
+                await Save(new IntegrationDialog(), "navegadores");
+                await Save(new NewDownload("https://releases.exemplo.com/ubuntu.iso"), "novo");
+                await Save(new ClearDialog(rows.Select(row => row.Entry).ToArray()), "limpar");
+                await Save(new RemoveDialog(rows[5].Entry), "remover");
+                await Save(new RemoveDialog(rows[0].Entry, true), "cancelar");
+                await Save(new CaptureDialog(queue, rows[0].Entry), "confirmar");
+                await Save((System.Windows.Window)Activator.CreateInstance(typeof(MessageDialog), hidden, null,
+                    [Ui.T("Os downloads em andamento serão pausados e poderão ser retomados após a atualização. Continuar?"), Ui.T("Atualizar agora"), Ui.T("Cancelar")], null)!, "mensagem");
+                var menu = window.MenuFor(rows[2]);
+                menu.IsOpen = true;
+                await Task.Delay(350);
+                Picture(menu, Path.Combine(target, $"menu-{theme}.png"));
+                menu.IsOpen = false;
+                var tray = ((NotifyIcon)typeof(Dashboard).GetField("tray", hidden)!.GetValue(window)!).ContextMenuStrip!;
+                tray.Show(0, 0);
+                tray.Items[0].Select();
+                await Task.Delay(150);
+                using (var picture = new Bitmap(tray.Width, tray.Height))
+                {
+                    tray.DrawToBitmap(picture, new Rectangle(0, 0, tray.Width, tray.Height));
+                    picture.Save(Path.Combine(target, $"bandeja-{theme}.png"));
+                }
+                tray.Close();
+            }
+            Ui.Language(language);
+        }
+        Theme.Apply(UserSettings.Current.Theme);
+        list.ItemsSource = real;
+        timer.Start();
+    }
+
+    private static void Picture(System.Windows.FrameworkElement view, string path)
+    {
+        var bounds = new System.Windows.Rect(0, 0, view.ActualWidth, view.ActualHeight);
+        var image = new System.Windows.Media.Imaging.RenderTargetBitmap((int)Math.Ceiling(bounds.Width), (int)Math.Ceiling(bounds.Height), 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+        image.Render(view);
+        var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+        encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(image));
+        using var file = File.Create(path);
+        encoder.Save(file);
+    }
+
+    private struct Area { public int Left, Top, Right, Bottom; }
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr window, out Area area);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool PrintWindow(IntPtr window, IntPtr target, uint flags);
 
     [System.Runtime.InteropServices.DllImport("advapi32.dll")]
     private static extern int RegOverridePredefKey(IntPtr key, IntPtr replacement);

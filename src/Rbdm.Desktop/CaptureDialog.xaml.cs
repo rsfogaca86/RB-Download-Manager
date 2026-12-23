@@ -74,7 +74,7 @@ public partial class CaptureDialog : Window
 
     private void Browse(object sender, RoutedEventArgs e)
     {
-        var browser = new OpenFolderDialog { Title = "Escolha a pasta de destino" };
+        var browser = new OpenFolderDialog { Title = Ui.T("Pasta de destino") };
         if (Directory.Exists(Folder.Text)) browser.InitialDirectory = Folder.Text;
         if (browser.ShowDialog(this) == true) Folder.Text = browser.FolderName;
     }

@@ -64,7 +64,11 @@ const server = http.createServer((req, res) => {
         await page.frameLocator("iframe").locator("a").click();
         assert.equal((await count(2))[1].url, magnet + "&tr=quadro");
         // Clique feito por um script da página não abre nada.
-        await page.evaluate(() => document.querySelector("#m").click());
+        await page.evaluate(() => {
+            // Neste computador o magnet pode já ter dono: sem isto, o navegador perguntaria se abre o programa e travaria a página.
+            addEventListener("click", event => event.preventDefault(), { once: true });
+            document.querySelector("#m").click();
+        });
         await page.waitForTimeout(300);
         assert.equal((await count(0)).length, 2, "clique simulado pela página");
         // Mínimo de tamanho não vale para .torrent; o arquivo chega com a sessão do site.

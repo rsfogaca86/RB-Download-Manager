@@ -1,0 +1,47 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <SolidColorBrush x:Key="Canvas" Color="#0A1122"/>
+  <SolidColorBrush x:Key="Surface" Color="#121C33"/>
+  <SolidColorBrush x:Key="Field" Color="#18243F"/>
+  <SolidColorBrush x:Key="Ink" Color="#ECF1FB"/>
+  <SolidColorBrush x:Key="Muted" Color="#9DACC9"/>
+  <SolidColorBrush x:Key="Line" Color="#1F2C4A"/>
+  <SolidColorBrush x:Key="Soft" Color="#213052"/>
+  <SolidColorBrush x:Key="Track" Color="#33456E"/>
+  <SolidColorBrush x:Key="Mint" Color="#1E3160"/>
+  <SolidColorBrush x:Key="Accent" Color="#DDBF76"/>
+  <SolidColorBrush x:Key="OnAccent" Color="#221A03"/>
+  <SolidColorBrush x:Key="Run" Color="#7EA6FF"/>
+  <SolidColorBrush x:Key="Ok" Color="#DDBF76"/>
+  <SolidColorBrush x:Key="Bad" Color="#FF9A97"/>
+  <SolidColorBrush x:Key="OnBad" Color="#3B0A0C"/>
+  <SolidColorBrush x:Key="BadSoft" Color="#47232C"/>
+  <SolidColorBrush x:Key="Warn" Color="#F4CF94"/>
+  <SolidColorBrush x:Key="WarnSoft" Color="#3B3018"/>
+  <SolidColorBrush x:Key="Tag" Color="#EDD595"/>
+  <SolidColorBrush x:Key="TagSoft" Color="#3B3219"/>
+  <SolidColorBrush x:Key="Rail" Color="#081430"/>
+  <SolidColorBrush x:Key="RailInk" Color="#C2CEE6"/>
+  <SolidColorBrush x:Key="RailStrong" Color="#FFFFFF"/>
+  <SolidColorBrush x:Key="RailMuted" Color="#90A1C4"/>
+  <SolidColorBrush x:Key="RailSelected" Color="#1B3268"/>
+  <SolidColorBrush x:Key="RailLine" Color="#162649"/>
+  <SolidColorBrush x:Key="Thumb" Color="#DDBF76"/>
+  <SolidColorBrush x:Key="ThumbInk" Color="#1E1702"/>
+  <SolidColorBrush x:Key="Logo" Color="#DDBF76"/>
+  <SolidColorBrush x:Key="LogoInk" Color="#0A1A3A"/>
+  <SolidColorBrush x:Key="Scroll" Color="#465985"/>
+  <SolidColorBrush x:Key="Hand" Color="#EBCF8A"/>
+  <SolidColorBrush x:Key="Share" Color="#5FD19A"/>
+  <!-- Luz e profundidade -->
+  <Color x:Key="ShadowColor">#01040C</Color>
+  <Color x:Key="LiftColor">#02060F</Color>
+  <LinearGradientBrush x:Key="CardEdge" StartPoint="0,0" EndPoint="0,1"><GradientStop Color="#32497D"/><GradientStop Color="#1B2947" Offset=".5"/><GradientStop Color="#17233E" Offset="1"/></LinearGradientBrush>
+  <LinearGradientBrush x:Key="CardSheet" StartPoint="0,0" EndPoint="0,1"><GradientStop Color="#17233F"/><GradientStop Color="#111B31" Offset="1"/></LinearGradientBrush>
+  <LinearGradientBrush x:Key="RailSheet" StartPoint="0,0" EndPoint=".35,1"><GradientStop Color="#122A5C"/><GradientStop Color="#0A1A3D" Offset=".38"/><GradientStop Color="#081430" Offset="1"/></LinearGradientBrush>
+  <RadialGradientBrush x:Key="Aura" Center=".86,0" GradientOrigin=".86,0" RadiusX=".75" RadiusY=".62"><GradientStop Color="#4D2C56B8"/><GradientStop Color="#261F3F8C" Offset=".5"/><GradientStop Color="#001F3F8C" Offset="1"/></RadialGradientBrush>
+  <LinearGradientBrush x:Key="ListEnd" StartPoint="0,0" EndPoint="0,1"><GradientStop Color="#000A1122"/><GradientStop Color="#0A1122" Offset="1"/></LinearGradientBrush>
+  <RadialGradientBrush x:Key="Spot"><GradientStop Color="#33608BE8"/><GradientStop Color="#00608BE8" Offset="1"/></RadialGradientBrush>
+  <LinearGradientBrush x:Key="PrimarySheet" StartPoint="0,0" EndPoint="0,1"><GradientStop Color="#EBD293"/><GradientStop Color="#CFAC5B" Offset="1"/></LinearGradientBrush>
+  <LinearGradientBrush x:Key="TrendFill" StartPoint="0,0" EndPoint="0,1"><GradientStop Color="#59EBCF8A"/><GradientStop Color="#00EBCF8A" Offset="1"/></LinearGradientBrush>
+</ResourceDictionary>

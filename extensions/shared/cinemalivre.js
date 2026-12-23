@@ -40,20 +40,8 @@
         const root = host.attachShadow({ mode: "open" });
         root.innerHTML = `
         <style>
-          :host { all:initial; display:block; position:absolute; top:54px; right:14px; z-index:2147483000;
-            font:14px/1.4 "Segoe UI",sans-serif; color:#13243d; color-scheme:light; }
-          button { font:inherit; cursor:pointer; border:0; }
-          button:focus-visible {outline:3px solid #609bfa;outline-offset:2px}
-          section { margin-top:8px; width:min(310px,80vw); background:white; border-radius:12px;
-            box-shadow:0 8px 30px #06192e40; overflow:hidden }
-          header {background:#13243d;color:white; padding:12px 15px;font-weight:600;display:flex;justify-content:space-between}
-          header button {background:none;color:white; padding:0 3px;display:grid;place-items:center}
-          #choices {padding:6px}
-          #choices button {background:white;display:flex;width:100%;align-items:center;justify-content:space-between;
-            border-radius:7px; padding:10px; color:#006b54; font-weight:600;font-variant-numeric:tabular-nums;}
-          #choices button:hover { background:#d9f7ed }
-          #choices span {font-size:12px;color:#50617a;font-weight:400}
-          p {margin:9px 10px;color:#50617a}
+          :host { display:block; position:absolute; top:54px; right:14px }
+          section { margin-top:8px; width:min(310px,80vw) }
         </style>
         <section id="panel" hidden aria-label="Resoluções do filme">
           <header>Baixar com RBDM<button type="button" aria-label="Fechar"><svg width="16" height="16" viewBox="0 0 16 16" stroke="currentColor" stroke-width="1.6"><path d="M3 3l10 10M13 3L3 13"/></svg></button></header>

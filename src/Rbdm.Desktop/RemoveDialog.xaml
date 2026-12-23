@@ -1,14 +1,18 @@
 <Window x:Class="Rbdm.Desktop.RemoveDialog" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="{DynamicResource Ui.RemoveDownload}"
-        Style="{StaticResource {x:Type Window}}" Background="White" Width="494" SizeToContent="Height"
+        Style="{StaticResource {x:Type Window}}" Background="{DynamicResource Surface}" Width="494" SizeToContent="Height"
         WindowStartupLocation="CenterOwner" ResizeMode="NoResize">
-  <StackPanel Margin="24">
-    <TextBlock x:Name="Heading" Text="{DynamicResource Ui.RemoveDownload}" FontSize="21" FontWeight="SemiBold"/>
-    <TextBlock x:Name="Target" ToolTip="{Binding RelativeSource={RelativeSource Self}, Path=Text}" TextWrapping="Wrap" MaxHeight="96" TextTrimming="CharacterEllipsis"
-               Foreground="{StaticResource Muted}" Margin="0,8,0,20"/>
-    <Button x:Name="Keep" Content="{DynamicResource Ui.RemoveFromListOnly}" Click="RemoveOnly" Style="{StaticResource Primary}"/>
-    <Button x:Name="Delete" Content="{DynamicResource Ui.RemoveFromListAndMoveFileToRecycleBin}" Click="RemoveFile"
-            Foreground="#9A291B" Margin="0,10,0,0"/>
-    <Button x:Name="Back" Content="{DynamicResource Ui.Cancel}" IsCancel="True" HorizontalAlignment="Right" Margin="0,18,0,0"/>
-  </StackPanel>
+  <DockPanel Background="{DynamicResource Surface}">
+    <Border Style="{StaticResource Footer}">
+      <Button x:Name="Back" Content="{DynamicResource Ui.Cancel}" IsCancel="True" HorizontalAlignment="Right"/>
+    </Border>
+    <StackPanel Margin="24,22,24,24">
+      <TextBlock x:Name="Heading" Text="{DynamicResource Ui.RemoveDownload}" Style="{StaticResource Heading}"/>
+      <TextBlock x:Name="Target" ToolTip="{Binding RelativeSource={RelativeSource Self}, Path=Text}" TextWrapping="Wrap" MaxHeight="96" TextTrimming="CharacterEllipsis"
+                 Foreground="{DynamicResource Muted}" Margin="0,8,0,20"/>
+      <Button x:Name="Keep" Content="{DynamicResource Ui.RemoveFromListOnly}" Click="RemoveOnly" Style="{StaticResource Primary}" Padding="14,11"/>
+      <Button x:Name="Delete" Content="{DynamicResource Ui.RemoveFromListAndMoveFileToRecycleBin}" Click="RemoveFile" Padding="14,11"
+              Foreground="{DynamicResource Bad}" Margin="0,8,0,0"/>
+    </StackPanel>
+  </DockPanel>
 </Window>

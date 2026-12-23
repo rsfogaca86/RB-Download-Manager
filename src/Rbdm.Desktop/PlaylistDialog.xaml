@@ -1,23 +1,30 @@
 <Window x:Class="Rbdm.Desktop.PlaylistDialog" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Width="640" SizeToContent="Height" ResizeMode="NoResize"
-        WindowStartupLocation="CenterOwner" Background="White" Style="{StaticResource {x:Type Window}}">
+        WindowStartupLocation="CenterOwner" Background="{DynamicResource Surface}" Style="{StaticResource {x:Type Window}}">
   <Window.Resources>
-    <Style TargetType="CheckBox"><Setter Property="VerticalContentAlignment" Value="Center"/></Style>
+    <Style TargetType="CheckBox" BasedOn="{StaticResource {x:Type CheckBox}}"><Setter Property="VerticalContentAlignment" Value="Center"/></Style>
   </Window.Resources>
+  <DockPanel Background="{DynamicResource Surface}">
+    <Border Style="{StaticResource Footer}">
+    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+      <Button x:Name="CancelButton" Background="{DynamicResource Track}" IsCancel="True" Margin="0,0,8,0"/>
+      <Button x:Name="Add" IsDefault="True" IsEnabled="False" Style="{StaticResource Primary}" Click="AddClick"/>
+    </StackPanel>
+    </Border>
   <StackPanel Margin="24,20,24,22">
-    <TextBlock x:Name="Heading" Foreground="{StaticResource Ink}" FontSize="21" FontWeight="SemiBold"
+    <TextBlock x:Name="Heading" Style="{StaticResource Heading}"
                TextTrimming="CharacterEllipsis" ToolTip="{Binding RelativeSource={RelativeSource Self}, Path=Text}"/>
-    <TextBlock x:Name="Info" Foreground="{StaticResource Muted}" TextWrapping="Wrap" FontSize="13" Margin="0,5,0,14"
+    <TextBlock x:Name="Info" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" FontSize="13" Margin="0,5,0,14"
                AutomationProperties.LiveSetting="Polite"/>
     <DockPanel Margin="0,0,0,6">
-      <TextBlock x:Name="Count" DockPanel.Dock="Right" Foreground="{StaticResource Muted}" FontSize="13" VerticalAlignment="Center"/>
+      <TextBlock x:Name="Count" DockPanel.Dock="Right" Foreground="{DynamicResource Muted}" FontSize="13" VerticalAlignment="Center"/>
       <CheckBox x:Name="All" IsChecked="True" IsEnabled="False" Click="AllClick"/>
     </DockPanel>
-    <Border BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="6">
-      <ListBox x:Name="Videos" Height="300" BorderThickness="0" Background="White" IsEnabled="False"
+    <Border BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="9">
+      <ListBox x:Name="Videos" Height="300" BorderThickness="0" Background="{DynamicResource Surface}" IsEnabled="False"
                ScrollViewer.HorizontalScrollBarVisibility="Disabled" VirtualizingPanel.IsVirtualizing="True">
         <ListBox.ItemContainerStyle>
-          <Style TargetType="ListBoxItem">
+          <Style TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
             <Setter Property="Padding" Value="8,5"/>
             <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
             <Setter Property="Focusable" Value="False"/>
@@ -26,7 +33,7 @@
         <ListBox.ItemTemplate>
           <DataTemplate>
             <DockPanel>
-              <TextBlock DockPanel.Dock="Right" Text="{Binding Length}" Foreground="{StaticResource Muted}" FontSize="12"
+              <TextBlock DockPanel.Dock="Right" Text="{Binding Length}" Foreground="{DynamicResource Muted}" FontSize="12"
                          Margin="10,0,0,0" VerticalAlignment="Center"/>
               <CheckBox IsChecked="{Binding Selected, Mode=TwoWay}" Click="ItemClick">
                 <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Title}"/>
@@ -45,10 +52,7 @@
       <Button x:Name="BrowseButton" DockPanel.Dock="Right" Click="Browse" Margin="8,0,0,0"/>
       <TextBox x:Name="Folder" ToolTip="{Binding RelativeSource={RelativeSource Self}, Path=Text}"/>
     </DockPanel>
-    <TextBlock x:Name="Validation" Foreground="#8C271E" TextWrapping="Wrap"/>
-    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,15,0,0">
-      <Button x:Name="CancelButton" IsCancel="True" Margin="0,0,8,0"/>
-      <Button x:Name="Add" IsDefault="True" IsEnabled="False" Style="{StaticResource Primary}" Click="AddClick"/>
-    </StackPanel>
+    <TextBlock x:Name="Validation" Foreground="{DynamicResource Bad}" TextWrapping="Wrap"/>
   </StackPanel>
+  </DockPanel>
 </Window>

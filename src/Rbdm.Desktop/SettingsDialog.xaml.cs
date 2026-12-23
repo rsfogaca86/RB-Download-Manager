@@ -32,6 +32,7 @@ public partial class SettingsDialog : Window
     }
 
     private static readonly double[] Ratios = [0, 1, 2, -1];
+    private static readonly string[] Themes = [Theme.System, Theme.Light, Theme.Dark];
     private static readonly int[] Uploads = [1, 2, 5, 10, 20, 0];
 
     private void ShowDefault()
@@ -58,6 +59,8 @@ public partial class SettingsDialog : Window
     public SettingsDialog(int speed)
     {
         InitializeComponent();
+        // Cancelar devolve o tema que estava salvo.
+        Closed += (_, _) => Theme.Apply(UserSettings.Current.Theme);
         Concurrent.ItemsSource = Enumerable.Range(1, 8);
         Connections.ItemsSource = Enumerable.Range(1, DownloadRequest.MaxConnections);
         StartHour.ItemsSource = EndHour.ItemsSource = Enumerable.Range(0, 24).Select(h => $"{h:00}:00").ToArray();
@@ -85,6 +88,7 @@ public partial class SettingsDialog : Window
     private void Fill(UserSettings options)
     {
         Locale.SelectedItem = Locale.Items.OfType<ComboBoxItem>().First(i => (string)i.Tag == options.Language);
+        Look.SelectedIndex = Array.IndexOf(Themes, options.Theme);
         Remember.IsChecked = options.RememberWindow;
         Folder.Text = options.Folder.Length == 0 ? BrowserListener.DefaultFolder : options.Folder;
         Notify.IsChecked = options.Notify;
@@ -99,6 +103,12 @@ public partial class SettingsDialog : Window
         Upload.SelectedIndex = options.UploadLimit == 0 ? Uploads.Length - 1 : Math.Max(0, Array.FindLastIndex(Uploads, value => value > 0 && value <= options.UploadLimit));
     }
 
+    /// <summary>O tema escolhido aparece na hora; só fica se a pessoa salvar.</summary>
+    private void PreviewTheme(object sender, SelectionChangedEventArgs e)
+    {
+        if (Look.SelectedIndex >= 0) Theme.Apply(Themes[Look.SelectedIndex]);
+    }
+
     private void Browse(object sender, RoutedEventArgs e)
     {
         var dialog = new OpenFolderDialog { InitialDirectory = Folder.Text };
@@ -107,7 +117,7 @@ public partial class SettingsDialog : Window
 
     private void Reset(object sender, RoutedEventArgs e)
     {
-        Fill(new UserSettings());
+        Fill(UserSettings.Defaults());
         StartWithWindows.IsChecked = false;
         Speed.SelectedIndex = 0;
         Error.Text = "";
@@ -123,7 +133,7 @@ public partial class SettingsDialog : Window
                 folder == BrowserListener.DefaultFolder ? "" : folder, (int)Concurrent.SelectedItem,
                 (int)Connections.SelectedItem, Categorize.IsChecked == true, Notify.IsChecked == true,
                 Schedule.IsChecked == true, StartHour.SelectedIndex, EndHour.SelectedIndex, Remember.IsChecked == true,
-                Ratios[Seed.SelectedIndex], Uploads[Upload.SelectedIndex]).Save();
+                Ratios[Seed.SelectedIndex], Uploads[Upload.SelectedIndex], Themes[Look.SelectedIndex]).Save();
             bool enable = StartWithWindows.IsChecked == true;
             // A moved or updated copy rewrites a stale entry instead of keeping the old path.
             if (StartWithWindows.IsEnabled && (enable ? !current : registered))

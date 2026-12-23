@@ -142,7 +142,7 @@ public partial class TorrentDialog : Window
         {
             var free = new DriveInfo(Path.GetPathRoot(Folder.Text.Trim())!).AvailableFreeSpace;
             Space.Text = string.Format(Ui.T("{0} livres no disco"), TransferRow.Bytes(free));
-            Space.Foreground = free > size ? (System.Windows.Media.Brush)FindResource("Muted") : System.Windows.Media.Brushes.Firebrick;
+            Space.Paint(System.Windows.Controls.TextBlock.ForegroundProperty, free > size ? "Muted" : "Bad");
         }
         catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException) { Space.Text = ""; }
     }

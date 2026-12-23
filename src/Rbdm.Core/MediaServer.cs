@@ -24,18 +24,21 @@ internal sealed class MediaServer : IDisposable
     {
         this.length = length;
         this.read = read;
-        type = Path.GetExtension(name).ToLowerInvariant() switch
-        {
-            ".mp4" or ".m4v" => "video/mp4", ".mkv" => "video/x-matroska", ".webm" => "video/webm", ".avi" => "video/x-msvideo",
-            ".mov" => "video/quicktime", ".mpg" or ".mpeg" => "video/mpeg", ".ts" => "video/mp2t", ".wmv" => "video/x-ms-wmv",
-            ".mp3" => "audio/mpeg", ".m4a" or ".aac" => "audio/mp4", ".flac" => "audio/flac", ".wav" => "audio/wav",
-            ".ogg" or ".opus" => "audio/ogg", _ => "application/octet-stream"
-        };
+        type = TypeOf(name);
         path = "/" + Convert.ToHexString(RandomNumberGenerator.GetBytes(16)) + "/" + Uri.EscapeDataString(name);
         listener.Start();
         Url = $"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}{path}";
         _ = AcceptAsync();
     }
+
+    internal static string TypeOf(string name) => Path.GetExtension(name).ToLowerInvariant() switch
+    {
+        ".mp4" or ".m4v" => "video/mp4", ".mkv" => "video/x-matroska", ".webm" => "video/webm", ".avi" => "video/x-msvideo",
+        ".mov" => "video/quicktime", ".mpg" or ".mpeg" => "video/mpeg", ".ts" => "video/mp2t", ".wmv" => "video/x-ms-wmv",
+        ".mp3" => "audio/mpeg", ".m4a" or ".aac" => "audio/mp4", ".flac" => "audio/flac", ".wav" => "audio/wav",
+        ".ogg" or ".opus" => "audio/ogg", ".png" => "image/png", ".jpg" or ".jpeg" => "image/jpeg", ".gif" => "image/gif",
+        ".webp" => "image/webp", ".pdf" => "application/pdf", ".apk" => "application/vnd.android.package-archive", _ => "application/octet-stream"
+    };
 
     private async Task AcceptAsync()
     {
@@ -53,19 +56,19 @@ internal sealed class MediaServer : IDisposable
             try
             {
                 var stream = client.GetStream();
-                while (await ReadHeadAsync(stream) is { } head && await RespondAsync(stream, head)) { }
+                while (await ReadHeadAsync(stream, stop.Token) is { } head && await RespondAsync(stream, head)) { }
             }
             catch (Exception ex) when (ex is IOException or OperationCanceledException or SocketException or ObjectDisposedException) { }
         }
     }
 
-    private async Task<string[]?> ReadHeadAsync(NetworkStream stream)
+    internal static async Task<string[]?> ReadHeadAsync(NetworkStream stream, CancellationToken token)
     {
         var buffer = new byte[16384];
         var count = 0;
         while (count < buffer.Length)
         {
-            var got = await stream.ReadAsync(buffer.AsMemory(count), stop.Token);
+            var got = await stream.ReadAsync(buffer.AsMemory(count), token);
             if (got == 0) return null;
             count += got;
             if (buffer.AsSpan(0, count).EndsWith("\r\n\r\n"u8))
@@ -84,7 +87,7 @@ internal sealed class MediaServer : IDisposable
         }
         long first = 0, last = length - 1;
         var range = head.FirstOrDefault(line => line.StartsWith("Range:", StringComparison.OrdinalIgnoreCase))?[6..].Trim();
-        if (range is not null && !TryRange(range, out first, out last))
+        if (range is not null && !TryRange(range, length, out first, out last))
         {
             await WriteAsync($"HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{length}\r\nContent-Length: 0\r\n\r\n");
             return true;
@@ -106,7 +109,7 @@ internal sealed class MediaServer : IDisposable
         async Task WriteAsync(string text) => await stream.WriteAsync(Encoding.Latin1.GetBytes(text), stop.Token);
     }
 
-    private bool TryRange(string value, out long first, out long last)
+    internal static bool TryRange(string value, long length, out long first, out long last)
     {
         (first, last) = (0, length - 1);
         if (!value.StartsWith("bytes=", StringComparison.OrdinalIgnoreCase)) return false;

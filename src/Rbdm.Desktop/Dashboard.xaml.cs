@@ -1,4 +1,4 @@
-﻿using System.Collections.ObjectModel;
+using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
@@ -36,7 +36,7 @@ public partial class Dashboard : Window
         if (stateFolder != null)
         {
             preferences = new WindowPreferences(this, stateFolder,
-                () => (SpeedLimit.SelectedItem as ComboBoxItem)?.Tag as string, message => Notice.Text = message);
+                () => (SpeedLimit.SelectedItem as ComboBoxItem)?.Tag as string, message => Problem = message);
             if (preferences.Speed is { } limit &&
                 SpeedLimit.Items.OfType<ComboBoxItem>().FirstOrDefault(item => Equals(item.Tag, limit)) is { } item)
                 SpeedLimit.SelectedItem = item;
@@ -45,8 +45,14 @@ public partial class Dashboard : Window
         VersionLabel.Text = $"{Ui.T("Versão")} {App.CurrentVersion}";
         CheckUpdatesButton.Content = Ui.T("Verificar atualizações");
         TransferList.ItemsSource = visible;
+        // Mostra o menu lateral inteiro quando a tela permite.
+        Height = Math.Min(Height, SystemParameters.WorkArea.Height - 40);
+        ShowTheme();
+        Theme.Changed += ShowTheme;
+        Theme.Changing += FadeTheme;
+        Closed += (_, _) => { Theme.Changed -= ShowTheme; Theme.Changing -= FadeTheme; };
         try { BrowserListener.DownloadsFolder(); }
-        catch (Exception ex) { Notice.Text = ex.Message; }
+        catch (Exception ex) { Problem = ex.Message; }
         ApplyQueueSettings();
         ApplyTorrentSettings();
         scheduleTimer.Tick += (_, _) => ApplyQueueSettings();
@@ -64,6 +70,8 @@ public partial class Dashboard : Window
         InputBindings.Add(new System.Windows.Input.KeyBinding(
             new ActionCommand(() => ShowHelp(this, new RoutedEventArgs())),
             System.Windows.Input.Key.F1, System.Windows.Input.ModifierKeys.None));
+        InputBindings.Add(new System.Windows.Input.KeyBinding(new ActionCommand(HideNow),
+            System.Windows.Input.Key.H, System.Windows.Input.ModifierKeys.Control));
         SetFilter(Navigation.Children[0], new RoutedEventArgs());
         SetCategory(Categories.Children[0], new RoutedEventArgs());
         timer.Start();
@@ -83,6 +91,21 @@ public partial class Dashboard : Window
             Closed += (_, _) => updater.Dispose();
             updater.Start();
         }
+    }
+
+    /// <summary>Mensagem do rodapé: em vermelho quando algo deu errado, neutra quando é só um aviso.</summary>
+    private string Problem { set { Notice.SetResourceReference(TextBlock.ForegroundProperty, "Bad"); Notice.Text = value; } }
+    private void Tell(string message) { Problem = message; Notice.SetResourceReference(TextBlock.ForegroundProperty, "Muted"); }
+
+    private void ShowTheme() => (Theme.IsDark ? ThemeDark : ThemeLight).IsChecked = true;
+
+    /// <summary>Claro ou Escuro no menu lateral. "Igual ao Windows" fica em Configurações.</summary>
+    private void ChooseTheme(object sender, RoutedEventArgs e)
+    {
+        var mode = sender == ThemeDark ? Theme.Dark : Theme.Light;
+        Theme.Apply(mode);
+        try { (UserSettings.Current with { Theme = mode }).Save(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { Problem = ex.Message; }
     }
 
     private readonly Updater? updater;
@@ -141,9 +164,9 @@ public partial class Dashboard : Window
         }
         if (updateCancel != null) { updateCancel.Cancel(); return; }
         var active = queue.Snapshot().Count(t => t.State is TransferState.Running or TransferState.Pausing);
-        if (active > 0 && MessageBox.Show(this,
+        if (active > 0 && !MessageDialog.Show(this,
                 Ui.T("Os downloads em andamento serão pausados e poderão ser retomados após a atualização. Continuar?"),
-                "RB Download Manager", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK)
+                Ui.T("Atualizar agora"), Ui.T("Cancelar")))
             return;
         updateCancel = new CancellationTokenSource();
         UpdateButton.Content = Ui.T("Cancelar");
@@ -200,9 +223,13 @@ public partial class Dashboard : Window
         {
             var done = rows.Values.Where(row => row.Entry is { State: TransferState.Completed, Output: not null })
                 .Select(row => (Row: row, Path: row.Entry.Output!)).ToArray();
-            var gone = await Task.Run(() => done.Where(item => TransferRow.FileGone(item.Path)).Select(item => item.Row).ToHashSet());
-            foreach (var (row, path) in done)
-                if (row.Entry.Output == path) row.Missing = gone.Contains(row);
+            var found = await Task.Run(() => done.Select(item => (item.Row, item.Path, Gone: TransferRow.FileGone(item.Path), Kind: item.Row.Playable ?? MediaFiles.Of(item.Path))).ToArray());
+            foreach (var (row, path, gone, kind) in found)
+                if (row.Entry.Output == path)
+                {
+                    row.Missing = gone;
+                    if (!gone) row.Playable = kind;
+                }
         }
         finally
         {
@@ -211,9 +238,16 @@ public partial class Dashboard : Window
         }
     }
 
+    private bool anyHidden;
+
     private void Refresh()
     {
-        var snapshot = queue.Snapshot().Where(item => !item.Pending).ToArray();
+        var all = queue.Snapshot().Where(item => !item.Pending).ToArray();
+        // Oculto não aparece em nada: lista, busca, contagens, velocidade nem resumo.
+        var snapshot = all.Where(item => !item.Hidden).ToArray();
+        anyHidden = snapshot.Length < all.Length;
+        HideAll.Content = Ui.T(anyHidden ? "Mostrar todos" : "Ocultar todos");
+        HideAll.IsEnabled = all.Length > 0;
         var ids = snapshot.Select(entry => entry.Id).ToHashSet();
         foreach (var id in rows.Keys.Where(id => !ids.Contains(id)).ToArray())
             rows.Remove(id);
@@ -228,6 +262,7 @@ public partial class Dashboard : Window
         }
         if (!checkingFiles && (filesChecked == default || clock.Elapsed - filesChecked > TimeSpan.FromSeconds(2)))
             _ = MarkMissingAsync();
+        TextSearch.SetText(Navigation.Children[0], snapshot.Count().ToString());
         SetMetric(ActiveMetric, Ui.T("Em andamento"), snapshot.Count(entry => IsTransferring(entry.State)));
         SetMetric(DoneMetric, Ui.T("Concluídos"), snapshot.Count(entry => entry.State == TransferState.Completed));
         SetMetric(PausedMetric, Ui.T("Pausados"), snapshot.Count(entry => entry.State == TransferState.Paused));
@@ -235,7 +270,13 @@ public partial class Dashboard : Window
         PauseGroup.IsEnabled = snapshot.Any(entry => entry.State is TransferState.Queued or TransferState.Running);
         ResumeGroup.IsEnabled = snapshot.Any(entry => entry.State == TransferState.Paused);
         ClearAll.IsEnabled = snapshot.Any(entry => !entry.Pending);
-        SpeedMetric.Text = TransferRow.Bytes(rows.Values.Sum(row => row.BytesPerSecond)) + "/s";
+        var speed = rows.Values.Sum(row => row.BytesPerSecond);
+        SpeedMetric.Text = TransferRow.Bytes(speed) + "/s";
+        var running = snapshot.Where(entry => entry.State == TransferState.Running).ToArray();
+        var left = running.Sum(entry => Math.Max(0, (entry.Total ?? 0) - entry.Received));
+        Summary.Text = running.Length == 0 ? Ui.T("Nada em andamento") : speed < 1 || left == 0 || running.Any(entry => entry.Total is null)
+            ? string.Format(Ui.T("{0} em andamento"), running.Length)
+            : string.Format(Ui.T("{0} em andamento, restam {1}"), running.Length, TransferRow.Duration(left / speed));
 
         var search = Search.Text.Trim();
         // Ordem de chegada: o download mais novo fica sempre embaixo.
@@ -256,16 +297,24 @@ public partial class Dashboard : Window
         }
         // Chegou download novo no fim da lista: rola até ele.
         if (before.Count > 0 && target.Length > 0 && !before.Contains(target[^1]))
+        {
             TransferList.ScrollIntoView(target[^1]);
+            Dispatcher.InvokeAsync(() =>
+            {
+                if (IsVisible && TransferList.ItemContainerGenerator.ContainerFromItem(target[^1]) is UIElement line) Motion.Arrive(line, 16, 320);
+            }, DispatcherPriority.Loaded);
+        }
+        MoveLogo(running.Length > 0 && speed > 0);
 
         Empty.Visibility = target.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         EmptyTitle.Text = rows.Count == 0 ? Ui.T("Nenhum download na fila") : Ui.T("Nenhuma transferência nesta seleção");
-        EmptyNote.Text = rows.Count == 0 ? Ui.T("Adicione um link para iniciar uma transferência.") : "";
+        EmptyNote.Text = rows.Count == 0 ? Ui.T("Adicione um link, solte um arquivo .torrent aqui ou baixe pelo navegador.") : "";
+        EmptyAction.Visibility = rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         CountLabel.Text = target.Length == 1 ? Ui.T("1 item") : $"{target.Length} {Ui.T("itens")}";
         if (queue.StorageError is { } problem)
-            Notice.Text = "Falha de armazenamento. " + problem;
+            Problem = "Falha de armazenamento. " + problem;
         if (listener.IsFaulted && !closing)
-            Notice.Text = "A integração com o navegador não pôde ser iniciada. " + listener.Exception!.GetBaseException().Message;
+            Problem = "A integração com o navegador não pôde ser iniciada. " + listener.Exception!.GetBaseException().Message;
         if (clock.Elapsed.TotalSeconds - lastPoint >= 0.55)
         {
             lastPoint = clock.Elapsed.TotalSeconds;
@@ -274,7 +323,35 @@ public partial class Dashboard : Window
             var peak = Math.Max(1, history.Max());
             Trend.Visibility = history.Any(rate => rate > 0) ? Visibility.Visible : Visibility.Hidden;
             Trend.Points = new PointCollection(history.Select((rate, i) => new Point(i * 3, 32 - 30 * rate / peak)));
+            TrendArea.Points = [.. Trend.Points, new Point(150, 36), new Point(0, 36)];
         }
+    }
+
+    private bool logoMoving;
+
+    /// <summary>Enquanto algo baixa, a seta do logo desce e volta, devagar.</summary>
+    private void MoveLogo(bool on)
+    {
+        on = on && IsVisible && WindowState != WindowState.Minimized && Motion.On;
+        if (on == logoMoving) return;
+        logoMoving = on;
+        var fall = new System.Windows.Media.Animation.DoubleAnimation(0, 3.5, TimeSpan.FromMilliseconds(900)) { AutoReverse = true, RepeatBehavior = System.Windows.Media.Animation.RepeatBehavior.Forever,
+            EasingFunction = new System.Windows.Media.Animation.SineEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseInOut } };
+        System.Windows.Media.Animation.Timeline.SetDesiredFrameRate(fall, 20);
+        LogoArrow.RenderTransform.BeginAnimation(TranslateTransform.YProperty, on ? fall : new System.Windows.Media.Animation.DoubleAnimation(0, TimeSpan.FromMilliseconds(250)));
+    }
+
+    /// <summary>Troca de tema sem corte seco: um retrato da janela no tema anterior se desfaz sobre o novo.</summary>
+    private void FadeTheme()
+    {
+        if (!IsVisible || !Motion.On || Whole.ActualWidth < 1 || WindowState == WindowState.Minimized) return;
+        var dpi = VisualTreeHelper.GetDpi(this);
+        var picture = new System.Windows.Media.Imaging.RenderTargetBitmap((int)Math.Ceiling(Whole.ActualWidth * dpi.DpiScaleX), (int)Math.Ceiling(Whole.ActualHeight * dpi.DpiScaleY), dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
+        picture.Render((Visual)Whole.Parent);
+        (Fading.Source, Fading.Visibility) = (picture, Visibility.Visible);
+        var fade = new System.Windows.Media.Animation.DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(260));
+        fade.Completed += (_, _) => (Fading.Visibility, Fading.Source) = (Visibility.Collapsed, null);
+        Fading.BeginAnimation(OpacityProperty, fade);
     }
 
     private static bool IsTransferring(TransferState state) =>
@@ -296,11 +373,18 @@ public partial class Dashboard : Window
 
         foreach (Button button in Navigation.Children)
         {
-            button.FontWeight = button == selected ? FontWeights.SemiBold : FontWeights.Normal;
-            button.Background = button == selected ? (Brush)FindResource("Mint") : Brushes.Transparent;
-            button.Foreground = (Brush)FindResource(button == selected ? "Accent" : "Ink");
+            Mark(button, button == selected);
         }
         Refresh();
+    }
+
+    private static void Mark(Button button, bool selected)
+    {
+        button.FontWeight = selected ? FontWeights.SemiBold : FontWeights.Normal;
+        if (selected) button.SetResourceReference(BackgroundProperty, "RailSelected");
+        else button.Background = Brushes.Transparent;
+        button.SetResourceReference(ForegroundProperty, selected ? "RailStrong" : "RailInk");
+        System.Windows.Automation.AutomationProperties.SetItemStatus(button, selected ? Ui.T("Selecionado") : "");
     }
 
     private static string CategoryOf(string name) => Path.GetExtension(name).ToLowerInvariant() switch
@@ -322,9 +406,7 @@ public partial class Dashboard : Window
         category = (string)selected.Tag;
         foreach (Button button in Categories.Children)
         {
-            button.FontWeight = button == selected ? FontWeights.SemiBold : FontWeights.Normal;
-            button.Background = button == selected ? (Brush)FindResource("Mint") : Brushes.Transparent;
-            button.Foreground = (Brush)FindResource(button == selected ? "Accent" : "Ink");
+            Mark(button, button == selected);
         }
         Refresh();
     }
@@ -332,19 +414,30 @@ public partial class Dashboard : Window
     private void PauseGroupClick(object sender, RoutedEventArgs e) => RunAction(queue.PauseAll);
     private void ResumeGroupClick(object sender, RoutedEventArgs e) => RunAction(queue.ResumeAll);
 
+    /// <summary>Oculta tudo ou, se algo já estiver oculto, traz tudo de volta.</summary>
+    private void HideAllClick(object sender, RoutedEventArgs e)
+    {
+        var show = anyHidden;
+        RunAction(() => queue.SetHidden(!show));
+        if (!show && anyHidden) Tell(Ui.T("Lista oculta. Os downloads continuam e os arquivos não mudam."));
+    }
+
+    /// <summary>Ctrl+H: some com o que estiver na tela, mesmo que já haja itens ocultos.</summary>
+    private void HideNow() => RunAction(() => queue.SetHidden(true));
+
     private async void ClearAllClick(object sender, RoutedEventArgs e)
     {
-        var items = queue.Snapshot().Where(item => !item.Pending).ToArray();
+        var items = queue.Snapshot().Where(item => !item.Pending && !item.Hidden).ToArray();
         if (items.Length == 0) return;
         if (new ClearDialog(items) { Owner = this }.ShowDialog() != true) return;
         ClearAll.IsEnabled = false;
         try
         {
             await queue.ClearAsync();
-            Notice.Text = "";
+            Problem = "";
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
-        { Notice.Text = ex.Message; }
+        { Problem = ex.Message; }
         finally { Refresh(); }
     }
 
@@ -409,9 +502,9 @@ public partial class Dashboard : Window
             }
             else id = await queue.AddAsync(request);
             SelectDownload(id);
-            Notice.Text = "";
+            Problem = "";
         }
-        catch (Exception ex) { Notice.Text = ex.Message; }
+        catch (Exception ex) { Problem = ex.Message; }
     }
 
     private void PrimaryAction(object sender, RoutedEventArgs e) => Act(sender, entry =>
@@ -439,10 +532,10 @@ public partial class Dashboard : Window
         try
         {
             // Enquanto compartilha, o motor mantém os arquivos abertos.
-            if (row.Entry.Seeding) await queue.StopSeedingAsync(row.Entry.Id);
+            if (row.Entry.Seeding) await queue.SetSeedingAsync(row.Entry.Id, false);
             RunAction(() => queue.Remove(row.Entry.Id, dialog.DeleteFile ? Recycle : null));
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException) { Notice.Text = ex.Message; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException) { Problem = ex.Message; }
     }
 
     private async void CopyMagnet(object sender, RoutedEventArgs e)
@@ -451,36 +544,233 @@ public partial class Dashboard : Window
         try
         {
             Clipboard.SetDataObject(queue.ShareLink(row.Entry.Id), true);
-            Notice.Text = "";
+            Problem = "";
             row.Copied = true;
             await Task.Delay(1800);
             row.Copied = false;
         }
-        catch (InvalidOperationException ex) { Notice.Text = Ui.T(ex.Message); }
-        catch (System.Runtime.InteropServices.ExternalException) { Notice.Text = Ui.T("Outro programa está usando a área de transferência. Tente de novo."); }
+        catch (InvalidOperationException ex) { Problem = Ui.T(ex.Message); }
+        catch (System.Runtime.InteropServices.ExternalException) { Problem = Ui.T("Outro programa está usando a área de transferência. Tente de novo."); }
     }
 
     private async void WatchTorrent(object sender, RoutedEventArgs e)
     {
         if (sender is not Button { DataContext: TransferRow row } button) return;
         button.IsEnabled = false;
+        await PlayAsync(row);
+        button.IsEnabled = true;
+    }
+
+    private async Task WatchAsync(TransferRow row)
+    {
         try
         {
             var url = await Task.Run(() => queue.WatchAsync(row.Entry.Id, listenerStop.Token));
-            MediaPlayer.Open(url);
-            Notice.Text = "";
+            Player().Open([new PlayItem(row.Title, url, MediaKind.Video, row.Entry.Hidden)], 0);
+            Problem = "";
         }
         catch (OperationCanceledException) { }
-        catch (Exception ex) when (ex is IOException or InvalidOperationException or Win32Exception) { Notice.Text = Ui.T(ex.Message); }
-        finally { button.IsEnabled = true; }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or Win32Exception) { Problem = Ui.T(ex.Message); }
     }
 
-    private async void StopSeeding(object sender, RoutedEventArgs e)
+    private PlayerWindow? player;
+
+    private PlayerWindow Player()
     {
-        if (sender is not FrameworkElement { DataContext: TransferRow row }) return;
-        try { await queue.StopSeedingAsync(row.Entry.Id); }
-        catch (Exception ex) when (ex is IOException or InvalidOperationException) { Notice.Text = ex.Message; }
+        if (player is not null) return player;
+        player = new PlayerWindow { SendToPhone = item => ShowPhone(item.Location), OpenLive = MediaPlayer.Open };
+        player.Closed += (_, _) => player = null;
+        return player;
+    }
+
+    /// <summary>Reproduz direto da lista. Anterior e Próximo seguem a pasta do torrent ou os outros itens do mesmo tipo à mostra.</summary>
+    private async Task PlayAsync(TransferRow row)
+    {
+        if (row.Entry.State != TransferState.Completed)
+        {
+            await WatchAsync(row);
+            return;
+        }
+        var path = row.Entry.Output!;
+        var kind = row.Playable;
+        var others = visible.Where(other => other.CanPlay && other.Playable == kind && other.Entry.State == TransferState.Completed).Select(other => (other.Entry.Output!, other.Entry.Hidden)).ToArray();
+        try
+        {
+            var (items, start) = await Task.Run(() =>
+            {
+                var own = MediaFiles.In(path, row.Entry.Hidden);
+                if (own.Count == 0) throw new IOException("O arquivo foi movido ou removido.");
+                if (Directory.Exists(path)) return (own, 0);
+                var all = others.Where(other => File.Exists(other.Item1)).SelectMany(other => MediaFiles.In(other.Item1, other.Hidden)).ToList();
+                return all.FindIndex(item => item.Location == path) is >= 0 and var at ? (all, at) : (own, 0);
+            });
+            Player().Open(items, start);
+            Problem = "";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Problem = Ui.T(ex.Message); }
+    }
+
+    private async void PlayFromCard(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        if (e.ChangedButton == System.Windows.Input.MouseButton.Left && (sender as FrameworkElement)?.DataContext is TransferRow { CanPlay: true } row && !OnControl(e.OriginalSource)) await PlayAsync(row);
+    }
+
+    private async void PlayFromKeyboard(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (e.Key != System.Windows.Input.Key.Enter || e.OriginalSource is not ListBoxItem { DataContext: TransferRow { CanPlay: true } row }) return;
+        e.Handled = true;
+        await PlayAsync(row);
+    }
+
+    /// <summary>Duplo clique em um botão da linha é só um clique apressado nele.</summary>
+    private static bool OnControl(object source)
+    {
+        for (var part = source as DependencyObject; part is Visual and not ListBoxItem; part = VisualTreeHelper.GetParent(part))
+            if (part is System.Windows.Controls.Primitives.ButtonBase or ListBox) return true;
+        return false;
+    }
+
+    /// <summary>QR Code para baixar no celular, pela rede local.</summary>
+    private void ShowPhone(string path)
+    {
+        try
+        {
+            if (!Path.Exists(path)) throw new IOException("O arquivo foi movido ou removido.");
+            if (PhoneShare.LocalAddress() is not { } address) throw new IOException("Conecte este computador à rede de casa ou do trabalho para enviar ao celular.");
+            var dialog = new PhoneDialog(path, address);
+            if (IsVisible) dialog.Owner = this;
+            else dialog.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            dialog.Show();
+            Problem = "";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Net.Sockets.SocketException) { Problem = Ui.T(ex.Message); }
+    }
+
+    private async void ToggleShare(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: TransferRow row } control) return;
+        control.IsEnabled = false;
+        await ShareAsync(row);
+        control.IsEnabled = true;
+    }
+
+    private async Task ShareAsync(TransferRow row)
+    {
+        try
+        {
+            await queue.SetSeedingAsync(row.Entry.Id, !row.Entry.Seeding);
+            Problem = "";
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException) { Problem = Ui.T(ex.Message); }
         Refresh();
+        // Se não deu certo, a chave volta para a posição real.
+        row.Update(row.Entry, clock.Elapsed.TotalSeconds);
+    }
+
+    private async void FindPeers(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: TransferRow row }) await FindPeersAsync(row);
+    }
+
+    private async Task FindPeersAsync(TransferRow row)
+    {
+        Tell(Ui.T("Procurando mais fontes…"));
+        try
+        {
+            var search = await queue.FindPeersAsync(row.Entry.Id, listenerStop.Token);
+            Tell(string.Format(Ui.T(search.Found switch
+            {
+                0 => "Nenhuma fonte nova por enquanto. O RBDM continua procurando sozinho.",
+                1 => "1 fonte nova encontrada. Conexões agora: {1}.",
+                _ => "{0} fontes novas encontradas. {1} conexões agora."
+            }), search.Found, search.Connected));
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException) { Problem = Ui.T(ex.Message); }
+    }
+
+    // Ícones do menu, desenhados na mesma grade de 16 pontos dos demais.
+    private const string PauseIcon = "M5,3 V13 M11,3 V13", PlayIcon = "M5,3 L12.5,8 5,13 Z", FolderIcon = "M2,4 H6.5 L8,6 H14 V13 H2 Z",
+        SearchIcon = "M11,6.5 A4.5,4.5 0 1 1 2,6.5 A4.5,4.5 0 1 1 11,6.5 M9.8,9.8 L14,14 M6.5,4.5 V8.5 M4.5,6.5 H8.5",
+        ShareIcon = "M8,10 V2 M5,5 L8,2 11,5 M3,9 V13.5 H13 V9", LinkIcon = "M6.5,9.5 L9.5,6.5 M7,5 L9,3 A2.8,2.8 0 0 1 13,7 L11,9 M9,11 L7,13 A2.8,2.8 0 0 1 3,9 L5,7",
+        CloseIcon = "M4,4 L12,12 M12,4 L4,12", PhoneIcon = "M4.5,1.5 H11.5 V14.5 H4.5 Z M7.3,12.3 H8.7", HideIcon = "M2,8 C4,4.8 6,3.6 8,3.6 C10,3.6 12,4.8 14,8 C12,11.2 10,12.4 8,12.4 C6,12.4 4,11.2 2,8 M3,13.5 L13,2.5", TrashIcon = "M3,4.5 H13 M6,4.5 V3 H10 V4.5 M4.2,4.5 L5,13.5 H11 L11.8,4.5";
+
+    /// <summary>Menu do botão direito, da tecla de menu e do botão de mais opções. Ocultar só existe no clique direito.</summary>
+    internal ContextMenu MenuFor(TransferRow row, bool rightClick = false)
+    {
+        var menu = new ContextMenu { DataContext = row };
+        void Add(string text, string icon, Action act, bool enabled = true)
+        {
+            var item = new MenuItem { Header = Ui.T(text), Tag = Geometry.Parse(icon), IsEnabled = enabled };
+            item.Click += (_, _) => act();
+            menu.Items.Add(item);
+        }
+        var proxy = new FrameworkElement { DataContext = row };
+        var none = new RoutedEventArgs();
+        var done = row.Entry.State == TransferState.Completed;
+        if (done && row.CanPlay) Add(row.PlayLabel, PlayIcon, () => _ = PlayAsync(row));
+        menu.Items.Add(new MenuItem { Header = row.ActionText, IsEnabled = row.CanAct, Tag = Geometry.Parse(row.Entry.State switch
+            { TransferState.Completed => FolderIcon, TransferState.Running or TransferState.Queued or TransferState.Pausing => PauseIcon, _ => PlayIcon }) });
+        ((MenuItem)menu.Items[^1]!).Click += (_, _) => PrimaryAction(proxy, none);
+        if (done && !row.Missing) Add("Enviar para o celular…", PhoneIcon, () => ShowPhone(row.Entry.Output!));
+        if (row.IsTorrent)
+        {
+            if (!done && row.CanPlay) Add("Assistir", PlayIcon, () => _ = WatchAsync(row));
+            menu.Items.Add(new Separator());
+            Add(row.Searching ? "Procurando mais fontes…" : "Procurar mais fontes", SearchIcon, () => _ = FindPeersAsync(row), row.CanSearch && !row.Searching);
+            if (row.ShareVisibility == Visibility.Visible)
+                Add(row.Sharing ? "Desligar compartilhamento" : "Ligar compartilhamento", ShareIcon, () => _ = ShareAsync(row));
+            Add("Copiar link magnet", LinkIcon, () => CopyMagnet(proxy, none));
+        }
+        else
+        {
+            menu.Items.Add(new Separator());
+            Add("Copiar link do download", LinkIcon, () =>
+            {
+                try { Clipboard.SetDataObject(row.Entry.Request.Url, true); Tell(Ui.T("Link copiado.")); }
+                catch (System.Runtime.InteropServices.ExternalException) { Problem = Ui.T("Outro programa está usando a área de transferência. Tente de novo."); }
+            });
+        }
+        menu.Items.Add(new Separator());
+        if (rightClick) Add("Ocultar da lista", HideIcon, () =>
+        {
+            RunAction(() => queue.SetHidden(true, row.Entry.Id));
+            if (anyHidden) Tell(Ui.T("Item oculto. Para ver de novo, clique em Mostrar todos."));
+        });
+        if (row.Unfinished) Add("Cancelar download…", CloseIcon, () => CancelTransfer(proxy, none), row.CanAct);
+        else Add("Remover da lista…", TrashIcon, () => Remove(proxy, none));
+        ((MenuItem)menu.Items[^1]!).SetResourceReference(ForegroundProperty, "Bad");
+        return menu;
+    }
+
+    private void OpenRowMenu(object sender, ContextMenuEventArgs e)
+    {
+        // Pelo teclado, o evento vem da linha em foco; pelo mouse, do que está embaixo do cursor.
+        if (e.OriginalSource is not DependencyObject source || ItemsControl.ContainerFromElement(TransferList, source) is not ListBoxItem { DataContext: TransferRow row } line) return;
+        e.Handled = true;
+        var menu = MenuFor(row, rightClick: true);
+        if (e.CursorLeft < 0) (menu.PlacementTarget, menu.Placement) = (line, System.Windows.Controls.Primitives.PlacementMode.Center);
+        menu.IsOpen = true;
+    }
+
+    private void MoreOptions(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { DataContext: TransferRow row } button) return;
+        var menu = MenuFor(row);
+        (menu.PlacementTarget, menu.Placement) = (button, System.Windows.Controls.Primitives.PlacementMode.Bottom);
+        menu.IsOpen = true;
+    }
+
+    /// <summary>A lista de conexões rola por dentro; ao chegar na ponta, a roda do mouse volta a rolar os downloads.</summary>
+    private void PassWheel(object sender, System.Windows.Input.MouseWheelEventArgs e)
+    {
+        if (sender is not ListBox list || VisualTreeHelper.GetChildrenCount(list) == 0) return;
+        DependencyObject part = list;
+        while (part is not ScrollViewer) { if (VisualTreeHelper.GetChildrenCount(part) == 0) return; part = VisualTreeHelper.GetChild(part, 0); }
+        var scroll = (ScrollViewer)part;
+        if (e.Delta > 0 ? scroll.VerticalOffset > 0 : scroll.VerticalOffset < scroll.ScrollableHeight) return;
+        e.Handled = true;
+        ((UIElement)list.Parent).RaiseEvent(new System.Windows.Input.MouseWheelEventArgs(e.MouseDevice, e.Timestamp, e.Delta) { RoutedEvent = MouseWheelEvent });
     }
 
     private void DragOverWindow(object sender, DragEventArgs e)
@@ -500,7 +790,7 @@ public partial class Dashboard : Window
                 if (TorrentLinks.IsTorrentUrl(item)) OpenTorrent(TorrentSource.FromLink(item), front: false);
                 else if (TorrentHandler.FromArgument(item) is { } torrent) OpenTorrent(torrent, front: false);
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Notice.Text = ex.Message; }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Problem = ex.Message; }
         var links = items.Where(item => item.StartsWith("http", StringComparison.OrdinalIgnoreCase) && !TorrentLinks.IsTorrentUrl(item)).ToArray();
         if (links.Length > 0) await AddDownloadAsync(string.Join(Environment.NewLine, links));
     }
@@ -522,10 +812,10 @@ public partial class Dashboard : Window
         try
         {
             var canceled = await queue.CancelAsync(row.Entry.Id);
-            Notice.Text = canceled ? "" : Ui.T("O download terminou antes de ser cancelado.");
+            Problem = canceled ? "" : Ui.T("O download terminou antes de ser cancelado.");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
-        { Notice.Text = ex.Message; }
+        { Problem = ex.Message; }
         Refresh();
     }
 
@@ -554,8 +844,8 @@ public partial class Dashboard : Window
 
     private void RunAction(Action action)
     {
-        try { action(); Notice.Text = ""; Refresh(); }
-        catch (Exception ex) { Notice.Text = ex.Message; }
+        try { action(); Problem = ""; Refresh(); }
+        catch (Exception ex) { Problem = ex.Message; }
     }
 
     private void ApplyQueueSettings()
@@ -568,7 +858,7 @@ public partial class Dashboard : Window
     {
         var options = UserSettings.Current;
         try { queue.ConfigureTorrents(options.SeedRatio, options.UploadLimit * 1024L * 1024); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Notice.Text = ex.Message; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Problem = ex.Message; }
     }
 
     private void NotifyCompletion(string name)
@@ -657,7 +947,7 @@ public partial class Dashboard : Window
 
     internal void CreateTrayIcon()
     {
-        var menu = new Forms.ContextMenuStrip();
+        var menu = new TrayMenu();
         menu.Items.Add(Ui.T("Abrir"), null, (_, _) => RestoreWindow());
         menu.Items.Add(Ui.T("Verificar atualizações"), null, async (_, _) =>
         {
@@ -721,7 +1011,7 @@ public partial class Dashboard : Window
         if (closing) return;
         var dialog = new PlaylistDialog(queue, list, ids =>
         {
-            Notice.Text = "";
+            Problem = "";
             if (ids.Length > 0 && IsVisible && !closing) SelectDownload(ids[0]);
         }, fromBrowser);
         if (IsVisible) dialog.Owner = this;
@@ -735,7 +1025,7 @@ public partial class Dashboard : Window
         if (closing) return;
         var dialog = new TorrentDialog(queue, source, id =>
         {
-            Notice.Text = "";
+            Problem = "";
             if (IsVisible && !closing) SelectDownload(id);
         }, front);
         if (IsVisible) dialog.Owner = this;
@@ -783,7 +1073,9 @@ public partial class Dashboard : Window
         if (tray?.ContextMenuStrip is { } menu) menu.Enabled = false;
         timer.Stop();
         IsEnabled = false;
-        Notice.Text = "Salvando a fila e pausando as transferências…";
+        Problem = "Salvando a fila e pausando as transferências…";
+        foreach (var phone in Application.Current.Windows.OfType<PhoneDialog>().ToArray()) phone.Close();
+        if (player is not null) await player.FinishAsync();
         await listenerStop.CancelAsync();
         try { await listener; }
         catch (Exception) { }

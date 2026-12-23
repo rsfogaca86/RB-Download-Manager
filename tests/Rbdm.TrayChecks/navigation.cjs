@@ -26,6 +26,8 @@ const path = require("path");
         history.pushState({}, "", url);
         document.dispatchEvent(new Event("yt-navigate-finish"));
       },route);
+      // Na aba de trás o navegador quase para as animações, e o painel demoraria a assentar.
+      await p.bringToFront();
       await p.locator("#rbdm-video #trigger").click();
       await p.waitForTimeout(250);
       console.log(route,await p.locator("#rbdm-video #choices").innerText());

@@ -64,10 +64,19 @@ Com Edge e `playwright-core` disponíveis, rode `node tests/Rbdm.TrayChecks/medi
 - **Dados:** ficam em `.rbdm-{id}/data` e vão para o destino no final. Nomes do torrent passam por validação para nunca sair da pasta. Os arquivos recebem a marca de origem da internet do Windows.
 - **Assistir:** `MediaServer` serve o arquivo só em `127.0.0.1`, com endereço aleatório, e pede primeiro as partes que o player lê. Trocar a ordem das partes exige parar e retomar o torrent, o que `WatchAsync` faz sozinho.
 - **Compartilhar:** `SeedRatio` (padrão 1; 0 desliga; -1 sem fim) e `UploadLimit` (padrão 2 MB/s). Seleção parcial não é compartilhada depois de concluir.
+- **Conexões:** a tabela do item mostra cada pessoa conectada. **Procurar mais fontes** consulta rastreadores, DHT e troca de pares na hora.
 - **Privados:** o link com a chave do site nunca aparece na lista, em Copiar magnet ou nas mensagens.
 - **Windows:** `TorrentHandler` registra o RBDM para `magnet:` e `.torrent` em `HKCU` sem tomar o lugar de outro programa. **Usar o RBDM**, nas configurações, assume. A desinstalação remove só o que é do RBDM.
 
 Testes: `Rbdm.Checks --torrent` (enxame local, sem internet), `node tests/Rbdm.TrayChecks/torrents.cjs` (navegador) e `Rbdm.TrayChecks` (janela, lista, ajustes e registro numa chave descartável).
+
+## Player, celular e itens ocultos
+
+- **Player:** `PlayerWindow` e `PlayerEngine` usam LibVLCSharp com o LibVLC de `libvlc/` (só módulos de leitura; `PlayerSkip`, no csproj, retira codificadores e módulos GPL). Imagens abrem pelo Windows e, se ele não souber (WebP, AVIF, HEIC), pelo FFmpeg do RBDM. A posição de cada mídia fica em `player.json`, com o caminho em hash.
+- **Celular:** `PhoneShare` abre uma porta no endereço da rede local só enquanto a janela está aberta, com caminho aleatório de 128 bits, e entrega um único arquivo, com retomada.
+- **Ocultos:** `Transfer.Hidden`. Itens ocultos ficam fora de lista, busca, contagens, avisos, Limpar todos e Pausar todos.
+- **Idioma inicial:** o instalador detecta o do Windows e grava a escolha em `%LOCALAPPDATA%\RBDM\idioma.txt`. Sem `settings.json`, o app usa esse arquivo ou o idioma do Windows; fora de português e espanhol, inglês.
+- **Guia:** `docs/LEIA-ME.html` e `docs/guia/`. As telas vêm de `RBDM_RENDER_LOOK` no `Rbdm.TrayChecks`; `RBDM_MEDIA` aponta uma pasta de amostras para testar formatos.
 
 ## HLS e DASH
 

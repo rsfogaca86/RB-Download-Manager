@@ -18,6 +18,7 @@ public partial class RemoveDialog : Window
             if (transfer.Received > 0)
                 Target.Text += "\n" + string.Format(Ui.T("{0} já baixados serão descartados."), TransferRow.Bytes(transfer.Received));
             Keep.Content = Ui.T("Cancelar download");
+            Keep.Style = (Style)FindResource("Danger");
             Back.Content = Ui.T("Voltar");
             Delete.Visibility = Visibility.Collapsed;
             // Enter não descarta o que já foi baixado.
@@ -29,7 +30,10 @@ public partial class RemoveDialog : Window
 
         Delete.Visibility = Visibility.Collapsed;
         if (transfer.State != TransferState.Completed && Directory.Exists(transfer.WorkDirectory))
+        {
             Keep.Content = Ui.T("Remover da fila e descartar partes incompletas");
+            Keep.Style = (Style)FindResource("Danger");
+        }
     }
 
     private void RemoveOnly(object sender, RoutedEventArgs e) => DialogResult = true;

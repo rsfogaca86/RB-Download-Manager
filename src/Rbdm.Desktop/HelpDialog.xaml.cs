@@ -18,13 +18,13 @@ public partial class HelpDialog : Window
         ("Conexões e velocidade",
             "O RBDM divide cada arquivo entre as conexões escolhidas em Configurações, de 1 a 32. Se o servidor aceitar menos, o download continua com as que funcionam e um aviso amarelo mostra quantas estão em uso e o motivo."),
         ("YouTube",
-            "Clique na seta verde sobre o vídeo, escolha o idioma do áudio e a resolução. Para baixar uma playlist, abra um vídeo dela e use Baixar a playlist inteira."),
+            "Clique no botão do RBDM sobre o vídeo, escolha o idioma do áudio e a resolução. Para baixar uma playlist, abra um vídeo dela e use Baixar a playlist inteira."),
         ("YouTube Premium e pedido de confirmação",
             "As resoluções e os idiomas aparecem sem conta. Para ver também os formatos Premium da sua assinatura, clique em Conectar conta do YouTube na lista. Se o YouTube pedir confirmação para baixar, use o mesmo botão."),
         ("Vídeos de outros sites",
-            "A detecção já vem ativada. Reproduza o vídeo e a seta verde aparece no player. Para desligar ou religar, use o botão em Vídeos desta aba, no ícone do RBDM no navegador."),
+            "A detecção já vem ativada. Reproduza o vídeo e o botão do RBDM aparece no player. Para desligar ou religar, use o botão em Vídeos desta aba, no ícone do RBDM no navegador."),
         ("Torrents",
-            "Clique em um link magnet ou .torrent no navegador, abra o arquivo .torrent, arraste-o para a janela ou cole o link com Ctrl + N. Escolha os arquivos e a pasta; por padrão, vai para Torrents. Assistir abre o vídeo no player antes de o download acabar, e Copiar magnet gera o link para compartilhar. Na primeira vez, o Windows pode perguntar se o RBDM pode usar a rede: permitir aumenta a velocidade. Em Configurações você decide quanto compartilhar depois de concluir."),
+            "Clique em um link magnet ou .torrent no navegador, abra o arquivo .torrent, arraste-o para a janela ou cole o link com Ctrl + N. Escolha os arquivos e a pasta; por padrão, vai para Torrents. Assistir abre o vídeo no player antes de o download acabar, e Copiar magnet gera o link para compartilhar. Na primeira vez, o Windows pode perguntar se o RBDM pode usar a rede: permitir aumenta a velocidade. Depois de concluir, a chave Compartilhando de cada torrent liga e desliga o envio para outras pessoas. Clique com o botão direito no item para procurar mais fontes."),
         ("Janelas anônimas e privativas",
             "Abra Navegadores e clique em Liberar no navegador que você usa. Ele abre a página com a opção, que só você pode ligar, uma única vez. Os downloads feitos nessas janelas continuam aparecendo na lista do RBDM."),
         ("Colar links",
@@ -42,13 +42,13 @@ public partial class HelpDialog : Window
         {
             Topics.Children.Add(new TextBlock
             {
-                Text = Ui.T(title), FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap,
-                Foreground = (Brush)FindResource("Ink"), Margin = new Thickness(0, Topics.Children.Count == 0 ? 4 : 18, 0, 4)
-            });
+                Text = Ui.T(title), FontWeight = FontWeights.SemiBold, FontSize = 16, TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, Topics.Children.Count == 0 ? 4 : 22, 0, 5)
+            }.Paint(TextBlock.ForegroundProperty, "Ink"));
             Topics.Children.Add(new TextBlock
             {
-                Text = Ui.T(text), TextWrapping = TextWrapping.Wrap, Foreground = (Brush)FindResource("Muted")
-            });
+                Text = Ui.T(text), TextWrapping = TextWrapping.Wrap, LineHeight = 21
+            }.Paint(TextBlock.ForegroundProperty, "Muted"));
         }
         Guide.Visibility = File.Exists(GuidePath) ? Visibility.Visible : Visibility.Collapsed;
         Loaded += (_, _) => CloseButton.Focus();

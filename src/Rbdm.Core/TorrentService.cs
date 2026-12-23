@@ -10,7 +10,22 @@ using MonoTorrent.Client;
 namespace Rbdm.Core;
 
 /// <summary>O que o torrent está fazendo agora. Phase é um texto traduzível, vazio quando só baixa.</summary>
-public sealed record TorrentStats(string Phase, int Peers, int Seeds, long Uploaded, long UploadRate, bool Seeding = false);
+public sealed record TorrentStats(string Phase, int Peers, int Seeds, long Uploaded, long UploadRate, bool Seeding = false)
+{
+    /// <summary>Uma linha por computador conectado, os mais rápidos primeiro.</summary>
+    public PeerStats[] Connected { get; init; } = [];
+    /// <summary>Computadores já encontrados que ainda não foram conectados.</summary>
+    public int Waiting { get; init; }
+    /// <summary>Uma busca por mais fontes está em andamento.</summary>
+    public bool Searching { get; init; }
+}
+
+/// <summary>Um computador conectado. Seed tem o torrent inteiro; os demais (leechers) ainda estão baixando.</summary>
+public sealed record PeerStats(string Address, string Client, bool Seed, bool Incoming, double Percent,
+    long Received, long Sent, long DownloadRate, long UploadRate);
+
+/// <summary>Resultado de uma busca: quantas fontes novas apareceram e quantas estão conectadas agora.</summary>
+public sealed record PeerSearch(int Found, int Connected);
 
 /// <summary>
 /// Baixa e compartilha torrents. Os dados ficam na pasta temporária do download e só vão para o destino depois de
@@ -22,13 +37,28 @@ public sealed class TorrentService : IAsyncDisposable
     private const string ResumeFile = "resume.dat";
     private const int MaxTorrentFile = 16 * 1024 * 1024;
     private static readonly TimeSpan StopTime = TimeSpan.FromSeconds(4);
+    /// <summary>
+    /// Limites altos de propósito: cada fonte encontrada vira uma conexão. O motor guarda até 50 fontes além do limite
+    /// do torrent, então um limite baixo também jogaria fora parte do que os rastreadores informam.
+    /// </summary>
+    private const int EngineConnections = 1000, TorrentConnections = 500, ConnectionAttempts = 200;
+    /// <summary>Abaixo disto, a busca é repetida sozinha.</summary>
+    private const int FewPeers = 30;
+    /// <summary>Intervalo mínimo entre buscas: os rastreadores bloqueiam quem insiste.</summary>
+    internal static TimeSpan SearchInterval { get; set; } = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan AutomaticSearch = TimeSpan.FromMinutes(5), MetadataRound = TimeSpan.FromSeconds(90);
 
     /// <summary>Rastreadores públicos: só entram em torrents públicos, para achar pares mais rápido.</summary>
     internal static string[] PublicTrackers { get; set; } =
     [
         "udp://tracker.opentrackr.org:1337/announce", "udp://open.demonii.com:1337/announce",
         "udp://open.stealth.si:80/announce", "udp://tracker.torrent.eu.org:451/announce",
-        "udp://exodus.desync.com:6969/announce", "udp://explodie.org:6969/announce"
+        "udp://exodus.desync.com:6969/announce", "udp://explodie.org:6969/announce",
+        "udp://tracker.dler.org:6969/announce", "udp://tracker.qu.ax:6969/announce",
+        "udp://tracker.theoks.net:6969/announce", "udp://tracker.bittor.pw:1337/announce",
+        "udp://tracker.tryhackx.org:6969/announce", "udp://tracker-udp.gbitt.info:80/announce",
+        "udp://tracker.gmi.gd:6969/announce", "udp://tracker.filemail.com:6969/announce",
+        "udp://leet-tracker.moe:1337/announce"
     ];
     /// <summary>Os testes usam só este computador: sem DHT, sem portas no roteador e sem rastreadores públicos.</summary>
     internal static bool LocalOnly { get; set; }
@@ -57,6 +87,13 @@ public sealed class TorrentService : IAsyncDisposable
         /// <summary>Trocar a ordem das partes exige parar e ligar o torrent; o encerramento espera essa troca.</summary>
         public SemaphoreSlim Switching { get; } = new(1, 1);
         public TorrentStats Stats = new("", 0, 0, 0, 0);
+        /// <summary>Ligado à mão pelo usuário: compartilha mesmo depois da meta.</summary>
+        public volatile bool Always;
+        public volatile bool Searching;
+        public long LastSearch = Environment.TickCount64;
+        public bool Searched;
+        /// <summary>Recomeça a busca da lista de arquivos de um link magnet, enquanto ela não chega.</summary>
+        public Action? Restart;
         public MediaServer? Media;
         public Func<long, Memory<byte>, CancellationToken, Task<int>>? Read;
     }
@@ -69,7 +106,7 @@ public sealed class TorrentService : IAsyncDisposable
         {
             ratio = seedRatio;
             uploadLimit = maxUpload;
-            if (seedRatio == 0) ended = sessions.Where(s => s.Value.Stats.Seeding).Select(s => s.Key).ToArray();
+            if (seedRatio == 0) ended = sessions.Where(s => s.Value.Stats.Seeding && !s.Value.Always).Select(s => s.Key).ToArray();
         }
         foreach (var id in ended) _ = StopSeedingAsync(id);
         _ = ApplyLimitsAsync();
@@ -118,7 +155,7 @@ public sealed class TorrentService : IAsyncDisposable
                 DhtEndPoint = LocalOnly ? null : new IPEndPoint(IPAddress.Any, port),
                 ListenEndPoints = LocalOnly ? new() { ["ipv4"] = new(IPAddress.Loopback, 0) } :
                     new() { ["ipv4"] = new(IPAddress.Any, port), ["ipv6"] = new(IPAddress.IPv6Any, port) },
-                MaximumConnections = 400, MaximumHalfOpenConnections = 40, DiskCacheBytes = 32 * 1024 * 1024,
+                MaximumConnections = EngineConnections, MaximumHalfOpenConnections = ConnectionAttempts, ConnectionTimeout = TimeSpan.FromSeconds(5), DiskCacheBytes = 32 * 1024 * 1024,
                 WebSeedDelay = TimeSpan.FromSeconds(10)
             };
             lock (gate) (settings.MaximumDownloadRate, settings.MaximumUploadRate) = (Rate(downloadLimit), Rate(uploadLimit));
@@ -192,7 +229,9 @@ public sealed class TorrentService : IAsyncDisposable
             torrent.IsPrivate ? null : torrent.AnnounceUrls.SelectMany(tier => tier), torrent.IsPrivate ? null : torrent.HttpSeeds.Select(uri => uri.OriginalString)));
 
     /// <summary>Busca nos outros computadores a lista de arquivos de um link magnet.</summary>
-    public async Task<TorrentInfo> FetchAsync(string magnet, CancellationToken token)
+    public Task<TorrentInfo> FetchAsync(string magnet, CancellationToken token) => FetchAsync(magnet, null, token);
+
+    private async Task<TorrentInfo> FetchAsync(string magnet, Session? session, CancellationToken token)
     {
         var hash = TorrentLinks.HashOf(magnet);
         if (Known(hash) is { } known) return known;
@@ -206,11 +245,18 @@ public sealed class TorrentService : IAsyncDisposable
             if (link.AnnounceUrls.Count == 0 && !LocalOnly)
                 link = new MagnetLink(link.InfoHashes, link.Name, PublicTrackers, link.Webseeds, link.Size);
             var current = await EngineAsync();
-            // O motor recusa o mesmo torrent duas vezes; a etapa anterior pode ainda estar saindo.
-            for (var attempt = 0; current.Contains(link.InfoHashes) && attempt < 50; attempt++) await Task.Delay(100, token);
-            var data = await current.DownloadMetadataAsync(link, token);
-            token.ThrowIfCancellationRequested();
-            return Import(data.ToArray());
+            while (true)
+            {
+                // O motor recusa o mesmo torrent duas vezes; a etapa anterior pode ainda estar saindo.
+                for (var attempt = 0; current.Contains(link.InfoHashes) && attempt < 50; attempt++) await Task.Delay(100, token);
+                // Sem resposta, recomeça: cada tentativa pergunta de novo aos rastreadores e à DHT, que mudam a todo instante.
+                using var round = CancellationTokenSource.CreateLinkedTokenSource(token);
+                round.CancelAfter(MetadataRound);
+                if (session is not null) lock (session) session.Restart = round.Cancel;
+                try { return Import((await current.DownloadMetadataAsync(link, round.Token)).ToArray()); }
+                catch (OperationCanceledException) when (!token.IsCancellationRequested) { }
+                finally { if (session is not null) lock (session) session.Restart = null; }
+            }
         }
         catch (TorrentException ex) { throw new IOException("Não foi possível abrir o torrent. " + ex.Message); }
         finally { single.Release(); }
@@ -266,7 +312,7 @@ public sealed class TorrentService : IAsyncDisposable
         try
         {
             session.Stats = new("Buscando informações", 0, 0, transfer.Uploaded, 0);
-            var info = await FetchAsync(request.Url, token);
+            var info = await FetchAsync(request.Url, session, token);
             known(info);
             var wanted = info.Files.Where(file => choice.Files is null || choice.Files.Contains(file.Index)).ToArray();
             if (wanted.Length == 0) throw new IOException("Escolha ao menos um arquivo do torrent.");
@@ -280,7 +326,7 @@ public sealed class TorrentService : IAsyncDisposable
 
             var torrent = Stored(choice.Hash) ?? throw new IOException("Os dados do torrent não foram encontrados. Tente de novo.");
             var current = await EngineAsync();
-            var settings = new TorrentSettingsBuilder { CreateContainingDirectory = false, MaximumConnections = 200, UploadSlots = 8 }.ToSettings();
+            var settings = new TorrentSettingsBuilder { CreateContainingDirectory = false, MaximumConnections = TorrentConnections, UploadSlots = 16 }.ToSettings();
             var manager = choice.Sequential ? await current.AddStreamingAsync(torrent, data, settings) : await current.AddAsync(torrent, data, settings);
             var paths = manager.Files.Select(file => RelativeTo(data, file.FullPath)).ToArray();
             try
@@ -304,7 +350,7 @@ public sealed class TorrentService : IAsyncDisposable
                 session.Switching.Release();
             }
             token.ThrowIfCancellationRequested();
-            session.Stats = session.Stats with { Phase = "Finalizando", Peers = 0, Seeds = 0, UploadRate = 0 };
+            session.Stats = session.Stats with { Phase = "Finalizando", Peers = 0, Seeds = 0, UploadRate = 0, Connected = [], Waiting = 0, Searching = false };
             var output = await PublishAsync(transfer, data, info, paths, wanted, token);
             // Quem está assistindo continua do mesmo ponto, agora no arquivo final.
             if (session.Media is not null && Largest(wanted) is { } media)
@@ -380,7 +426,93 @@ public sealed class TorrentService : IAsyncDisposable
         catch (Exception ex) when (ex is TorrentException or ObjectDisposedException) { }
     }
 
-    private static async Task FollowAsync(Session session, Transfer transfer, TorrentManager manager, TorrentFile[] wanted, long total,
+    // ---- Fontes ----------------------------------------------------------------------------------------------
+
+    private static async Task<PeerStats[]> ConnectedAsync(TorrentManager manager) => (await manager.GetPeersAsync())
+        // Quem ainda não respondeu ao cumprimento não tem nome nem partes: não conta como conexão pronta.
+        .Where(peer => peer.IsConnected && peer.PeerID is { } id && id.Span.Length > 0)
+        .Select(peer => new PeerStats(peer.Uri.Host.Trim('[', ']') + ":" + peer.Uri.Port, ClientName(peer.ClientApp),
+            peer.IsSeeder, peer.ConnectionDirection == Direction.Incoming, peer.IsSeeder ? 100 : peer.BitField.PercentComplete,
+            peer.Monitor.DataBytesReceived, peer.Monitor.DataBytesSent, peer.Monitor.DownloadRate, peer.Monitor.UploadRate))
+        .OrderByDescending(peer => peer.DownloadRate + peer.UploadRate).ThenByDescending(peer => peer.Received + peer.Sent)
+        .ThenByDescending(peer => peer.Seed).ThenBy(peer => peer.Address, StringComparer.Ordinal).ToArray();
+
+    private static string ClientName(Software software) =>
+        software.Client == ClientApp.Unknown ? "" : software.Client.ToString();
+
+    /// <summary>
+    /// Procura mais fontes agora: pergunta de novo a todos os rastreadores, à rede DHT e à rede local. Em torrent
+    /// privado, só aos rastreadores dele. As fontes novas são conectadas pelo motor assim que chegam.
+    /// </summary>
+    public async Task<PeerSearch> FindPeersAsync(Guid id, CancellationToken token)
+    {
+        Session? session;
+        lock (gate) sessions.TryGetValue(id, out session);
+        if (session is null) throw new IOException("Aguarde o torrent se conectar para procurar mais fontes.");
+        var manager = session.Manager;
+        lock (session)
+        {
+            if (manager is null && session.Restart is null) throw new IOException("Aguarde o torrent se conectar para procurar mais fontes.");
+            if (session.Searching) throw new IOException("Já existe uma busca por fontes em andamento.");
+            if (session.Searched && Environment.TickCount64 - session.LastSearch < SearchInterval.TotalMilliseconds)
+                throw new IOException("A última busca acabou de terminar. Aguarde um minuto para os rastreadores aceitarem outra.");
+            session.Searching = session.Searched = true;
+            if (manager is null) session.Restart!();
+        }
+        if (manager is null)
+            try
+            {
+                var arrived = 0;
+                for (var clock = Environment.TickCount64; arrived == 0 && Environment.TickCount64 - clock < 20_000 && Stats(id) is not null;)
+                {
+                    await Task.Delay(200, token);
+                    arrived = Math.Max(session.Stats.Peers, session.Manager?.OpenConnections ?? 0);
+                }
+                return new(arrived, arrived);
+            }
+            finally { (session.LastSearch, session.Searching) = (Environment.TickCount64, false); }
+        var found = 0;
+        void Count(object? sender, PeersAddedEventArgs args) => Interlocked.Add(ref found, args.NewPeers);
+        manager.PeersFound += Count;
+        try
+        {
+            using var patience = CancellationTokenSource.CreateLinkedTokenSource(token, session.Stop.Token);
+            patience.CancelAfter(TimeSpan.FromSeconds(20));
+            // "Started" faz o rastreador responder mesmo antes do intervalo normal, que costuma passar de meia hora.
+            var trackers = manager.TrackerManager.AnnounceAsync(TorrentEvent.Started, patience.Token).AsTask();
+            var others = Task.CompletedTask;
+            if (manager.Torrent?.IsPrivate != true && !LocalOnly)
+                others = Task.WhenAll(manager.DhtAnnounceAsync().AsTask(), manager.LocalPeerAnnounceAsync().AsTask(),
+                    // A DHT responde aos poucos, sem avisar quando termina.
+                    Task.Delay(TimeSpan.FromSeconds(10), patience.Token));
+            try { await Task.WhenAll(trackers, others); }
+            catch (Exception ex) when (ex is OperationCanceledException or TorrentException) { }
+            token.ThrowIfCancellationRequested();
+            // O motor avisa das fontes logo depois da resposta, e elas ainda precisam aceitar a conexão.
+            await Task.Delay(1500, token);
+            return new(found, manager.OpenConnections);
+        }
+        finally
+        {
+            manager.PeersFound -= Count;
+            (session.LastSearch, session.Searching) = (Environment.TickCount64, false);
+        }
+    }
+
+    /// <summary>Com poucas conexões, repete a busca sozinho: primeiro após um minuto, depois a cada cinco.</summary>
+    private void SearchIfAlone(Guid id, Session session, int peers)
+    {
+        if (peers >= FewPeers || session.Searching || LocalOnly ||
+            Environment.TickCount64 - session.LastSearch < (session.Searched ? AutomaticSearch : SearchInterval).TotalMilliseconds) return;
+        _ = SearchAsync();
+        async Task SearchAsync()
+        {
+            try { await FindPeersAsync(id, CancellationToken.None); }
+            catch (Exception ex) when (ex is IOException or OperationCanceledException or TorrentException or ObjectDisposedException or InvalidOperationException) { }
+        }
+    }
+
+    private async Task FollowAsync(Session session, Transfer transfer, TorrentManager manager, TorrentFile[] wanted, long total,
         SourceMeter meter, Action<long> progress, CancellationToken token)
     {
         long counted = 0;
@@ -406,14 +538,17 @@ public sealed class TorrentService : IAsyncDisposable
                     complete = false;
                     done += Math.Min(file.Size, item.BytesDownloaded());
                 }
-                var peers = manager.OpenConnections;
+                var connected = await ConnectedAsync(manager);
+                var peers = connected.Length;
+                SearchIfAlone(transfer.Id, session, peers);
                 session.Stats = new(manager.State switch
                 {
                     MonoTorrent.Client.TorrentState.Hashing or MonoTorrent.Client.TorrentState.Starting or
                         MonoTorrent.Client.TorrentState.FetchingHashes => "Verificando",
                     _ when !complete && peers == 0 => "Procurando pares",
                     _ => ""
-                }, peers, manager.Peers.Seeds, transfer.Uploaded + manager.Monitor.DataBytesSent, manager.Monitor.UploadRate);
+                }, peers, connected.Count(peer => peer.Seed), transfer.Uploaded + manager.Monitor.DataBytesSent, manager.Monitor.UploadRate)
+                { Connected = connected, Waiting = manager.Peers.Available, Searching = session.Searching };
                 // 100% só aparece quando todas as partes foram conferidas.
                 progress(complete ? total : Math.Min(done, total - 1));
                 if (complete && manager.HashChecked) return;
@@ -492,13 +627,18 @@ public sealed class TorrentService : IAsyncDisposable
         lock (gate) return !closing && (ratio < 0 || ratio > 0 && uploaded < size * ratio);
     }
 
-    /// <summary>Continua enviando um torrent concluído por inteiro, a partir dos arquivos já entregues.</summary>
-    internal bool StartSeeding(Transfer transfer)
+    /// <summary>
+    /// Continua enviando um torrent concluído por inteiro, a partir dos arquivos já entregues. Always vem da chave
+    /// ligada à mão: a meta das configurações deixa de valer para este torrent.
+    /// </summary>
+    internal bool StartSeeding(Transfer transfer, bool always = false)
     {
-        if (transfer.Request.Torrent is not { } choice || transfer.Output is not { } output || !ShouldSeed(transfer.Received, transfer.Uploaded)) return false;
+        if (transfer.Request.Torrent is not { } choice || transfer.Output is not { } output ||
+            !always && !ShouldSeed(transfer.Received, transfer.Uploaded)) return false;
         Session session;
         try { session = Open(transfer.Id, choice.Hash, CancellationToken.None); }
         catch (Exception ex) when (ex is IOException or ObjectDisposedException) { return false; }
+        session.Always = always;
         session.Stats = new("", 0, 0, transfer.Uploaded, 0, Seeding: true);
         session.Task = Task.Run(async () =>
         {
@@ -523,7 +663,7 @@ public sealed class TorrentService : IAsyncDisposable
         // Uma pasta que não existe: o motor recebe em seguida o caminho real de cada arquivo e nunca grava aqui.
         var anchor = Path.Combine(folder, "origem-" + transfer.Id.ToString("N"));
         var manager = await current.AddAsync(torrent, anchor, new TorrentSettingsBuilder
-            { CreateContainingDirectory = false, MaximumConnections = 100, UploadSlots = 8 }.ToSettings());
+            { CreateContainingDirectory = false, MaximumConnections = TorrentConnections, UploadSlots = 24 }.ToSettings());
         try
         {
             foreach (var file in manager.Files)
@@ -537,12 +677,14 @@ public sealed class TorrentService : IAsyncDisposable
             if (!torrent.IsPrivate && !LocalOnly) await AddTrackersAsync(manager, torrent);
             await manager.StartAsync();
             session.Manager = manager;
-            while (ShouldSeed(transfer.Received, session.Stats.Uploaded))
+            while (session.Always || ShouldSeed(transfer.Received, session.Stats.Uploaded))
             {
                 if (manager.State == MonoTorrent.Client.TorrentState.Error) return;
                 await Task.Delay(1000, token);
-                session.Stats = new("", manager.OpenConnections, manager.Peers.Seeds,
-                    transfer.Uploaded + manager.Monitor.DataBytesSent, manager.Monitor.UploadRate, Seeding: true);
+                var connected = await ConnectedAsync(manager);
+                session.Stats = new("", connected.Length, connected.Count(peer => peer.Seed),
+                    transfer.Uploaded + manager.Monitor.DataBytesSent, manager.Monitor.UploadRate, Seeding: true)
+                    { Connected = connected, Waiting = manager.Peers.Available, Searching = session.Searching };
             }
         }
         finally

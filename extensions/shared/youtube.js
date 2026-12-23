@@ -18,33 +18,20 @@
     const root = host.attachShadow({ mode: "open" });
     root.innerHTML = `
     <style>
-      :host { all:initial; display:block; position:absolute; top:54px; right:14px; z-index:2147483000;
-        font:14px/1.4 "Segoe UI",sans-serif; color:#13243d; color-scheme:light; }
-      button { font:inherit; cursor:pointer; border:0; }
-      button:focus-visible {outline:3px solid #609bfa;outline-offset:2px}
-      section { margin-top:8px; width:min(310px,80vw); background:white; border-radius:12px;
-        box-shadow:0 8px 30px #06192e40; overflow:hidden }
-      header {background:#13243d;color:white; padding:12px 15px;font-weight:600;display:flex;justify-content:space-between}
-      header button {background:none;color:white; padding:0 3px;display:grid;place-items:center}
-      #choices {max-height:min(42vh,330px);overflow:auto;padding:6px;scrollbar-color:#adb9cb white}
-      label { display:block; margin:6px 8px 10px; color:#50617a; font-size:13px; }
-      select {display:block; margin-top:5px; width:100%; padding:8px; color:#13243d; background:white;
-        border:1px solid #9cacbf; border-radius:6px; font: 600 14px "Segoe UI",sans-serif; }
-      select:focus-visible {outline:2px solid #006b54}
-      #choices button {background:white;display:flex;width:100%;text-align:left;align-items:center;justify-content:space-between;
-        border-radius:7px; padding:10px; color:#006b54; font-weight:600;font-variant-numeric:tabular-nums;}
-      #choices button:hover { background:#d9f7ed }
-      #choices span {font-size:12px;color:#50617a;font-weight:400}
-      p {margin:9px 10px;color:#50617a;white-space:normal}
-      #playlist {display:block;width:calc(100% - 12px);margin:6px 6px 0;padding:10px;border-radius:7px;
-        background:#d9f7ed;color:#004d3d;font-weight:600;text-align:left}
-      #playlist:hover {background:#bdeedd}
-      #playlist[hidden],#extra[hidden],#extra button[hidden] {display:none}
-      #extra {padding:10px 16px 12px;border-top:1px solid #dbe3ec;font-size:12px;color:#50617a}
-      #extra[data-alert=true] {background:#fff5e5;color:#6b4300}
-      #extra p {margin:0}
-      #extra button {margin-top:7px;padding:7px 11px;border-radius:6px;background:#d9f7ed;color:#004d3d;font-weight:600}
-      #extra button:hover {background:#bdeedd}
+      :host { display:block; position:absolute; top:54px; right:14px }
+      section { margin-top:8px; width:min(310px,80vw) }
+      #choices { max-height:min(42vh,330px); overflow:auto }
+      label { display:block; margin:6px 8px 10px; color:var(--muted); font-size:13px }
+      select { display:block; margin-top:5px; width:100%; padding:8px; color:var(--ink); background:var(--surface);
+        border:1px solid var(--edge); border-radius:8px; font:600 14px "Segoe UI Variable Text","Segoe UI",sans-serif }
+      #playlist,#extra button { background:var(--soft); color:var(--ink); font-weight:600; transition:background .14s,color .14s }
+      #playlist:hover,#extra button:hover { background:var(--hover); color:var(--accent) }
+      #playlist { display:block; width:calc(100% - 12px); margin:6px 6px 0; padding:10px 11px; border-radius:9px; text-align:left }
+      #playlist[hidden],#extra[hidden],#extra button[hidden] { display:none }
+      #extra { padding:11px 16px 13px; border-top:1px solid var(--line); font-size:12px; color:var(--muted) }
+      #extra p { margin:0 }
+      #extra[data-alert=true],#extra[data-alert=true] p { background:var(--warn-soft); color:var(--warn) }
+      #extra button { margin-top:8px; padding:7px 12px; border-radius:8px }
     </style>
     <section id="panel" hidden aria-label="Resoluções do vídeo">
       <header>Baixar com RBDM<button type="button" aria-label="Fechar"><svg width="16" height="16" viewBox="0 0 16 16" stroke="currentColor" stroke-width="1.6"><path d="M3 3l10 10M13 3L3 13"/></svg></button></header>

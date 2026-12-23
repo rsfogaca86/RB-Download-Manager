@@ -70,7 +70,7 @@ public sealed class DownloadQueue : IAsyncDisposable
         lock (gate)
             for (var i = 0; i < transfers.Count; i++)
                 if (transfers[i] is { Seeding: true, State: TransferState.Completed } entry && Torrents.Stats(entry.Id) is null &&
-                    !Torrents.StartSeeding(entry))
+                    !Torrents.StartSeeding(entry, entry.KeepSeeding))
                     transfers[i] = entry with { Seeding = false };
     }
 
@@ -119,7 +119,34 @@ public sealed class DownloadQueue : IAsyncDisposable
         lock (gate) return Torrents.WatchAsync(transfers[Find(id)], token);
     }
 
-    public Task StopSeedingAsync(Guid id) => Torrents.StopSeedingAsync(id);
+    /// <summary>
+    /// A chave Compartilhando de cada torrent concluído. Ligada à mão, envia até ser desligada, sem parar na meta.
+    /// A escolha fica guardada e vale nas próximas execuções.
+    /// </summary>
+    public async Task SetSeedingAsync(Guid id, bool on)
+    {
+        if (!on)
+        {
+            lock (gate)
+                if (Find(id) is >= 0 and var index && transfers[index].KeepSeeding) Change(index, transfers[index] with { KeepSeeding = false });
+            await Torrents.StopSeedingAsync(id).ConfigureAwait(false);
+            return;
+        }
+        lock (gate)
+        {
+            var index = Find(id);
+            if (index < 0 || transfers[index] is { Seeding: true }) return;
+            var entry = transfers[index];
+            if (!entry.CanSeed) throw new InvalidOperationException("Só é possível compartilhar um torrent baixado por inteiro.");
+            if (!Path.Exists(entry.Output)) throw new IOException("Os arquivos deste torrent não estão mais na pasta. Baixe de novo para compartilhar.");
+            if (Torrents.Known(entry.Request.Torrent!.Hash) is null) throw new IOException("Os dados deste torrent não foram encontrados. Baixe de novo para compartilhar.");
+            if (!Torrents.StartSeeding(entry, always: true)) throw new IOException("Este torrent já está em andamento em outro item da lista.");
+            Change(index, entry with { Seeding = true, KeepSeeding = true });
+        }
+    }
+
+    /// <summary>Procura mais fontes para um torrent que está baixando ou compartilhando.</summary>
+    public Task<PeerSearch> FindPeersAsync(Guid id, CancellationToken token) => Torrents.FindPeersAsync(id, token);
 
     public Transfer[] Snapshot()
     {
@@ -287,13 +314,30 @@ public sealed class DownloadQueue : IAsyncDisposable
         Torrents.SetLimit(share);
     }
 
+    /// <summary>
+    /// Oculta um item, ou todos sem id, sem parar o download nem mexer no arquivo. Fica guardado: ao reabrir o RBDM, continua oculto.
+    /// "Todos" não inclui a captura que ainda espera confirmação.
+    /// </summary>
+    public void SetHidden(bool hidden, Guid? id = null)
+    {
+        lock (gate)
+        {
+            var previous = transfers.ToArray();
+            for (var i = 0; i < transfers.Count; i++)
+                if (!transfers[i].Pending && (id is null || transfers[i].Id == id)) transfers[i] = transfers[i] with { Hidden = hidden };
+            try { Save(); }
+            catch { transfers.Clear(); transfers.AddRange(previous); throw; }
+        }
+    }
+
+    /// <summary>Pausa o que está à mostra. O que foi ocultado segue como estava, aqui e em <see cref="ResumeAll"/>.</summary>
     public void PauseAll()
     {
         lock (gate)
         {
-            foreach (var entry in transfers.Where(t => !t.Pending && t.State == TransferState.Queued).ToArray())
+            foreach (var entry in transfers.Where(t => !t.Pending && !t.Hidden && t.State == TransferState.Queued).ToArray())
                 Pause(entry.Id);
-            foreach (var id in active.Keys.Where(id => !decisions.ContainsKey(id)).ToArray())
+            foreach (var id in active.Keys.Where(id => !decisions.ContainsKey(id) && !transfers[Find(id)].Hidden).ToArray())
                 Pause(id);
         }
     }
@@ -302,7 +346,7 @@ public sealed class DownloadQueue : IAsyncDisposable
     {
         lock (gate)
         {
-            foreach (var entry in transfers.Where(t => !t.Pending && t.State == TransferState.Paused).ToArray())
+            foreach (var entry in transfers.Where(t => !t.Pending && !t.Hidden && t.State == TransferState.Paused).ToArray())
                 Resume(entry.Id);
         }
     }
@@ -374,7 +418,7 @@ public sealed class DownloadQueue : IAsyncDisposable
     }
 
     /// <summary>
-    /// Tira todos os downloads da lista, menos as capturas que aguardam confirmação. Os que estão baixando param
+    /// Tira todos os downloads da lista, menos os ocultos e as capturas que aguardam confirmação. Os que estão baixando param
     /// e têm os temporários descartados; os arquivos já concluídos continuam na pasta. Devolve quantos saíram.
     /// </summary>
     public async Task<int> ClearAsync()
@@ -383,7 +427,7 @@ public sealed class DownloadQueue : IAsyncDisposable
         Task[] running;
         lock (gate)
         {
-            ids = transfers.Where(t => !t.Pending && !decisions.ContainsKey(t.Id)).Select(t => t.Id).ToArray();
+            ids = transfers.Where(t => !t.Pending && !t.Hidden && !decisions.ContainsKey(t.Id)).Select(t => t.Id).ToArray();
             foreach (var id in ids) Pause(id);
             running = ids.Where(active.ContainsKey).Select(id => active[id].Task).ToArray();
         }
@@ -464,9 +508,11 @@ public sealed class DownloadQueue : IAsyncDisposable
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception ex) { error = ex.Message; }
 
+        bool hidden;
         lock (gate)
         {
             var index = Find(entry.Id);
+            hidden = transfers[index].Hidden;
             var state = path is not null ? TransferState.Completed :
                 token.IsCancellationRequested ? TransferState.Paused : TransferState.Failed;
             transfers[index] = transfers[index] with { State = state, Output = path, Error = error, Sources = run.Stats(), Connections = run.ConnectionStats(), Notice = run.Notice,
@@ -486,7 +532,8 @@ public sealed class DownloadQueue : IAsyncDisposable
             { storageError = ex.Message; }
             Pump();
         }
-        if (path != null) Completed?.Invoke(Path.GetFileName(path));
+        // O aviso do Windows mostra o nome do arquivo: um item oculto termina em silêncio.
+        if (path != null && !hidden) Completed?.Invoke(Path.GetFileName(path));
     }
 
     private void Change(int index, Transfer value)

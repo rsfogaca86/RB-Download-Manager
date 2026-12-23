@@ -32,12 +32,13 @@ public partial class App : Application
             Shutdown();
             return;
         }
+        Theme.Start();
+        Theme.Apply(Theme.System);
         if (Updater.UpdateRunning())
         {
             // A troca de arquivos está em andamento: o atualizador reabre o RBDM ao terminar.
             if (e.Args.Length == 0)
-                MessageBox.Show(Ui.T("O RB Download Manager está sendo atualizado. Aguarde: ele abre sozinho quando terminar."),
-                    "RB Download Manager", MessageBoxButton.OK, MessageBoxImage.Information);
+                MessageDialog.Show(null, Ui.T("O RB Download Manager está sendo atualizado. Aguarde: ele abre sozinho quando terminar."), "OK");
             Shutdown();
             return;
         }
@@ -73,8 +74,7 @@ public partial class App : Application
         }
         catch (Exception ex)
         {
-            MessageBox.Show("Falha ao abrir a fila. " + ex.Message, "RB Download Manager",
-                MessageBoxButton.OK, MessageBoxImage.Error);
+            MessageDialog.Show(null, Ui.T("Falha ao abrir a fila.") + " " + ex.Message, Ui.T("Fechar"));
             Shutdown(1);
         }
     }

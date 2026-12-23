@@ -18,4 +18,4 @@ Gerenciar downloads paralelos, retomar transferências e entregar arquivos com o
 
 ## Capabilities and Constraints
 
-A interface principal oferece português, inglês e espanhol. A fila local conserva o histórico. O modo com espelhos exige SHA-256. O aplicativo deve distinguir tráfego de rede de progresso útil.
+A interface principal oferece português, inglês e espanhol e começa no idioma do Windows. A extensão e o guia estão em português. Vídeo, áudio e imagem abrem no player do próprio aplicativo. Ocultar itens é discrição, não proteção por senha. A fila local conserva o histórico. O modo com espelhos exige SHA-256. O aplicativo deve distinguir tráfego de rede de progresso útil.

@@ -7,27 +7,16 @@
     const root = host.attachShadow({ mode: "open" });
     root.innerHTML = `
       <style>
-        :host { all:initial; position:fixed; z-index:2147483000; font:14px/1.4 "Segoe UI",sans-serif;
-          color:#13243d; color-scheme:light; }
-        button { font:inherit; cursor:pointer; border:0; }
-        button:focus-visible {outline:3px solid #609bfa;outline-offset:2px}
-        section {position:absolute;right:0;top:47px;width:min(340px,88vw);background:white;border-radius:12px;
-          box-shadow:0 8px 30px #06192e40;overflow:hidden}
-        header {background:#13243d;color:white;padding:12px 15px;font-weight:600;display:flex;justify-content:space-between}
-        header button {background:none;color:white}
-        #choices {padding:6px;max-height:40vh;overflow:auto}
-        #choices button {display:flex;align-items:center;justify-content:space-between;gap:12px;text-align:left;padding:10px;
-          color:#006b54;font-weight:600;background:white;width:100%;border-radius:8px}
-        #choices button:hover {background:#d9f7ed}
-        #choices span {font-size:12px;color:#50617a;font-weight:400;text-align:right}
+        :host { position:fixed }
+        section { position:absolute; right:0; top:50px; width:min(340px,88vw) }
+        #choices { max-height:40vh; overflow:auto }
         @media (max-height:260px) {
-          section {top:0;right:46px;width:min(340px,calc(100vw - 70px))}
-          header {padding:6px}
-          #choices {max-height:calc(100vh - 65px)}
+          section { top:0; right:50px; width:min(340px,calc(100vw - 70px)) }
+          header { padding:4px 6px 4px 12px }
+          #choices { max-height:calc(100vh - 65px) }
         }
-        p {margin:9px 10px}
       </style>
-      <section id="panel" hidden><header>Baixar com RBDM<button type="button" aria-label="Fechar">✕</button></header>
+      <section id="panel" hidden><header>Baixar com RBDM<button type="button" aria-label="Fechar"><svg width="14" height="14" viewBox="0 0 16 16" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 3l10 10M13 3L3 13"/></svg></button></header>
         <div id="choices" aria-live="polite"></div></section>`;
     globalThis.rbdmButton(root);
     const trigger = root.querySelector("#trigger");

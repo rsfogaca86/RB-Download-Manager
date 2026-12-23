@@ -125,6 +125,10 @@ internal static class TorrentChecks
             await UntilAsync(() => Item(queue, id) is { Received: > 3_000_000 }, "torrent baixando");
             Check(Item(queue, id) is { Swarm.Peers: > 0, FileName: "Pacote de teste", Total: var total } && total == video.Length + notes.Length, "tamanho, nome e pares: " + Item(queue, id));
             Check(!Directory.Exists(Path.Combine(downloads, "Pacote de teste")), "destino vazio até concluir");
+            // Cada computador conectado aparece como uma conexão, com nome, papel e tráfego próprios.
+            var stats = Item(queue, id).Swarm!;
+            Check(stats is { Peers: 1, Seeds: 1, Connected: [{ Seed: true, Percent: 100, Incoming: false, Client: "MonoTorrent" } link] } &&
+                link.Address.StartsWith("127.0.0.1:") && link.Received > 0, "conexão com o seed: " + string.Join(", ", stats.Connected.AsEnumerable()));
             queue.Pause(id);
             await UntilAsync(() => Item(queue, id).State == Rbdm.Core.TransferState.Paused, "torrent pausado");
             var kept = Item(queue, id).Received;
@@ -182,8 +186,37 @@ internal static class TorrentChecks
             // 4. Compartilha depois de concluir e para na meta.
             queue.ConfigureTorrents(1, 0);
             var shared = await FinishedAsync(queue, queue.AddTorrent(magnet, downloads));
-            Check(shared.Seeding && shared.Output!.EndsWith("(1)"), "compartilhando ao concluir");
+            Check(shared is { Seeding: true, KeepSeeding: false, CanSeed: true } && shared.Output!.EndsWith("(1)"), "compartilhando ao concluir");
+            Check(!File.ReadAllText(Path.Combine(state, "queue.json")).Contains("CanSeed"), "estado sem campos calculados");
+
+            // A chave Compartilhando: desliga, continua desligada, liga de novo e recusa quando falta o arquivo.
+            await queue.SetSeedingAsync(shared.Id, false);
+            Check(Item(queue, shared.Id) is { Seeding: false, KeepSeeding: false, CanSeed: true } && queue.Torrents.Stats(shared.Id) is null, "chave desligada");
+            queue.ConfigureTorrents(1, 0);
+            Check(!Item(queue, shared.Id).Seeding, "ajustes não religam a chave");
+            var parked = shared.Output + "-fora";
+            Directory.Move(shared.Output!, parked);
+            Check(await FailsAsync(() => queue.SetSeedingAsync(shared.Id, true)) && !Item(queue, shared.Id).Seeding, "sem os arquivos não há o que compartilhar");
+            Directory.Move(parked, shared.Output!);
+            await queue.SetSeedingAsync(shared.Id, true);
+            Check(Item(queue, shared.Id) is { Seeding: true, KeepSeeding: true }, "chave ligada de novo");
+            // Ligada à mão, vale mesmo com o compartilhamento automático desativado.
+            queue.ConfigureTorrents(0, 0);
+            await Task.Delay(300);
+            Check(Item(queue, shared.Id).Seeding, "chave manual vale mais que a meta");
         }
+        await using (var queue = new DownloadQueue(state))
+        {
+            queue.ConfigureTorrents(0, 0);
+            Check(Item(queue, queue.Snapshot().Single().Id) is { Seeding: true, KeepSeeding: true }, "chave ligada volta na próxima execução");
+            var id = queue.Snapshot().Single().Id;
+            await queue.SetSeedingAsync(id, false);
+            Check(!Item(queue, id).Seeding, "desligada na nova execução");
+            // Volta ao modo automático, com meta, para a próxima parte.
+            queue.ConfigureTorrents(1, 0);
+        }
+        var saved = Path.Combine(state, "queue.json");
+        File.WriteAllText(saved, File.ReadAllText(saved).Replace("\"Seeding\":false", "\"Seeding\":true"));
         // O semeador original sai: tudo o que o segundo RBDM receber vem do primeiro, já numa nova execução.
         await seed.StopAsync();
         swarm.Clear();
@@ -195,8 +228,33 @@ internal static class TorrentChecks
             var owner = first.Snapshot().Single();
             Check(owner.Seeding, "compartilhamento retomado na nova execução");
             await UntilAsync(() => swarm.Values.Any(peers => !peers.IsEmpty), "semeador anunciado");
-            var copy = await FinishedAsync(second, second.AddTorrent(first.ShareLink(owner.Id), Path.Combine(root, "outro PC")));
+            // O limite de velocidade só passa a valer um segundo depois de o motor ligar.
+            await Task.Delay(1500);
+            first.ConfigureTorrents(-1, 6 * 1024 * 1024);
+            // Quem chega antes do semeador não acha ninguém; "procurar mais fontes" pergunta de novo sem esperar o intervalo.
+            var ring = swarm.Values.Single(peers => !peers.IsEmpty);
+            var port = ring.Keys.Single();
+            ring.Clear();
+            var late = second.AddTorrent(first.ShareLink(owner.Id), Path.Combine(root, "outro PC"));
+            await UntilAsync(() => Item(second, late).Swarm is { Phase: "Buscando informações" } && !ring.IsEmpty, "link magnet sem fontes no começo");
+            ring[port] = 0;
+            var early = await second.FindPeersAsync(late, CancellationToken.None);
+            Check(early.Connected == 1, "busca durante a etapa do link magnet: " + early);
+            await second.CancelAsync(late);
+            // O mesmo com a lista de arquivos já conhecida.
+            second.Torrents.Import(data);
+            ring.Clear();
+            late = second.AddTorrent(first.ShareLink(owner.Id), Path.Combine(root, "outro PC"));
+            await UntilAsync(() => Item(second, late).Swarm is { Phase: "Procurando pares" } && !ring.IsEmpty, "torrent sem fontes no começo");
+            ring[port] = 0;
+            var search = await second.FindPeersAsync(late, CancellationToken.None);
+            Check(search is { Found: 1, Connected: 1 }, "busca manual achou a fonte: " + search);
+            Check(await FailsAsync(() => second.FindPeersAsync(late, CancellationToken.None)), "buscas seguidas respeitam os rastreadores");
+            await UntilAsync(() => Item(first, owner.Id).Swarm is { Peers: 1, Seeds: 0, Connected: [{ Seed: false, Incoming: true, Sent: > 0 }] }, "quem baixa aparece para quem compartilha");
+            var copy = await FinishedAsync(second, late);
             Check(File.ReadAllBytes(Path.Combine(copy.Output!, "filme.mp4")).SequenceEqual(video), "baixado a partir de outro RBDM pelo link compartilhado");
+            Check(Item(first, owner.Id).Seeding, "sem meta, continua compartilhando");
+            first.ConfigureTorrents(1, 0);
             await UntilAsync(() => !Item(first, owner.Id).Seeding, "parada ao atingir a meta");
             Check(Item(first, owner.Id).Uploaded >= video.Length, "total enviado registrado");
         }
@@ -230,6 +288,7 @@ internal static class TorrentChecks
     /// <summary>Uso manual: baixa um torrent público e legal para conferir DHT e rastreadores reais.</summary>
     public static async Task PublicAsync(string link)
     {
+        var searched = false;
         var root = Path.Combine(Path.GetTempPath(), "rbdm-torrent-real-" + Guid.NewGuid().ToString("N"));
         await using (var queue = new DownloadQueue(Path.Combine(root, "estado")))
         {
@@ -245,8 +304,12 @@ internal static class TorrentChecks
             {
                 await Task.Delay(5000);
                 var item = Item(queue, id);
-                Console.WriteLine($"{clock.Elapsed.TotalSeconds,4:0}s {item.State} {item.FileName} {item.Received / 1e6:0.0}/{item.Total / 1e6:0.0} MB pares={item.Swarm?.Peers} seeds={item.Swarm?.Seeds} {item.Swarm?.Phase} {item.Error}");
+                Console.WriteLine($"{clock.Elapsed.TotalSeconds,4:0}s {item.State} {item.FileName} {item.Received / 1e6:0.0}/{item.Total / 1e6:0.0} MB conexões={item.Swarm?.Peers} seeds={item.Swarm?.Seeds} em espera={item.Swarm?.Waiting} {item.Swarm?.Phase} {item.Error}");
                 if (item.State is Rbdm.Core.TransferState.Completed or Rbdm.Core.TransferState.Failed) break;
+                if (searched || clock.Elapsed < TimeSpan.FromSeconds(15) || item.Swarm is not { Peers: > 0 }) continue;
+                searched = true;
+                try { Console.WriteLine($"     busca manual: {await queue.FindPeersAsync(id, CancellationToken.None)}"); }
+                catch (IOException ex) { Console.WriteLine("     busca manual: " + ex.Message); }
             }
         }
         Directory.Delete(root, true);
@@ -258,6 +321,12 @@ internal static class TorrentChecks
         AutoSaveLoadDhtCache = false, AutoSaveLoadFastResume = false, ListenEndPoints = new() { ["ipv4"] = new(IPAddress.Loopback, 0) },
         MaximumUploadRate = upload
     }.ToSettings();
+
+    private static async Task<bool> FailsAsync(Func<Task> action)
+    {
+        try { await action(); return false; }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException) { return true; }
+    }
 
     private static Transfer Item(DownloadQueue queue, Guid id) => queue.Snapshot().Single(item => item.Id == id);
 

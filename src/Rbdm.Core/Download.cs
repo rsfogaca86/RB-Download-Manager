@@ -118,8 +118,10 @@ public sealed record Transfer(Guid Id, DownloadRequest Request, TransferState St
     long Received = 0, long? Total = null, string? FileName = null, string? Output = null, string? Error = null, SourceStats[]? Sources = null,
     ConnectionStats[]? Connections = null, bool Pending = false,
     DateTimeOffset? Added = null, DateTimeOffset? Finished = null, ConnectionNotice? Notice = null,
-    long Uploaded = 0, bool Seeding = false)
+    long Uploaded = 0, bool Seeding = false, bool KeepSeeding = false, bool Hidden = false)
 {
+    /// <summary>Concluído por inteiro: a chave Compartilhando pode ser ligada. Com arquivos desmarcados faltariam partes.</summary>
+    [JsonIgnore] public bool CanSeed => State == TransferState.Completed && Output is not null && Request.Torrent is { Files: null };
     /// <summary>Situação do torrent neste instante. Não vai para o arquivo da fila.</summary>
     [JsonIgnore] public TorrentStats? Swarm { get; init; }
     [JsonIgnore] public bool IsTorrent => Request.Torrent is not null;

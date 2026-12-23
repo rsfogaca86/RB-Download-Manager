@@ -231,7 +231,7 @@ public partial class NewDownload : Window
 
     private void Browse(object sender, RoutedEventArgs e)
     {
-        var browser = new OpenFolderDialog { Title = "Pasta de destino" };
+        var browser = new OpenFolderDialog { Title = Ui.T("Pasta de destino") };
         if (Directory.Exists(Folder.Text))
             browser.InitialDirectory = Folder.Text;
         if (browser.ShowDialog(this) == true)
