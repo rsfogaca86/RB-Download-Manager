@@ -63,11 +63,17 @@ function detectVideo({ url, method, statusCode, responseHeaders = [] }) {
 // Uma alteração por vez em cada aba: o player pode pedir várias faixas no mesmo instante.
 // storage.session sobrevive à suspensão do worker, sem gravar os links no disco.
 const pendingMedia = new Map();
+// Ligada por padrão. O acesso aos sites vem com a extensão, mas a pessoa pode retirá-lo no navegador, e o Firefox não
+// o concede sozinho a quem só atualizou.
+async function detecting() {
+    const { detection } = await api.storage.local.get({ detection: true });
+    return detection && api.permissions.contains({ origins: mediaSites });
+}
 function updateMedia(tabId, video, frameId = 0) {
     const key = "media:" + tabId;
     const task = (pendingMedia.get(tabId) ?? Promise.resolve()).then(async () => {
         if (!video && !frameId) return api.storage.session.remove(key);
-        if (!await api.permissions.contains({ origins: mediaSites })) return;
+        if (!await detecting()) return;
         const list = (await api.storage.session.get(key))[key] ?? [];
         if (!video) {
             if (list.some(item => item.frameId === frameId))
@@ -100,13 +106,16 @@ api.tabs.onUpdated.addListener((tabId, change) => {
     if (change.status === "loading" || change.url) updateMedia(tabId);
 });
 api.tabs.onRemoved.addListener(tabId => updateMedia(tabId));
-api.permissions.onRemoved.addListener(async permissions => {
-    if (!permissions.origins?.length) return;
+api.permissions.onRemoved.addListener(permissions => { if (permissions.origins?.length) void stopDetection(); });
+api.storage.onChanged.addListener((changes, area) => {
+    if (area === "local" && changes.detection?.newValue === false) void stopDetection();
+});
+async function stopDetection() {
     await Promise.all([...pendingMedia.values()]);
     const keys = Object.keys(await api.storage.session.get(null)).filter(key => key.startsWith("media:"));
     await api.storage.session.remove(keys);
     await Promise.allSettled(keys.map(key => api.tabs.sendMessage(Number(key.slice(6)), { command: "stopPlayer" })));
-});
+}
 
 function ownPlayer(url) {
     return /^https?:\/\/(?:(?:www\.|m\.)?youtube\.com\/|cinemalivre\.com\.br\/filmes\/)/i.test(url);
@@ -125,7 +134,7 @@ async function showPlayer(tabId, frameId) {
 // Um frame só pode selecionar uma resposta já observada nele. O endereço fica no worker.
 async function playerRequest(message, sender) {
     const tab = sender.tab;
-    if (ownPlayer(tab.url) || ownPlayer(sender.url) || !await api.permissions.contains({ origins: mediaSites }))
+    if (ownPlayer(tab.url) || ownPlayer(sender.url) || !await detecting())
         return { ok: false, message: "Ative a detecção no painel do RBDM." };
     await pendingMedia.get(tab.id);
     const key = "media:" + tab.id;
@@ -287,6 +296,16 @@ async function offerPrivate() {
     await api.storage.local.set({ privateOffered: true });
 }
 
+// O Firefox não concede a quem só atualizou o acesso aos sites que a versão nova passou a pedir, e só aceita o pedido
+// com um clique. Abre o painel uma vez. No Chromium e nas instalações novas o acesso já vem concedido e nada se abre.
+async function offerDetection() {
+    if (await api.permissions.contains({ origins: mediaSites })) return;
+    const { detection, detectionOffered } = await api.storage.local.get({ detection: true, detectionOffered: false });
+    if (!detection || detectionOffered) return;
+    await api.tabs.create({ url: api.runtime.getURL("popup.html") });
+    await api.storage.local.set({ detectionOffered: true });
+}
+
 // Apresenta a extensão ao RBDM (navegador e versão em uso) e recebe de volta a versão do aplicativo.
 async function followApp() {
     try {
@@ -327,6 +346,7 @@ api.runtime.onInstalled.addListener(() => {
     void followApp();
     void refreshTabs();
     void offerPrivate().catch(() => {});
+    void offerDetection().catch(() => {});
     api.contextMenus.create({
         id: "rbdm-download",
         title: "Baixar com RB Download Manager",

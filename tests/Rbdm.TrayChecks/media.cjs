@@ -34,12 +34,10 @@ const server = http.createServer((req, res) => {
         fs.cpSync(path.join(root, "shared"), ext, { recursive: true });
         const manifest = require(path.join(root, "chromium/manifest.json"));
         const firefox = require(path.join(root, "firefox/manifest.json"));
-        assert.deepEqual(firefox.optional_host_permissions, manifest.optional_host_permissions);
+        assert.deepEqual(firefox.host_permissions, manifest.host_permissions);
         assert.ok(firefox.permissions.includes("webRequest"));
-        // Pré-concede os sites só neste perfil sem interface. O ID temporário não tem acesso à ponte real.
+        // O ID temporário não tem acesso à ponte real. As permissões são as publicadas: a detecção já vem ligada.
         delete manifest.key;
-        manifest.host_permissions = manifest.optional_host_permissions;
-        delete manifest.optional_host_permissions;
         fs.writeFileSync(path.join(ext, "manifest.json"), JSON.stringify(manifest));
         await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
         const origin = "http://127.0.0.1:" + server.address().port;
@@ -109,9 +107,30 @@ const server = http.createServer((req, res) => {
         await rows.first().waitFor({ state: "detached" });
         await page.evaluate(() => fetch("/movie.webm"));
         await rows.first().waitFor();
+        // Desligar limpa a lista e a seta e vale para os próximos vídeos; religar não pede nada ao navegador.
+        const arrow = page.locator("#rbdm-video"), toggle = popup.locator("#detect");
+        await page.goto(origin + "/embed");
+        await rows.first().waitFor({ state: "detached" });
+        await page.evaluate(() => fetch("/movie.webm"));
+        await rows.first().waitFor();
+        await arrow.waitFor({ state: "attached" });
+        assert.equal(await toggle.textContent(), "Desativar");
+        await toggle.click();
+        await rows.first().waitFor({ state: "detached" });
+        await popup.getByText("Detecção desligada").waitFor();
+        await arrow.waitFor({ state: "detached" });
+        await page.evaluate(() => fetch("/movie.webm?2"));
+        await new Promise(resolve => setTimeout(resolve, 500));
+        assert.deepEqual(await worker.evaluate(async () => Object.values(await chrome.storage.session.get(null)).flat()), []);
+        await toggle.click();
+        await popup.getByRole("button", { name: "Desativar" }).waitFor();
+        await page.bringToFront();
+        await popup.reload();
+        await page.evaluate(() => fetch("/movie.webm?3"));
+        await rows.first().waitFor();
         await page.close();
         await rows.first().waitFor({ state: "detached" });
-        console.log("Edge: iframe, HLS, DASH, MP4 parcial, WebM, filtros, envio, isolamento e limpeza OK.");
+        console.log("Edge: detecção já ligada, desligar e religar, iframe, HLS, DASH, MP4 parcial, WebM, filtros, envio, isolamento e limpeza OK.");
     } finally {
         await browser?.close();
         server.close();

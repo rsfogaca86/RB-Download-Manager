@@ -56,7 +56,6 @@ function build(family, account) {
     if (account) {
         manifest.permissions.push("cookies");
         delete manifest.optional_permissions;
-        manifest.host_permissions = ["https://*.youtube.com/*"];
         if (family === "firefox")
             manifest.browser_specific_settings.gecko.data_collection_permissions = { required: ["authenticationInfo"] };
     }
@@ -73,6 +72,8 @@ function build(family, account) {
 
 const data = Buffer.alloc(3 * 1024 * 1024, 71), cut = new Set();
 const server = http.createServer((req, res) => {
+    if (req.url === "/v.mp4") return res.setHeader("content-type", "video/mp4").end("data");
+    if (req.url === "/player") return res.setHeader("content-type", "text/html").end("<video></video>");
     if (!req.url.endsWith(".bin")) return res.setHeader("content-type", "text/html").end(["take", "alt", "refuse"]
         .map(id => `<a id="${id}" href="/${id}.bin" style="display:block;height:40px">${id}</a>`).join(""));
     res.writeHead(200, { "content-type": "application/octet-stream", "content-length": data.length,
@@ -113,6 +114,11 @@ async function immediate(driver) {
     check(languages === "Português (Brasil)|Inglês · Original|Japonês", "Idiomas da página: " + languages);
 }
 async function withoutAccount(driver) {
+    // Recém-instalada, sem nenhum clique no painel: a seta já aparece em outros sites.
+    await driver.goto(`http://127.0.0.1:${server.address().port}/player`);
+    await driver.eval(`fetch("/v.mp4").then(() => true)`);
+    await until(driver, `Boolean(document.querySelector("#rbdm-video"))`, "Detecção não veio ligada");
+    console.log(name, "detecção em outros sites ligada desde a instalação: OK");
     await immediate(driver);
     await until(driver, `/^Opcional: conecte sua conta/.test(${footer})`, "Convite opcional");
     if (shots) await driver.shot(path.join(shots, name + "-sem-conta.png"));
@@ -335,8 +341,9 @@ async function chromium(family) {
         await worker.evaluate(() => refreshTabs());
         await wait(2600);
         check(await driver.eval(`document.querySelectorAll("#rbdm-video").length`) === 1, "Mais de uma seta");
-        // A detecção precisa continuar podendo ser desligada, mesmo com o acesso fixo ao YouTube.
-        await worker.evaluate(() => chrome.permissions.remove({ origins: ["http://*/*", "https://*/*"] }));
+        // A captura de downloads não depende da detecção de vídeos.
+        check(await worker.evaluate(() => detecting()), "A detecção não veio ligada");
+        await worker.evaluate(() => chrome.storage.local.set({ detection: false }));
         await driver.goto(site);
         await press(driver, 'document.querySelector("#take")');
         await wait(2500);

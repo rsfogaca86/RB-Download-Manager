@@ -91,12 +91,14 @@ function renderVideos(list = []) {
 async function loadVideos() {
     mediaKey = null;
     videos.replaceChildren();
-    const enabled = await api.permissions.contains(sites);
+    const { detection } = await api.storage.local.get({ detection: true });
+    const allowed = await api.permissions.contains(sites), enabled = detection && allowed;
     detect.textContent = enabled ? "Desativar" : "Ativar detecção";
     detect.setAttribute("aria-pressed", String(enabled));
     detect.disabled = false;
     if (!enabled) {
-        hint.textContent = "A detecção precisa de acesso aos sites e aos players incorporados.";
+        hint.textContent = allowed ? "Detecção desligada. Ative para ver a seta do RBDM nos vídeos dos sites." :
+            "Falta permitir o acesso aos sites. Clique em Ativar detecção e aceite o pedido do navegador, uma única vez.";
         return;
     }
     const [tab] = await api.tabs.query({ active: true, currentWindow: true });
@@ -121,8 +123,9 @@ api.storage.onChanged.addListener((changes, area) => {
 detect.addEventListener("click", async () => {
     detect.disabled = true;
     try {
-        if (detect.getAttribute("aria-pressed") === "true") await api.permissions.remove(sites);
-        else await api.permissions.request(sites);
+        // O acesso é fixo e não pode ser devolvido por aqui: desligar vale pela preferência.
+        if (detect.getAttribute("aria-pressed") === "true") await api.storage.local.set({ detection: false });
+        else if (await api.permissions.request(sites)) await api.storage.local.set({ detection: true });
         await loadVideos();
     } catch {
         detect.disabled = false;

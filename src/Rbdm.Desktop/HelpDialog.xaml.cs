@@ -22,7 +22,7 @@ public partial class HelpDialog : Window
         ("YouTube Premium e pedido de confirmação",
             "As resoluções e os idiomas aparecem sem conta. Para ver também os formatos Premium da sua assinatura, clique em Conectar conta do YouTube na lista. Se o YouTube pedir confirmação para baixar, use o mesmo botão."),
         ("Vídeos de outros sites",
-            "No ícone do RBDM no navegador, clique em Ativar detecção, recarregue a página e reproduza o vídeo. A seta verde aparece no player."),
+            "A detecção já vem ativada. Reproduza o vídeo e a seta verde aparece no player. Para desligar ou religar, use o botão em Vídeos desta aba, no ícone do RBDM no navegador."),
         ("Janelas anônimas e privativas",
             "Abra Navegadores e clique em Liberar no navegador que você usa. Ele abre a página com a opção, que só você pode ligar, uma única vez. Os downloads feitos nessas janelas continuam aparecendo na lista do RBDM."),
         ("Colar links",
