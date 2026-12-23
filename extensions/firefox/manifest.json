@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "RB Download Manager",
-  "version": "0.5.17",
+  "version": "0.5.18",
   "description": "Envie downloads, vídeos e playlists do YouTube para o RB Download Manager, o gerenciador de downloads para Windows.",
   "browser_specific_settings": {
     "gecko": {
