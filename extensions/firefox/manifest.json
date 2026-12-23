@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "RB Download Manager",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "description": "Detecte vídeos na aba e envie arquivos, torrents, vídeos e playlists do YouTube para o RB Download Manager no Windows.",
   "browser_specific_settings": {
     "gecko": {
