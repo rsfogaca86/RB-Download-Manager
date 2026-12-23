@@ -24,7 +24,7 @@ public partial class RemoveDialog : Window
             Loaded += (_, _) => Back.Focus();
             return;
         }
-        if (transfer.State == TransferState.Completed && File.Exists(transfer.Output))
+        if (transfer.State == TransferState.Completed && Path.Exists(transfer.Output))
             return;
 
         Delete.Visibility = Visibility.Collapsed;

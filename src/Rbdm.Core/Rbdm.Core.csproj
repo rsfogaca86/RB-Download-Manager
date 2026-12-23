@@ -2,4 +2,12 @@
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
   </PropertyGroup>
+  <ItemGroup>
+    <!-- Motor BitTorrent em C# puro, licença MIT: roda igual em x86 e x64, sem executável à parte. -->
+    <PackageReference Include="MonoTorrent" Version="3.0.2" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Rbdm.Checks" />
+    <InternalsVisibleTo Include="Rbdm.TrayChecks" />
+  </ItemGroup>
 </Project>

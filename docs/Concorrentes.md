@@ -20,7 +20,7 @@ XDM, Neat Download Manager, Gopeed e ArrowDL documentam integração com navegad
 
 ## Limites
 
-O recorte cobre 13 produtos. Distribuição pelas lojas, captura de streaming, torrents e sincronização de credenciais ficam fora desta versão. A velocidade depende do servidor e das condições de rede.
+O recorte cobre 13 produtos. Distribuição pelas lojas, captura de streaming, torrents (incluídos na 0.6.0) e sincronização de credenciais ficam fora desta versão. A velocidade depende do servidor e das condições de rede.
 
 ## Atualização 0.5.0
 
@@ -29,7 +29,7 @@ O recorte anterior abrange 13 produtos. A revisão priorizou tarefas diárias no
 | Referência | Recurso observado | Situação no RBDM |
 |---|---|---|
 | [IDM](https://www.internetdownloadmanager.com/support/using_idm/options.html) | Conexão, pastas, integração, proxy e opções gerais | Configuração de pasta, conexões, captura no navegador e preferências locais. Proxy manual e logins de sites permanecem ausentes. |
-| [Free Download Manager](https://www.freedownloadmanager.org/features.htm) | Idiomas, agenda, tráfego e transferência remota | Três idiomas para a interface principal, início diário por horário e limite HTTP. Controle remoto, conversão e BitTorrent permanecem ausentes. |
+| [Free Download Manager](https://www.freedownloadmanager.org/features.htm) | Idiomas, agenda, tráfego e transferência remota | Três idiomas para a interface principal, início diário por horário e limite HTTP. Controle remoto e conversão permanecem ausentes. BitTorrent entrou na 0.6.0. |
 | [Gopeed](https://github.com/GopeedLab/gopeed/releases) | Classificação automática e verificação HTTP | Pastas por categoria com opção de desligar e verificação por SHA-256. Sem regras personalizadas por extensão. |
 | [aria2](https://aria2.github.io/manual/en/html/aria2c.html) | Concorrência de tarefas e divisão de arquivos | Uma a oito tarefas e até 32 conexões por transferência HTTP elegível. Sem Metalink ou RPC. |
 

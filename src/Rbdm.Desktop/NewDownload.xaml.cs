@@ -16,6 +16,7 @@ public partial class NewDownload : Window
     private readonly string root = BrowserListener.DownloadsFolder();
     private bool customConnections;
     private bool stream;
+    private string? torrent;
 
     public string[] Links => Url.Text.Split(['\r', '\n'],
         StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Distinct().ToArray();
@@ -23,7 +24,10 @@ public partial class NewDownload : Window
     /// <summary>ID da playlist do YouTube quando o link colado é de uma playlist.</summary>
     public string? Playlist { get; private set; }
 
-    public NewDownload()
+    /// <summary>Link magnet ou endereço de um .torrent: segue para a janela de escolha dos arquivos.</summary>
+    public string? Torrent { get; private set; }
+
+    public NewDownload(string links = "")
     {
         InitializeComponent();
         QualityLabel.Content = Ui.T("Qualidade");
@@ -31,7 +35,13 @@ public partial class NewDownload : Window
         AutoFolder = UserSettings.Current.Categorize;
         Connections.Text = UserSettings.Current.Connections.ToString();
         Folder.TextChanged += (_, _) => { if (!editingSuggestions) AutoFolder = false; };
-        Loaded += (_, _) => Url.Focus();
+        Loaded += (_, _) =>
+        {
+            Url.Focus();
+            if (links.Length == 0) return;
+            Url.Text = links;
+            Url.SelectAll();
+        };
     }
 
     private void NameChanged(object sender, RoutedEventArgs e)
@@ -88,6 +98,7 @@ public partial class NewDownload : Window
         if (!IsLoaded)
             return;
         lookup?.Cancel();
+        torrent = null;
         preview = null;
         stream = false;
         QualityPanel.Visibility = Visibility.Collapsed;
@@ -109,6 +120,11 @@ public partial class NewDownload : Window
             Suggest("", UserSettings.Current.Connections);
             PreviewInfo.Text = Ui.T("Playlist do YouTube. Continue para escolher os vídeos e a qualidade.");
             Start.Content = Ui.T("Escolher vídeos");
+            return;
+        }
+        if (links.FirstOrDefault() is { } link && (TorrentLinks.IsMagnet(link) || TorrentLinks.IsTorrentUrl(link)))
+        {
+            ShowTorrent(link);
             return;
         }
         string url;
@@ -138,6 +154,11 @@ public partial class NewDownload : Window
                 await ShowStreamAsync(url, current.Token);
                 return;
             }
+            if (info.IsTorrent)
+            {
+                ShowTorrent(url);
+                return;
+            }
             preview = info;
             ShowPreview(info);
         }
@@ -152,6 +173,15 @@ public partial class NewDownload : Window
             if (lookup == current)
                 lookup = null;
         }
+    }
+
+    private void ShowTorrent(string link)
+    {
+        torrent = link;
+        Suggest("", UserSettings.Current.Connections);
+        MirrorPanel.Visibility = NamePanel.Visibility = Visibility.Collapsed;
+        PreviewInfo.Text = Ui.T("Torrent. Continue para escolher os arquivos e a pasta.");
+        Start.Content = Ui.T("Escolher arquivos");
     }
 
     /// <summary>Link de vídeo em partes (HLS ou DASH): mostra as resoluções do manifesto.</summary>
@@ -219,20 +249,27 @@ public partial class NewDownload : Window
                 throw new ArgumentException($"Escolha entre 1 e {DownloadRequest.MaxConnections} conexões.");
             var links = Links;
             if (links.Length == 0)
-                throw new ArgumentException("Cole um link HTTP ou HTTPS.");
+                throw new ArgumentException(Ui.T("Cole um link HTTP, HTTPS ou magnet."));
             if (links.Length == 1 && YouTube.PlaylistId(links[0]) is { } list)
             {
                 Playlist = list;
                 DialogResult = true;
                 return;
             }
+            if (links.Length == 1 && torrent is not null)
+            {
+                Torrent = torrent;
+                DialogResult = true;
+                return;
+            }
             for (var i = 0; i < links.Length; i++)
             {
+                if (links.Length > 1 && TorrentLinks.IsMagnet(links[i])) continue;
                 try { DownloadRequest.ValidateUrl(links[i]); }
-                catch (ArgumentException) { throw new ArgumentException($"Confira o link {i + 1}. Use HTTP ou HTTPS."); }
+                catch (ArgumentException) { throw new ArgumentException($"Confira o link {i + 1}. Use HTTP, HTTPS ou magnet."); }
             }
             Request = links.Length > 1
-                ? new DownloadRequest(links[0], Folder.Text, Connections: count).Validate()
+                ? new DownloadRequest("https://localhost/", Folder.Text, Connections: count).Validate()
                 : new DownloadRequest(links[0], Folder.Text, customName ? FileName.Text : null,
                 stream ? null : Mirrors.Text.Split(['\r', '\n'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries),
                 stream ? null : Hash.Text, count,

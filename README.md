@@ -5,6 +5,7 @@ Gerenciador de downloads para Windows 10 e 11. Acelera downloads dividindo o arq
 ## Funções
 
 - Até 32 conexões em paralelo por arquivo, com pausa, retomada e aviso do motivo quando o servidor aceita menos
+- Torrents por link magnet ou arquivo `.torrent`, com escolha dos arquivos, opção de assistir enquanto baixa e sem anúncios
 - Fila com vários downloads simultâneos, limite de velocidade e horário agendado
 - Captura automática de downloads no Chrome, Edge, Firefox e Opera
 - Funciona também em janelas anônimas e privativas, depois que você libera a extensão nelas
@@ -12,8 +13,9 @@ Gerenciador de downloads para Windows 10 e 11. Acelera downloads dividindo o arq
 - Detecção automática de vídeos diretos, HLS e DASH na aba, com resolução, duração e tamanho, inclusive em players incorporados
 - Download de vídeos do YouTube com escolha de resolução e idioma do áudio, e formatos Premium para assinantes
 - Download de vídeos em HLS (`.m3u8`) e DASH (`.mpd`), salvos em MP4
+- Vídeos do Facebook e do Instagram com imagem e som juntos num só MP4
 - Download de filmes do Cinema Livre, para contas com acesso ao filme completo
-- Organização automática em pastas (Documentos, PDFs, Músicas, Vídeos, Programas)
+- Organização automática em pastas (Documentos, PDFs, Músicas, Vídeos, Programas, Torrents)
 - Verificação de integridade por SHA-256
 - Funciona na bandeja do sistema e pode iniciar com o Windows
 - Interface em português, inglês e espanhol
@@ -22,6 +24,14 @@ Gerenciador de downloads para Windows 10 e 11. Acelera downloads dividindo o arq
 ## Vídeos desta aba
 
 A detecção já vem ativada. Reproduza o vídeo e clique na seta verde do RBDM sobre o player ou escolha **Baixar** em **Vídeos desta aba**. Confirme o destino no RBDM. A lista vem da melhor qualidade para a pior e avisa quando a opção é só áudio ou não tem áudio. Se houver vários links HLS, prefira a opção com "melhor de".
+
+## Torrents
+
+Clique num link magnet ou num arquivo `.torrent` no navegador, cole o magnet em **Novo download** ou arraste o arquivo para a janela. O RBDM mostra o conteúdo e você marca o que quer baixar. Na lista, esses downloads têm a etiqueta **Torrent**, e **Copiar magnet** copia o link para compartilhar. **Assistir** abre o vídeo no seu player antes de terminar.
+
+Quem baixa um torrent também envia partes a outras pessoas, e o seu endereço IP fica visível para elas. Por padrão, o RBDM compartilha até enviar o tamanho do que baixou, a no máximo 2 MB/s. Mude ou desligue o compartilhamento após a conclusão em **Configurações > Torrents**. Torrents privados não oferecem Copiar magnet, para não expor a sua chave do site. As conexões usam TCP; o protocolo uTP ainda não é aceito.
+
+Para abrir magnets de qualquer programa com o RBDM, clique em **Usar o RBDM** nas configurações.
 
 ## Conta do YouTube
 
@@ -36,6 +46,10 @@ Acesse [Releases](https://github.com/rsfogaca86/RB-Download-Manager/releases/lat
 - **RBDM-Setup-X.Y.Z.exe**: instalador para Windows 10 e 11
 
 Quando sair uma versão nova, o RBDM avisa e basta clicar em **Atualizar agora**.
+
+## Licenças de terceiros
+
+Torrents usam [MonoTorrent](https://github.com/alanmcgovern/monotorrent), Mono.Nat e ReusableTasks, sob a licença MIT. Textos em [docs/TERCEIROS.txt](docs/TERCEIROS.txt).
 
 ## Desenvolvimento
 

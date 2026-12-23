@@ -68,6 +68,10 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopico
 Filename: "{app}\{#AppExe}"; Parameters: "--register"; Flags: runhidden waituntilterminated
 Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
 
+[UninstallRun]
+; Devolve os links magnet e os arquivos .torrent, só se ainda forem do RBDM.
+Filename: "{app}\{#AppExe}"; Parameters: "--unregister"; Flags: runhidden waituntilterminated; RunOnceId: "RBDMTorrents"
+
 [Registry]
 ; Remove na desinstalação o início com o Windows e o registro da ponte criados pelo aplicativo.
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "RBDM"; Flags: uninsdeletevalue dontcreatekey

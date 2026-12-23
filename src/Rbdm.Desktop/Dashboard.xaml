@@ -2,7 +2,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="RB Download Manager"
         Width="1140" Height="710" MinWidth="970" MinHeight="520" Background="{StaticResource Canvas}"
         Style="{StaticResource {x:Type Window}}" WindowStartupLocation="CenterScreen"
-        Closing="OnClosing" UseLayoutRounding="True" Typography.NumeralAlignment="Tabular">
+        Closing="OnClosing" AllowDrop="True" DragOver="DragOverWindow" Drop="DropOnWindow" UseLayoutRounding="True" Typography.NumeralAlignment="Tabular">
   <Window.Resources>
     <Style x:Key="Tab" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
       <Setter Property="BorderThickness" Value="0"/>
@@ -152,6 +152,7 @@
               <Button Style="{StaticResource Tab}" Content="{DynamicResource Ui.Music}" Tag="music" Click="SetCategory"/>
               <Button Style="{StaticResource Tab}" Content="{DynamicResource Ui.Pdfs}" Tag="pdf" Click="SetCategory"/>
               <Button Style="{StaticResource Tab}" Content="{DynamicResource Ui.Documents}" Tag="document" Click="SetCategory"/>
+              <Button Style="{StaticResource Tab}" Content="Torrents" Tag="torrent" Click="SetCategory"/>
               <Button Style="{StaticResource Tab}" Content="{DynamicResource Ui.Other}" Tag="other" Click="SetCategory"/>
             </StackPanel>
           </StackPanel>
@@ -243,6 +244,10 @@
                               VerticalAlignment="Center" ToolTip="{DynamicResource Ui.FileGone}">
                         <TextBlock Text="{DynamicResource Ui.Deleted}" Foreground="#AD3424" FontSize="11" FontWeight="SemiBold"/>
                       </Border>
+                      <Border DockPanel.Dock="Right" Visibility="{Binding TorrentVisibility}" Background="#E4ECFA" CornerRadius="4" Padding="6,1" Margin="8,0,0,0"
+                              VerticalAlignment="Center">
+                        <TextBlock Text="Torrent" Foreground="#245CB9" FontSize="11" FontWeight="SemiBold"/>
+                      </Border>
                       <TextBlock Text="{Binding Title}" ToolTip="{Binding Title}" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" FontSize="15" Foreground="{Binding TitleBrush}"/>
                     </DockPanel>
                     <TextBlock Text="{Binding Origin}" ToolTip="{Binding Origin}" TextTrimming="CharacterEllipsis" Foreground="{Binding SoftBrush}" Margin="0,4,0,0" FontSize="13"/>
@@ -280,6 +285,12 @@
                 <DockPanel Margin="54,0,6,9">
                   <ToggleButton DockPanel.Dock="Right" x:Name="Toggle" Style="{StaticResource SourcesToggle}" IsChecked="{Binding Expanded,Mode=TwoWay}"
                                 AutomationProperties.Name="Desempenho por fonte e conexão" ToolTip="Desempenho por fonte e conexão"/>
+                  <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Visibility="{Binding TorrentVisibility}" Margin="0,0,10,0">
+                    <Button Content="{Binding WatchText}" Click="WatchTorrent" Visibility="{Binding WatchVisibility}" FontSize="12" Padding="8,3" BorderThickness="0" Foreground="{StaticResource Accent}"/>
+                    <Button Content="{Binding StopSeedingText}" Click="StopSeeding" Visibility="{Binding SeedingVisibility}" FontSize="12" Padding="8,3" BorderThickness="0" Foreground="{StaticResource Muted}"/>
+                    <Button Content="{Binding MagnetText}" Click="CopyMagnet" FontSize="12" Padding="8,3" BorderThickness="0" Foreground="{StaticResource Accent}"
+                            ToolTip="{DynamicResource Ui.CopyMagnetTip}"/>
+                  </StackPanel>
                   <TextBlock DockPanel.Dock="Right" Text="{Binding Remaining}" Style="{StaticResource Cell}" Foreground="{StaticResource Muted}"/>
                   <TextBlock Text="{Binding Location}" ToolTip="{Binding Location}" Foreground="{Binding DetailBrush}"
                              FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,4,12,4">

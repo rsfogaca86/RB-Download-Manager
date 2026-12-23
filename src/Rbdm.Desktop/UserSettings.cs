@@ -6,7 +6,8 @@ namespace Rbdm.Desktop;
 
 internal sealed record UserSettings(string Language = "pt-BR", string Folder = "", int Concurrent = 3,
     int Connections = 16, bool Categorize = true, bool Notify = false, bool Schedule = false,
-    int StartHour = 0, int EndHour = 8, bool RememberWindow = true)
+    int StartHour = 0, int EndHour = 8, bool RememberWindow = true,
+    double SeedRatio = 1, int UploadLimit = 2)
 {
     private static string path = "";
     public static UserSettings Current { get; private set; } = new();
@@ -33,7 +34,8 @@ internal sealed record UserSettings(string Language = "pt-BR", string Folder = "
     private void Validate()
     {
         if (Concurrent is < 1 or > 8 || Connections is < 1 or > DownloadRequest.MaxConnections ||
-            StartHour is < 0 or > 23 || EndHour is < 0 or > 23 || Language is not ("pt-BR" or "en" or "es"))
+            StartHour is < 0 or > 23 || EndHour is < 0 or > 23 || Language is not ("pt-BR" or "en" or "es") ||
+            SeedRatio is not (-1 or 0 or 1 or 2) || UploadLimit is < 0 or > 1000)
             throw new ArgumentException(Ui.T("Confira as configurações."));
         if (Schedule && StartHour == EndHour)
             throw new ArgumentException(Ui.T("Escolha horários diferentes."));

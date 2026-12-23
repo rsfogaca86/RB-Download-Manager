@@ -243,7 +243,7 @@ internal static class Program
         if (!capture.Topmost) throw new Exception("A confirmação de arquivo não ficou à frente.");
         var folders = Path.Combine(root, "downloads", "RBDM Downloads");
         var auto = Path.Combine(folders, "Programas");
-        foreach (var cat in new[] { "Documentos", "PDFs", "Musicas", "Videos", "Programas" })
+        foreach (var cat in new[] { "Documentos", "PDFs", "Musicas", "Videos", "Programas", "Torrents" })
             if (!Directory.Exists(Path.Combine(folders, cat))) throw new Exception(cat);
         release.SetResult();
         await UntilAsync(() => ((System.Windows.Controls.ProgressBar)capture.FindName("Bar")).Value == 100);
@@ -314,6 +314,9 @@ internal static class Program
                 throw new Exception("Restaram dados após cancelar " + name);
         }
         Console.WriteLine("Categorias, recusa em andamento, X e descarte após 100% OK.");
+        menu[0].PerformClick();
+        await TorrentsAsync(window, root, folders);
+        window.Close();
         await SendAsync(server.Urls.Single() + "/active.bin");
         await UntilAsync(() => Capture() != null);
         Click(Capture()!, "Confirm");
@@ -321,13 +324,133 @@ internal static class Program
         menu[2].PerformClick();
     }
 
-    private static async Task SendAsync(string url, VideoSelection? video = null)
+    /// <summary>Torrent recebido pela ponte: janela, escolha de arquivos, etiqueta, magnet e categoria. Sem rede: só 127.0.0.1.</summary>
+    private static async Task TorrentsAsync(Dashboard window, string root, string folders)
+    {
+        var hidden = BindingFlags.Instance | BindingFlags.NonPublic;
+        TorrentService.LocalOnly = true;
+        var content = Directory.CreateDirectory(Path.Combine(root, "Curso de exemplo")).FullName;
+        foreach (var (name, size) in new[] { ("01 - Abertura.mp4", 5_000_000), ("02 - Primeira aula.mp4", 9_000_000), ("Material.pdf", 700_000), ("Leia-me.txt", 900) })
+            File.WriteAllBytes(Path.Combine(content, name), new byte[size]);
+        using var data = new MemoryStream();
+        var creator = new MonoTorrent.TorrentCreator(MonoTorrent.TorrentType.V1Only);
+        creator.Announces.Add(["http://127.0.0.1:9/announce"]);
+        await creator.CreateAsync(new MonoTorrent.TorrentFileSource(content), data);
+        async Task<TorrentDialog> OpenAsync(BrowserCommand command)
+        {
+            await CommandAsync(command);
+            await UntilAsync(() => System.Windows.Application.Current.Windows.OfType<TorrentDialog>().Any());
+            return System.Windows.Application.Current.Windows.OfType<TorrentDialog>().Single();
+        }
+        T Find<T>(System.Windows.FrameworkElement owner, string name) where T : class => (T)owner.FindName(name);
+        var dialog = await OpenAsync(new("torrent", Torrent: data.ToArray()));
+        await UntilAsync(() => Find<System.Windows.Controls.ListBox>(dialog, "Files").Items.Count == 4);
+        var items = Find<System.Windows.Controls.ListBox>(dialog, "Files").Items.OfType<TorrentDialog.Item>().ToArray();
+        items.Single(item => item.Path.EndsWith(".txt")).Selected = false;
+        Find<System.Windows.Controls.TextBox>(dialog, "Folder").Text += " ";
+        await Task.Delay(300);
+        if (!dialog.Topmost || dialog.Title != "Download torrent" || Find<System.Windows.Controls.TextBlock>(dialog, "Heading").Text != "Curso de exemplo" ||
+            Find<System.Windows.Controls.CheckBox>(dialog, "All").IsChecked != null || !Find<System.Windows.Controls.TextBlock>(dialog, "Count").Text.StartsWith("3 of 4") ||
+            Find<System.Windows.Controls.TextBox>(dialog, "Folder").Text.Trim() != Path.Combine(folders, "Torrents"))
+            throw new Exception("Janela do torrent: " + Find<System.Windows.Controls.TextBlock>(dialog, "Count").Text);
+        Render((System.Windows.FrameworkElement)dialog.Content, "RBDM_RENDER_TORRENT");
+        Press(Find<System.Windows.Controls.Button>(dialog, "Add"));
+        await UntilAsync(() => !dialog.IsVisible);
+        var list = Find<System.Windows.Controls.ListBox>(window, "TransferList");
+        TransferRow? Row() => list.Items.OfType<TransferRow>().FirstOrDefault(row => row.IsTorrent);
+        await UntilAsync(() => Row() is { Status: "Finding peers", WatchVisibility: System.Windows.Visibility.Visible });
+        if (Row() is not { Title: "Curso de exemplo", Format: "TOR", MagnetText: "Copy magnet", SeedingVisibility: System.Windows.Visibility.Collapsed })
+            throw new Exception("Linha do torrent.");
+        var queue = (DownloadQueue)typeof(Dashboard).GetField("queue", hidden)!.GetValue(window)!;
+        var link = queue.ShareLink(Row()!.Entry.Id);
+        if (!link.StartsWith("magnet:?xt=urn:btih:")) throw new Exception("Magnet: " + link);
+        var category = Find<System.Windows.Controls.StackPanel>(window, "Categories").Children.OfType<System.Windows.Controls.Button>().Single(b => (string)b.Tag == "torrent");
+        Press(category);
+        if (list.Items.Count != 1) throw new Exception("Categoria Torrents com " + list.Items.Count);
+        await Task.Delay(300);
+        Render((System.Windows.FrameworkElement)window.Content, "RBDM_RENDER_TORRENTS");
+        var again = await OpenAsync(new("torrent", link));
+        await UntilAsync(() => Find<System.Windows.Controls.TextBlock>(again, "Validation").Text == "This torrent is already in the list.");
+        if (Find<System.Windows.Controls.Button>(again, "Add").IsEnabled) throw new Exception("Torrent repetido aceito.");
+        again.Close();
+        var entry = Row()!.Entry;
+        if (!await queue.CancelAsync(entry.Id) || Directory.EnumerateDirectories(Path.Combine(folders, "Torrents")).Any()) throw new Exception("Cancelar torrent.");
+        var seeding = new TransferRow(entry with { State = TransferState.Completed, Seeding = true, Output = content, Swarm = new("", 2, 0, 3_145_728, 1_048_576, true) }, 0);
+        if (seeding is not { Status: "Sharing", Origin: "2 people connected · ↑ 1 MB/s · 3 MB uploaded", ActionText: "Show in folder", SeedingVisibility: System.Windows.Visibility.Visible })
+            throw new Exception("Compartilhando: " + seeding.Origin);
+        Press((System.Windows.Controls.Button)Find<System.Windows.Controls.StackPanel>(window, "Categories").Children[0]);
+        var options = new SettingsDialog(0);
+        options.Show();
+        await Task.Delay(300);
+        if (Find<System.Windows.Controls.ComboBox>(options, "Seed").SelectedIndex != 1 || Find<System.Windows.Controls.ComboBox>(options, "Upload").SelectedIndex != 1)
+            throw new Exception("Ajustes de torrent.");
+        Render((System.Windows.FrameworkElement)options.Content, "RBDM_RENDER_SETTINGS");
+        options.Close();
+        CheckRegistration();
+        Console.WriteLine("Torrent: janela, escolha de arquivos, etiqueta, magnet, categoria, repetido, cancelamento e ajustes: OK.");
+    }
+
+    [System.Runtime.InteropServices.DllImport("advapi32.dll")]
+    private static extern int RegOverridePredefKey(IntPtr key, IntPtr replacement);
+
+    /// <summary>Registro de magnet e .torrent dentro de uma chave descartável no lugar de HKEY_CURRENT_USER.</summary>
+    private static void CheckRegistration()
+    {
+        var user = new IntPtr(unchecked((int)0x80000001));
+        var sandbox = @"Software\RBDM-teste-" + Guid.NewGuid().ToString("N");
+        var methods = typeof(TorrentHandler).GetMethods(BindingFlags.Static | BindingFlags.NonPublic).ToDictionary(m => m.Name + m.GetParameters().Length);
+        string? Value(string key, string? name = null) { using var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(key); return k?.GetValue(name) as string; }
+        using (var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(sandbox))
+        {
+            if (RegOverridePredefKey(user, key.Handle.DangerousGetHandle()) != 0) throw new Exception("Chave de teste.");
+            try
+            {
+                const string classes = @"Software\Classes\";
+                using (var other = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(classes + "magnet\\shell\\open\\command")) other.SetValue(null, "\"C:\\outro.exe\" \"%1\"");
+                using (var other = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(classes + ".torrent")) other.SetValue(null, "Outro.Torrent");
+                methods["WriteProgram0"].Invoke(null, null);
+                if (Value(classes + @"magnet\shell\open\command")!.Contains("RBDM") || Value(classes + ".torrent") != "Outro.Torrent" ||
+                    Value(@"Software\RegisteredApplications", "RBDM") != @"Software\RBDM\Capabilities") throw new Exception("Registro tomou o lugar de outro programa.");
+                TorrentHandler.Unregister();
+                if (!Value(classes + @"magnet\shell\open\command")!.Contains("outro.exe") || Value(classes + ".torrent") != "Outro.Torrent" ||
+                    Value(@"Software\RegisteredApplications", "RBDM") != null) throw new Exception("Remoção mexeu no registro de outro programa.");
+                foreach (var name in new[] { "WriteProgram0", "TakeLink0", "TakeFile0" }) methods[name].Invoke(null, null);
+                if (!Value(classes + @"magnet\shell\open\command")!.EndsWith("RBDM.exe\" \"%1\"") || Value(classes + "magnet", "URL Protocol") != "" ||
+                    Value(classes + ".torrent") != "RBDM.Torrent" || !Value(classes + @"RBDM.Torrent\shell\open\command")!.Contains("RBDM.exe"))
+                    throw new Exception("Registro incompleto.");
+                TorrentHandler.Unregister();
+                if (Value(classes + @"magnet\shell\open\command") != null || Value(classes + ".torrent") != null || Value(classes + @"RBDM.Magnet\shell\open\command") != null)
+                    throw new Exception("Sobrou registro depois de remover.");
+            }
+            finally { RegOverridePredefKey(user, IntPtr.Zero); }
+        }
+        Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(sandbox);
+        Console.WriteLine("Registro de magnet e .torrent: respeita outro programa, assume e devolve: OK.");
+    }
+
+    private static void Press(System.Windows.Controls.Button button) =>
+        button.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+
+    private static void Render(System.Windows.FrameworkElement view, string variable)
+    {
+        if (Environment.GetEnvironmentVariable(variable) is not { } path) return;
+        var image = new System.Windows.Media.Imaging.RenderTargetBitmap((int)view.ActualWidth, (int)view.ActualHeight, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+        image.Render(view);
+        var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+        encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(image));
+        using var file = File.Create(path);
+        encoder.Save(file);
+    }
+
+    private static Task SendAsync(string url, VideoSelection? video = null) => CommandAsync(new(video == null ? "add" : "video", url, Video: video));
+
+    private static async Task CommandAsync(BrowserCommand command)
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         using var client = new NamedPipeClientStream(".", BrowserWire.PipeName, PipeDirection.InOut,
             PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
         await client.ConnectAsync(deadline.Token);
-        await BrowserWire.WriteAsync(client, new BrowserCommand(video == null ? "add" : "video", url, Video: video), deadline.Token);
+        await BrowserWire.WriteAsync(client, command, deadline.Token);
         var reply = await BrowserWire.ReadAsync<BrowserReply>(client, deadline.Token);
         if (!reply.Ok) throw new Exception(reply.Message);
     }

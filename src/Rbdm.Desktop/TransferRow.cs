@@ -28,7 +28,39 @@ public sealed class TransferRow(Transfer entry, double sampledAt) : INotifyPrope
         }), notice.Status);
     public System.Windows.Visibility NoticeVisibility => Entry.Notice is not null && (Expanded || Entry.State != TransferState.Completed)
         ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
-    public string Format => System.IO.Path.GetExtension(Title).TrimStart('.').ToUpperInvariant() switch
+    public bool IsTorrent => Entry.IsTorrent;
+    private static System.Windows.Visibility Show(bool on) => on ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
+    public System.Windows.Visibility TorrentVisibility => Show(IsTorrent);
+    /// <summary>Há vídeo ou música entre os arquivos escolhidos. Nulo enquanto a lista de arquivos não chega.</summary>
+    public bool? HasMedia { get; set; }
+    public System.Windows.Visibility WatchVisibility => Show(IsTorrent && HasMedia == true && Entry.State == TransferState.Running);
+    public System.Windows.Visibility SeedingVisibility => Show(Entry.Seeding);
+    private bool copied;
+    /// <summary>O link magnet acabou de ir para a área de transferência.</summary>
+    public bool Copied
+    {
+        get => copied;
+        set { copied = value; PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(MagnetText))); }
+    }
+    public string MagnetText => Ui.T(Copied ? "Copiado" : "Copiar magnet");
+    public string WatchText => Ui.T("Assistir");
+    public string StopSeedingText => Ui.T("Parar de compartilhar");
+    private string SwarmText
+    {
+        get
+        {
+            if (Entry.Swarm is not { } swarm) return Entry.Uploaded > 0 ? "BitTorrent · " + string.Format(Ui.T("{0} enviados"), Bytes(Entry.Uploaded)) : "BitTorrent";
+            var parts = new List<string>();
+            if (Entry.State == TransferState.Running)
+                parts.Add(string.Format(Ui.T("{0} pares, {1} completos"), swarm.Peers, swarm.Seeds));
+            else if (Entry.Seeding)
+                parts.Add(swarm.Peers == 1 ? Ui.T("1 pessoa conectada") : string.Format(Ui.T("{0} pessoas conectadas"), swarm.Peers));
+            if (swarm.UploadRate > 0) parts.Add($"↑ {Bytes(swarm.UploadRate)}/s");
+            if (swarm.Uploaded > 0) parts.Add(string.Format(Ui.T("{0} enviados"), Bytes(swarm.Uploaded)));
+            return parts.Count == 0 ? "BitTorrent" : string.Join(" · ", parts);
+        }
+    }
+    public string Format => IsTorrent ? "TOR" : System.IO.Path.GetExtension(Title).TrimStart('.').ToUpperInvariant() switch
     {
         "" => "ARQ",
         { Length: > 5 } => "ARQ",
@@ -52,7 +84,7 @@ public sealed class TransferRow(Transfer entry, double sampledAt) : INotifyPrope
         }
     }
     /// <summary>Unidade desconectada não conta como arquivo excluído.</summary>
-    public static bool FileGone(string path) => !System.IO.File.Exists(path) && System.IO.Directory.Exists(System.IO.Path.GetPathRoot(path));
+    public static bool FileGone(string path) => !System.IO.Path.Exists(path) && System.IO.Directory.Exists(System.IO.Path.GetPathRoot(path));
     public string Location => Entry.Error ?? Entry.Output ?? Entry.Request.Folder;
     public string SourceLabel => (Sources.Length == 1 ? Ui.T("1 fonte") : $"{Sources.Length}{Ui.T(" fontes")}") +
         (InUse == 0 ? "" : InUse == 1 ? Ui.T(" · 1 conexão") : $" · {InUse}{Ui.T(" conexões")}");
@@ -62,7 +94,7 @@ public sealed class TransferRow(Transfer entry, double sampledAt) : INotifyPrope
     public SourceLine[] Sources { get; private set; } = [];
     public string ActionText => Entry.State switch
     {
-        TransferState.Completed => Ui.T("Mostrar arquivo"),
+        TransferState.Completed => Ui.T(IsTorrent ? "Mostrar na pasta" : "Mostrar arquivo"),
         TransferState.Running or TransferState.Queued => Ui.T("Pausar"),
         TransferState.Pausing => Ui.T("Pausando…"),
         TransferState.Failed => Ui.T("Tentar de novo"),
@@ -85,14 +117,15 @@ public sealed class TransferRow(Transfer entry, double sampledAt) : INotifyPrope
     public double BytesPerSecond { get; private set; }
     public event PropertyChangedEventHandler? PropertyChanged;
     public string Title => Entry.Output is { } output ? System.IO.Path.GetFileName(output) : Entry.DisplayName;
-    public string Origin => new Uri(Entry.Request.Url).Host;
+    public string Origin => IsTorrent ? SwarmText : new Uri(Entry.Request.Url).Host;
     public string Status => Entry.State switch
     {
         TransferState.Queued => Ui.T(UserSettings.Current.AllowStart ? "Na fila" : "Aguardando horário"),
+        TransferState.Running when Entry.Swarm is { Phase.Length: > 0 } swarm => Ui.T(swarm.Phase),
         TransferState.Running when Entry.Total == Entry.Received => Ui.T("Finalizando"),
         TransferState.Running => Ui.T("Baixando"),
         TransferState.Paused => Ui.T("Pausado"), TransferState.Pausing => Ui.T("Pausando"),
-        TransferState.Completed => Ui.T(Missing ? "Excluído" : "Concluído"), TransferState.Failed => Ui.T("Falha"), _ => ""
+        TransferState.Completed => Ui.T(Missing ? "Excluído" : Entry.Seeding ? "Compartilhando" : "Concluído"), TransferState.Failed => Ui.T("Falha"), _ => ""
     };
     public string Amount => Entry.Total is { } total ? $"{Bytes(Entry.Received)} / {Bytes(total)}" : Bytes(Entry.Received);
     public double Percent => Entry.State == TransferState.Completed ? 100 :
@@ -135,7 +168,7 @@ public sealed class TransferRow(Transfer entry, double sampledAt) : INotifyPrope
     internal void Update(Transfer value, double now)
     {
         var stats = value.Sources ?? new[] { value.Request.Url }.Concat(value.Request.Mirrors ?? [])
-            .Select(url => new SourceStats(new Uri(url).Host, 0, 0, 0, 0,
+            .Select(url => new SourceStats(value.IsTorrent ? "BitTorrent" : new Uri(url).Host, 0, 0, 0, 0,
                 value.State == TransferState.Completed ? Ui.T("Sem histórico") : Ui.T("Aguardando"))).ToArray();
         var elapsed = now - sample;
         if (previous.Length != stats.Length || value.State != Entry.State)

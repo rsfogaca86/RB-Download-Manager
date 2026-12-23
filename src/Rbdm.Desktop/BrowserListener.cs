@@ -7,7 +7,8 @@ namespace Rbdm.Desktop;
 
 internal static class BrowserListener
 {
-    public static async Task ListenAsync(DownloadQueue queue, Action<Guid?> restore, Action<string> playlist, CancellationToken token)
+    public static async Task ListenAsync(DownloadQueue queue, Action<Guid?> restore, Action<string> playlist,
+        Action<TorrentSource> torrent, CancellationToken token)
     {
         var handlers = new List<Task>();
         try
@@ -19,7 +20,7 @@ internal static class BrowserListener
                 try { await pipe.WaitForConnectionAsync(token); }
                 catch { pipe.Dispose(); throw; }
                 handlers.RemoveAll(task => task.IsCompleted);
-                handlers.Add(HandleAsync(pipe, queue, restore, playlist, token));
+                handlers.Add(HandleAsync(pipe, queue, restore, playlist, torrent, token));
                 if (handlers.Count >= 7)
                     await Task.WhenAny(handlers);
             }
@@ -29,7 +30,7 @@ internal static class BrowserListener
     }
 
     private static async Task HandleAsync(NamedPipeServerStream pipe, DownloadQueue queue, Action<Guid?> restore,
-        Action<string> playlist, CancellationToken token)
+        Action<string> playlist, Action<TorrentSource> torrent, CancellationToken token)
     {
         using (pipe)
         using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(token))
@@ -51,6 +52,10 @@ internal static class BrowserListener
                     "prepare" => PrepareVideo(),
                     "video" when message is { Url: not null, Video: not null } => await AddAsync(message, queue, restore, deadline.Token),
                     "add" when message.Automatic == true && AltClickWatcher.Take(message.Client) => BrowserReply.Bypassed,
+                    "add" or "torrent" when message.Torrent is { Length: > 0 } data => OpenTorrent(TorrentSource.From(data), torrent),
+                    "add" or "torrent" when TorrentLinks.IsMagnet(message.Url) => OpenTorrent(new(message.Url), torrent),
+                    "add" when TorrentLinks.IsTorrentUrl(message.Url) || message.Url is not null && TorrentLinks.IsTorrentName(message.FileName) =>
+                        OpenTorrent(TorrentSource.From(await ReadTorrentAsync(message.Url!, deadline.Token)), torrent),
                     "add" when message.Url is not null => await AddAsync(message, queue, restore, deadline.Token),
                     "playlist" when YouTube.PlaylistId(message.Url) is { } list => OpenPlaylist(list, playlist),
                     _ => new(false, "Comando inválido.")
@@ -65,6 +70,20 @@ internal static class BrowserListener
             try { await BrowserWire.WriteAsync(pipe, reply, deadline.Token); }
             catch (Exception ex) when (ex is IOException or OperationCanceledException) { }
         }
+    }
+
+    private static BrowserReply OpenTorrent(TorrentSource source, Action<TorrentSource> torrent)
+    {
+        torrent(source);
+        return new(true, "Escolha os arquivos do torrent no RBDM.");
+    }
+
+    /// <summary>Baixa o .torrent e confere o conteúdo: um site pode responder com uma página de login no lugar dele.</summary>
+    internal static async Task<byte[]> ReadTorrentAsync(string url, CancellationToken token)
+    {
+        using var engine = new TransferEngine();
+        var data = await engine.ReadTorrentAsync(url, token);
+        return data is [(byte)'d', ..] ? data : throw new IOException("O site não entregou o arquivo .torrent. Continue pelo navegador.");
     }
 
     private static BrowserReply OpenPlaylist(string list, Action<string> playlist)
@@ -89,6 +108,7 @@ internal static class BrowserListener
             var title = DownloadRequest.CleanName((name ?? "Vídeo").Replace('/', '-').Replace('\\', '-'));
             name = $"{title[..Math.Min(125, title.Length)]} - {video.Height}p{(video.Premium ? " Premium" : "")}.{video.Ext}";
         }
+        else if (message.Audio is { } audio) video = VideoSelection.Pair(audio);
         var id = await queue.CaptureAsync(new DownloadRequest(message.Url!, DownloadsFolder(), name,
             Connections: UserSettings.Current.Connections, ExpectedSize: video?.Bytes ?? message.Size, Video: video), token, UserSettings.Current.Categorize);
         restore(id);

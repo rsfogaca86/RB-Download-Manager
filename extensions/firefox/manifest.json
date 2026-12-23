@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "RB Download Manager",
   "version": "0.5.30",
-  "description": "Detecte vídeos na aba e envie arquivos, vídeos e playlists do YouTube para o RB Download Manager no Windows.",
+  "description": "Detecte vídeos na aba e envie arquivos, torrents, vídeos e playlists do YouTube para o RB Download Manager no Windows.",
   "browser_specific_settings": {
     "gecko": {
       "id": "rbdm@rbdownloadmanager.local",
@@ -22,6 +22,11 @@
     "matches": ["https://cinemalivre.com.br/filmes/*"],
     "js": ["player-ui.js", "cinemalivre.js"],
     "run_at": "document_start"
+  }, {
+    "matches": ["http://*/*", "https://*/*"],
+    "js": ["magnet.js"],
+    "run_at": "document_start",
+    "all_frames": true
   }],
   "background": { "scripts": ["quality.js", "background.js"] },
   "action": { "default_popup": "popup.html", "default_icon": "icon.png" },

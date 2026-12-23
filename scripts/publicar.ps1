@@ -49,7 +49,7 @@ if ($FirefoxXpi) {
     if (-not (Test-Path -LiteralPath $FirefoxXpi)) { throw "Extensão assinada não encontrada: $FirefoxXpi" }
     Copy-Item -LiteralPath $FirefoxXpi -Destination (Join-Path $package 'extensions/rbdm-firefox.xpi') -Force
 }
-Copy-Item -LiteralPath (Join-Path $project 'docs/LEIA-ME.html') -Destination $package -Force
+Copy-Item -LiteralPath (Join-Path $project 'docs/LEIA-ME.html'), (Join-Path $project 'docs/TERCEIROS.txt') -Destination $package -Force
 $delivery = if ($universal) { Join-Path $base 'Entrega' } else { $base }
 New-Item -ItemType Directory -Path $delivery -Force | Out-Null
 # Cada arquivo publicado leva um .sha256, conferido pelo atualizador automático antes de instalar.

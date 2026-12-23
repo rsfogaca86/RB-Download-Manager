@@ -8,7 +8,8 @@ namespace Rbdm.Core;
 public sealed record AudioTrack(string Language, bool Original, string Id, string Ext, long? Bytes);
 
 public sealed record VideoSelection(int Height, int Width, int Fps, string Format, string Ext, long? Bytes,
-    string? Language = null, long? VideoBytes = null, string? VideoExt = null, bool Premium = false)
+    string? Language = null, long? VideoBytes = null, string? VideoExt = null, bool Premium = false,
+    string? Audio = null)
 {
     /// <summary>Formato escolhido só na hora de baixar: o maior até a altura indicada (itens de playlist).</summary>
     public const string AutoFormat = "auto";
@@ -20,6 +21,9 @@ public sealed record VideoSelection(int Height, int Width, int Fps, string Forma
 
     public static VideoSelection Stream(int maxHeight = 16384) => new(maxHeight, maxHeight, 0, StreamFormat, "mp4", null);
 
+    /// <summary>Imagem e som em endereços separados (Facebook, Instagram): o RBDM baixa os dois e entrega um MP4.</summary>
+    public static VideoSelection Pair(string audio) => Stream() with { Audio = DownloadRequest.ValidateUrl(audio) };
+
     [System.Text.Json.Serialization.JsonIgnore] public bool IsAuto => Format == AutoFormat;
     [System.Text.Json.Serialization.JsonIgnore] public bool IsStream => Format == StreamFormat;
 
@@ -27,6 +31,8 @@ public sealed record VideoSelection(int Height, int Width, int Fps, string Forma
     {
         if (Language != null && !Regex.IsMatch(Language, @"\A[a-zA-Z0-9-]{1,35}\z"))
             throw new ArgumentException("Idioma de áudio inválido.");
+        if (Audio != null && (!IsStream || DownloadRequest.ValidateUrl(Audio) != Audio))
+            throw new ArgumentException("Faixa de áudio inválida.");
         if (Height is < 1 or > 16384 || Width is < 1 or > 16384 || Fps is < 0 or > 1000 ||
             Ext is not ("mp4" or "webm" or "mkv") || Format is null ||
             Format is not (AutoFormat or StreamFormat) && !Regex.IsMatch(Format, @"\A[0-9]{1,6}(?:-[0-9]{1,3})?(?:\+[0-9]{1,6}(?:-[0-9]{1,3})?)?\z"))

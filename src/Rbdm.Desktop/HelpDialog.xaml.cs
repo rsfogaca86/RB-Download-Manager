@@ -23,6 +23,8 @@ public partial class HelpDialog : Window
             "As resoluções e os idiomas aparecem sem conta. Para ver também os formatos Premium da sua assinatura, clique em Conectar conta do YouTube na lista. Se o YouTube pedir confirmação para baixar, use o mesmo botão."),
         ("Vídeos de outros sites",
             "A detecção já vem ativada. Reproduza o vídeo e a seta verde aparece no player. Para desligar ou religar, use o botão em Vídeos desta aba, no ícone do RBDM no navegador."),
+        ("Torrents",
+            "Clique em um link magnet ou .torrent no navegador, abra o arquivo .torrent, arraste-o para a janela ou cole o link com Ctrl + N. Escolha os arquivos e a pasta; por padrão, vai para Torrents. Assistir abre o vídeo no player antes de o download acabar, e Copiar magnet gera o link para compartilhar. Na primeira vez, o Windows pode perguntar se o RBDM pode usar a rede: permitir aumenta a velocidade. Em Configurações você decide quanto compartilhar depois de concluir."),
         ("Janelas anônimas e privativas",
             "Abra Navegadores e clique em Liberar no navegador que você usa. Ele abre a página com a opção, que só você pode ligar, uma única vez. Os downloads feitos nessas janelas continuam aparecendo na lista do RBDM."),
         ("Colar links",

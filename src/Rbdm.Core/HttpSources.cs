@@ -71,6 +71,28 @@ internal sealed class HttpSources : IDisposable
         return Describe(response);
     }
 
+    /// <summary>Lê para a memória um arquivo pequeno, recusando o que passar do limite.</summary>
+    public async Task<byte[]> ReadSmallAsync(string url, int limit, CancellationToken token)
+    {
+        using var response = await SendAsync(url, null, null, null, token);
+        if (response.StatusCode != HttpStatusCode.OK) throw Refusal(response);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(30));
+        try
+        {
+            await using var input = await response.Content.ReadAsStreamAsync(deadline.Token);
+            using var output = new MemoryStream();
+            var buffer = new byte[65536];
+            while (await input.ReadAsync(buffer, deadline.Token) is > 0 and var count)
+            {
+                if (output.Length + count > limit) throw new IOException("O arquivo é maior que o esperado.");
+                output.Write(buffer, 0, count);
+            }
+            return output.ToArray();
+        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested) { throw new IOException("A origem parou de enviar dados."); }
+    }
+
     private static Source Describe(HttpResponseMessage response)
     {
         var endpoint = response.RequestMessage!.RequestUri!.AbsoluteUri;

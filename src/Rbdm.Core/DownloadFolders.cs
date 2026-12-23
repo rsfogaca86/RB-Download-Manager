@@ -2,7 +2,7 @@ namespace Rbdm.Core;
 
 public static class DownloadFolders
 {
-    public static readonly string[] Names = ["Documentos", "PDFs", "Musicas", "Videos", "Programas"];
+    public static readonly string[] Names = ["Documentos", "PDFs", "Musicas", "Videos", "Programas", "Torrents"];
 
     public static string Create(string downloads)
     {
@@ -17,6 +17,8 @@ public static class DownloadFolders
         return root;
     }
 
+    public static string ForTorrent(string root) => Path.Combine(root, "Torrents");
+
     public static string ForFile(string root, string name)
     {
         var category = Path.GetExtension(name).ToLowerInvariant() switch
@@ -27,6 +29,7 @@ public static class DownloadFolders
             ".odp" or ".epub" or ".txt" or ".csv" or ".rtf" or ".md" or ".xml" => "Documentos",
             ".mp4" or ".mkv" or ".webm" or ".avi" or ".mov" or ".mpg" or ".mpeg" or ".wmv" or
             ".m4v" or ".flv" or ".ts" or ".3gp" => "Videos",
+            ".torrent" => "Torrents",
             _ => "Programas"
         };
         return Path.Combine(root, category);

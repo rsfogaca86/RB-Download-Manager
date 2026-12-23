@@ -5,7 +5,7 @@ Gerenciador de downloads para Windows 10 e Windows 11, com interface nativa em p
 - Consulte a versão em execução abaixo de **Navegadores** na barra lateral ou passe o mouse sobre o ícone do RBDM na bandeja.
 - Ao colar uma URL, o aplicativo consulta o servidor, sugere o nome, usa as conexões configuradas e mostra tamanho e suporte a paralelismo. Campos alterados manualmente têm prioridade.
 - Para baixar vários arquivos, cole um link por linha em Novo download. A fila valida o lote e elimina links repetidos. Para combinar fontes do mesmo arquivo, use o campo Espelhos.
-- Use a barra lateral para combinar estado e tipo de arquivo. Pausar todos e Retomar todos operam sobre a fila completa. O limite de velocidade da fila HTTP é agregado e fica salvo entre sessões.
+- Use a barra lateral para combinar estado e tipo de arquivo. Pausar todos e Retomar todos operam sobre a fila completa. O limite de velocidade da fila é agregado e fica salvo entre sessões.
 - O aplicativo lembra posição, tamanho e estado normal ou maximizado da janela. Se você sair com a janela minimizada, ela volta no último estado visível. As preferências ficam em `preferences.json` na pasta de dados da conta, separadas de `queue.json`.
 - **Fechar (X)** envia o RBDM para a bandeja do Windows e mantém os downloads em andamento. Dê dois cliques no ícone para voltar. Com o botão direito, escolha **Abrir** ou **Sair**. Sair pausa as transferências e salva a fila. Abrir o executável de novo restaura a janela existente.
 - A lixeira de uma transferência concluída permite remover somente da lista ou enviar também o arquivo à Lixeira do Windows. Para transferências incompletas, a remoção descarta as partes temporárias.
@@ -20,7 +20,7 @@ Gerenciador de downloads para Windows 10 e Windows 11, com interface nativa em p
 
 ## Configurações
 
-Abra **Configurações** na barra lateral. Escolha português do Brasil, inglês ou espanhol para a interface principal do Windows. A extensão, o guia e algumas mensagens de diagnóstico continuam em português. Defina pasta, subpastas, avisos de conclusão, limite HTTP, número de downloads simultâneos e conexões por arquivo. Reduzir a concorrência não interrompe transferências já iniciadas.
+Abra **Configurações** na barra lateral. Escolha português do Brasil, inglês ou espanhol para a interface principal do Windows. A extensão, o guia e algumas mensagens de diagnóstico continuam em português. Defina pasta, subpastas, avisos de conclusão, limite de velocidade, compartilhamento de torrents, número de downloads simultâneos e conexões por arquivo. Reduzir a concorrência não interrompe transferências já iniciadas.
 
 O horário diário controla o início de tarefas, inclusive ao cruzar meia-noite. Deixe o RBDM em execução, inclusive na bandeja. Fora do intervalo, os itens ficam aguardando. Trabalhos interrompidos por uma saída completa continuam sujeitos à retomada manual. **Restaurar padrões** só altera as opções após salvar. Opções gerais ficam em `settings.json` na pasta da fila.
 
@@ -30,7 +30,7 @@ Marque **Iniciar com o Windows na bandeja do sistema** e salve para abrir o RBDM
 
 O RBDM começa a baixar em uma pasta temporária e aguarda **Confirmar e salvar** antes de entregar o arquivo. É possível trocar a pasta e o nome, preservando a extensão. **Cancelar**, fechar a confirmação ou sair do aplicativo descarta a captura pendente. O navegador pode mostrar a cópia original como cancelada. A extensão preserva esse registro e tenta retomar no navegador se a verificação inicial falhar.
 
-Em Downloads, o aplicativo cria **RBDM Downloads**. PDFs vão para **PDFs**, áudios (MP3, M4A, FLAC, WAV, OGG, Opus etc.) para **Musicas**, demais documentos para **Documentos** e vídeos para **Videos**. Os demais formatos, incluindo ZIP e ISO, vão para **Programas**. Uma pasta escolhida manualmente prevalece. Lotes usam a extensão do link.
+Em Downloads, o aplicativo cria **RBDM Downloads**. PDFs vão para **PDFs**, áudios (MP3, M4A, FLAC, WAV, OGG, Opus etc.) para **Musicas**, demais documentos para **Documentos** e vídeos para **Videos**. Torrents vão para **Torrents**. Os demais formatos, incluindo ZIP e ISO, vão para **Programas**. Uma pasta escolhida manualmente prevalece. Lotes usam a extensão do link.
 
 ## Captura e Alt + clique
 
@@ -53,6 +53,21 @@ Em `extensions/shared/background.js`, `webRequest.onResponseStarted` observa res
 **Qualidade.** A resposta HTTP só traz formato e tamanho. Quando a pessoa abre a lista, `readMedia` usa `extensions/shared/quality.js` para ler a resolução no começo do arquivo (MP4 e WebM/MKV, por `Range`, no máximo 12 trechos) ou no índice (HLS e DASH), sem cookies e com limite de 5 segundos. O resultado fica junto da fonte em `storage.session`, então cada vídeo é lido uma vez. "720p" é o lado menor da imagem, como em `Streams.cs`. Se a leitura falhar, vale a resolução do player em uso ou a escrita no endereço; sem nenhuma delas, a lista mostra "Qualidade não informada". Pedaços de vídeo dividido, que não tocam sozinhos, saem da lista. No Chromium o arquivo entra por `importScripts`; no Firefox, pelo manifesto. Teste sem navegador, com vídeos gerados pelo ffmpeg: `node tests/Rbdm.TrayChecks/qualidade.cjs`.
 
 Com Edge e `playwright-core` disponíveis, rode `node tests/Rbdm.TrayChecks/media.cjs`. O teste usa o manifesto publicado numa cópia temporária, simula a ponte e confere a detecção ligada sem clique e o botão de desligar. A suíte `Rbdm.Checks` verifica a confirmação de MP4 e HLS por MIME com arquivos gerados localmente. `node tests/Rbdm.TrayChecks/deteccao.cjs chrome|edge` parte da extensão da 0.5.28 (tag `v0.5.28`) sem a detecção ativada e confere a instalação nova e a atualização com o navegador aberto.
+
+**Facebook e Instagram.** Os servidores `*.fbcdn.net` e `*.cdninstagram.com` entregam cada faixa em intervalos pelos parâmetros `bytestart` e `byteend`; sem eles, o mesmo endereço assinado devolve a faixa inteira. Imagem e som são faixas separadas com o mesmo `xpv_asset_id`, no parâmetro `efg` (JSON em base64). `metaTrack` agrupa por esse número, `soundOf` acha o som e o pedido leva `audio` junto de `url`. O aplicativo monta um `info.json` com as duas faixas e o yt-dlp junta com o ffmpeg, sem converter. `pageVideos` procura no texto da página as outras qualidades do mesmo vídeo. Na mesma resolução, um arquivo que já traz som tem preferência. Os links expiram em algumas horas. Testes: `node tests/Rbdm.TrayChecks/redes.cjs` (simulado) e `Rbdm.Checks --par URL_IMAGEM URL_SOM` (links reais).
+
+## Torrents
+
+`TorrentService` usa o MonoTorrent 3.0.2, só com TCP (a biblioteca não tem uTP). A fila trata o torrent como um download comum, em vagas separadas das HTTP.
+
+- **Entrada:** `magnet.js` captura o clique em magnets; `background.js` baixa o `.torrent` com a sessão do site e manda o conteúdo pela ponte, no limite de 24 MB por mensagem. Também entram por argumento do executável, colagem, lote e arrastar.
+- **Dados:** ficam em `.rbdm-{id}/data` e vão para o destino no final. Nomes do torrent passam por validação para nunca sair da pasta. Os arquivos recebem a marca de origem da internet do Windows.
+- **Assistir:** `MediaServer` serve o arquivo só em `127.0.0.1`, com endereço aleatório, e pede primeiro as partes que o player lê. Trocar a ordem das partes exige parar e retomar o torrent, o que `WatchAsync` faz sozinho.
+- **Compartilhar:** `SeedRatio` (padrão 1; 0 desliga; -1 sem fim) e `UploadLimit` (padrão 2 MB/s). Seleção parcial não é compartilhada depois de concluir.
+- **Privados:** o link com a chave do site nunca aparece na lista, em Copiar magnet ou nas mensagens.
+- **Windows:** `TorrentHandler` registra o RBDM para `magnet:` e `.torrent` em `HKCU` sem tomar o lugar de outro programa. **Usar o RBDM**, nas configurações, assume. A desinstalação remove só o que é do RBDM.
+
+Testes: `Rbdm.Checks --torrent` (enxame local, sem internet), `node tests/Rbdm.TrayChecks/torrents.cjs` (navegador) e `Rbdm.TrayChecks` (janela, lista, ajustes e registro numa chave descartável).
 
 ## HLS e DASH
 
@@ -125,6 +140,8 @@ dotnet build RBDM.sln -c Release
 dotnet run --project tests/Rbdm.Checks -c Release
 .\scripts\publicar.ps1
 ```
+
+A suíte aceita `--torrent`, `--videos` e `--resto`, três partes independentes que podem rodar ao mesmo tempo. Sem argumento, roda inteira.
 
 Para testar a bandeja no Windows, primeiro escolha **Sair** no RBDM. Execute `dotnet run --project tests/Rbdm.TrayChecks -c Release`. Para incluir o teste de segunda abertura, acrescente `-- dist/RBDM-0.5.0-win-x86-x64-autonomo/RBDM.exe`. Para testar também o Edge com perfil temporário, registre o pacote x64, disponibilize o módulo Node.js `playwright-core` e acrescente `--edge` após o caminho do executável. A opção adicional `--video` testa um vídeo aberto da Blender Foundation e verifica resolução e áudio com FFprobe.
 

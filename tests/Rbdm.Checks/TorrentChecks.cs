@@ -1,0 +1,283 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Text;
+using Microsoft.AspNetCore.Hosting.Server.Features;
+using MonoTorrent;
+using MonoTorrent.BEncoding;
+using MonoTorrent.Client;
+using Rbdm.Core;
+
+/// <summary>Torrents num enxame que só existe neste computador: rastreador, semeador e o RBDM em 127.0.0.1.</summary>
+internal static class TorrentChecks
+{
+    private const string Hash = "0123456789ABCDEF0123456789ABCDEF01234567";
+
+    public static async Task RunAsync()
+    {
+        Links();
+        TorrentService.LocalOnly = true;
+        var root = Path.Combine(Path.GetTempPath(), "rbdm-torrent-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try { await SwarmAsync(root); }
+        finally
+        {
+            for (var attempt = 0; Directory.Exists(root) && attempt < 20; attempt++)
+                try { Directory.Delete(root, true); } catch (IOException) { await Task.Delay(200); }
+        }
+    }
+
+    private static void Links()
+    {
+        var magnet = $"magnet:?xt=urn:btih:{Hash.ToLowerInvariant()}&dn=Um%20Filme&tr=udp%3A%2F%2Ft.example%3A80&tr=javascript%3Aalert(1)";
+        Check(TorrentLinks.IsMagnet(magnet) && TorrentLinks.IsMagnet(Hash) && TorrentLinks.HashOf(magnet) == Hash, "magnet e hash reconhecidos");
+        Check(!TorrentLinks.IsMagnet("https://a.example/x.torrent") && !TorrentLinks.IsMagnet("magnet:?dn=x") && !TorrentLinks.IsMagnet("") &&
+            !TorrentLinks.IsMagnet("magnet:?xt=urn:btih:zzz") && !TorrentLinks.IsMagnet(null), "textos comuns recusados");
+        Check(TorrentLinks.NameOf(magnet) == "Um Filme" && !TorrentLinks.Normalize(magnet)!.Contains("javascript"), "nome e rastreadores válidos");
+        Check(TorrentLinks.IsTorrentUrl("https://a.example/x.TORRENT?k=1") && !TorrentLinks.IsTorrentUrl("https://a.example/x.zip"), "endereço de .torrent");
+        var request = new DownloadRequest(magnet, Path.GetTempPath()).Validate();
+        Check(request.Torrent is { Hash: Hash, Files: null } && request.FileName == "Um Filme" && request.Validate().Url == request.Url, "pedido de torrent estável");
+        // Caminhos perigosos dentro do torrent.
+        foreach (var bad in new[] { "../fora.txt", "a/../../fora.txt", "C:/fora.txt" })
+        {
+            var info = new BEncodedDictionary { ["name"] = (BEncodedString)"x", ["piece length"] = (BEncodedNumber)16384, ["pieces"] = new BEncodedString(new byte[20]),
+                ["files"] = new BEncodedList { new BEncodedDictionary { ["length"] = (BEncodedNumber)5,
+                    ["path"] = new BEncodedList(bad.Split('/').Select(part => (BEncodedValue)(BEncodedString)part)) } } };
+            var refused = false;
+            var temp = Path.Combine(Path.GetTempPath(), "rbdm-t-" + Guid.NewGuid().ToString("N"));
+            try { new TorrentService(temp).Import(new BEncodedDictionary { ["info"] = info }.Encode()); }
+            catch (IOException) { refused = true; }
+            catch (InvalidDataException) { refused = true; }
+            if (Directory.Exists(temp)) Directory.Delete(temp, true);
+            Check(refused, "caminho recusado: " + bad);
+        }
+        Console.WriteLine("Torrents: links magnet, hash e caminhos perigosos: OK.");
+    }
+
+    private static async Task SwarmAsync(string root)
+    {
+        // Rastreador mínimo: anota quem se anuncia e devolve os outros.
+        var swarm = new ConcurrentDictionary<string, ConcurrentDictionary<int, byte>>();
+        var keys = new ConcurrentBag<string>();
+        var builder = WebApplication.CreateBuilder();
+        builder.Logging.ClearProviders();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        await using var tracker = builder.Build();
+        tracker.Run(async context =>
+        {
+            if (context.Request.Path.Value!.EndsWith(".torrent"))
+            {
+                context.Response.ContentType = "application/octet-stream";
+                await context.Response.SendFileAsync(Path.Combine(root, "pacote.torrent"));
+                return;
+            }
+            var query = context.Request.QueryString.Value!;
+            keys.Add(context.Request.Path.Value!);
+            var id = query.Split("info_hash=")[1].Split('&')[0];
+            var port = int.Parse(context.Request.Query["port"]!);
+            var peers = swarm.GetOrAdd(id, _ => new());
+            if (context.Request.Query["event"] == "stopped") peers.TryRemove(port, out _);
+            else peers[port] = 0;
+            var others = peers.Keys.Where(other => other != port).SelectMany(other => new byte[] { 127, 0, 0, 1, (byte)(other >> 8), (byte)other }).ToArray();
+            await context.Response.Body.WriteAsync(new BEncodedDictionary { ["interval"] = (BEncodedNumber)60, ["min interval"] = (BEncodedNumber)1,
+                ["peers"] = new BEncodedString(others) }.Encode());
+        });
+        await tracker.StartAsync();
+        var announce = tracker.Urls.Single() + "/announce";
+
+        // Pacote com subpasta, arquivo vazio e um "vídeo" grande o bastante para pausar e assistir no meio.
+        var content = Path.Combine(root, "Pacote de teste");
+        Directory.CreateDirectory(Path.Combine(content, "extras"));
+        var random = new Random(7);
+        var video = new byte[24 * 1024 * 1024];
+        random.NextBytes(video);
+        var notes = new byte[70_000];
+        random.NextBytes(notes);
+        File.WriteAllBytes(Path.Combine(content, "filme.mp4"), video);
+        File.WriteAllBytes(Path.Combine(content, "extras", "notas ção.txt"), notes);
+        File.WriteAllBytes(Path.Combine(content, "vazio.txt"), []);
+        var creator = new TorrentCreator(TorrentType.V1Only) { PieceLength = 256 * 1024 };
+        creator.Announces.Add([announce]);
+        await creator.CreateAsync(new TorrentFileSource(content), Path.Combine(root, "pacote.torrent"));
+        var data = File.ReadAllBytes(Path.Combine(root, "pacote.torrent"));
+        var torrent = Torrent.Load(data);
+        var magnet = TorrentLinks.Build(torrent.InfoHashes, torrent.Name, [announce]);
+
+        using var seeder = new ClientEngine(Local(root, "semeador", 6 * 1024 * 1024));
+        var seed = await seeder.AddAsync(torrent, root);
+        await seed.HashCheckAsync(true);
+        await UntilAsync(() => seed.State == MonoTorrent.Client.TorrentState.Seeding, "semeador pronto");
+        // O motor só passa a aplicar o limite de velocidade um segundo depois de ligar.
+        await Task.Delay(1500);
+
+        var state = Path.Combine(root, "estado");
+        var downloads = Path.Combine(root, "Torrents");
+        await using (var queue = new DownloadQueue(state))
+        {
+            queue.ConfigureTorrents(0, 0);
+            queue.SetLimit(3 * 1024 * 1024);
+            // 1. Só o link magnet: descobre os arquivos, pausa, retoma, assiste no meio e conclui.
+            var id = queue.AddTorrent(magnet, downloads);
+            var repeated = false;
+            try { queue.AddTorrent(magnet, downloads); } catch (ArgumentException) { repeated = true; }
+            Check(repeated, "mesmo torrent recusado duas vezes");
+            await UntilAsync(() => Item(queue, id) is { Received: > 3_000_000 }, "torrent baixando");
+            Check(Item(queue, id) is { Swarm.Peers: > 0, FileName: "Pacote de teste", Total: var total } && total == video.Length + notes.Length, "tamanho, nome e pares: " + Item(queue, id));
+            Check(!Directory.Exists(Path.Combine(downloads, "Pacote de teste")), "destino vazio até concluir");
+            queue.Pause(id);
+            await UntilAsync(() => Item(queue, id).State == Rbdm.Core.TransferState.Paused, "torrent pausado");
+            var kept = Item(queue, id).Received;
+            queue.Resume(id);
+            await UntilAsync(() => Item(queue, id) is { State: Rbdm.Core.TransferState.Running, Swarm.Phase: "", Received: > 0 }, "torrent retomado");
+            Check(Item(queue, id).Received >= kept, "partes prontas aproveitadas ao retomar");
+
+            var url = await queue.WatchAsync(id, CancellationToken.None);
+            using var player = new HttpClient();
+            var before = Item(queue, id).State;
+            using (var far = new HttpRequestMessage(HttpMethod.Get, url))
+            {
+                far.Headers.Range = new RangeHeaderValue(video.Length - 100_000, null);
+                using var part = await player.SendAsync(far);
+                Check(part.StatusCode == HttpStatusCode.PartialContent && (await part.Content.ReadAsByteArrayAsync()).SequenceEqual(video[^100_000..]), "salto para o fim ao assistir");
+            }
+            Check(before == Rbdm.Core.TransferState.Running && url.StartsWith("http://127.0.0.1:"), "reprodução durante o download");
+            Check((await player.GetAsync(new Uri(new Uri(url), "/outro"))).StatusCode == HttpStatusCode.NotFound, "endereço do player é secreto");
+            // Lê o vídeo inteiro enquanto o download termina e o arquivo muda de lugar.
+            Check((await player.GetByteArrayAsync(url)).SequenceEqual(video), "vídeo inteiro pelo player");
+            var done = await FinishedAsync(queue, id);
+            Check(done.Output == Path.Combine(downloads, "Pacote de teste"), "entrega na pasta Torrents");
+            Check(File.ReadAllBytes(Path.Combine(done.Output!, "filme.mp4")).SequenceEqual(video) &&
+                File.ReadAllBytes(Path.Combine(done.Output!, "extras", "notas ção.txt")).SequenceEqual(notes) &&
+                new FileInfo(Path.Combine(done.Output!, "vazio.txt")).Length == 0, "arquivos idênticos");
+            Check((await player.GetByteArrayAsync(url)).SequenceEqual(video), "player continua depois de concluir");
+            Check(!Directory.EnumerateDirectories(downloads, ".rbdm-*").Any() && !done.Seeding, "temporários apagados, sem compartilhar");
+            if (OperatingSystem.IsWindows())
+                Check(File.ReadAllText(Path.Combine(done.Output!, "filme.mp4") + ":Zone.Identifier").Contains("ZoneId=3"), "marca de internet");
+            var share = queue.ShareLink(id);
+            Check(TorrentLinks.HashOf(share) == TorrentLinks.HashOf(magnet) && share.Contains(Uri.EscapeDataString(announce)), "link magnet para compartilhar");
+            Console.WriteLine("Torrents: magnet, pausa, retomada, assistir e entrega idêntica: OK.");
+
+            queue.SetLimit(0);
+            // 2. Só um arquivo escolhido, com o mesmo nome já no destino.
+            var info = queue.Torrents.Known(TorrentLinks.HashOf(magnet))!;
+            var notesIndex = info.Files.Single(file => file.Path.EndsWith("ção.txt")).Index;
+            var one = await FinishedAsync(queue, queue.AddTorrent(magnet, downloads, [notesIndex]));
+            Check(one.Output == Path.Combine(downloads, "Pacote de teste (1)") && one.Total == notes.Length &&
+                Directory.EnumerateFiles(one.Output!, "*", SearchOption.AllDirectories).Single().EndsWith("notas ção.txt"), "só o arquivo escolhido");
+            var recycled = "";
+            queue.Remove(one.Id, path => { recycled = path; Directory.Delete(path, true); });
+            Check(recycled == one.Output && queue.Torrents.Known(info.Hash) is not null, "remoção com a pasta");
+
+            // 3. Cancelar no meio não deixa nada para trás.
+            queue.SetLimit(3 * 1024 * 1024);
+            var canceled = queue.AddTorrent(magnet, downloads);
+            await UntilAsync(() => Item(queue, canceled) is { Received: > 1_000_000 }, "torrent a cancelar");
+            Check(await queue.CancelAsync(canceled) && !Directory.EnumerateDirectories(downloads, ".rbdm-*").Any(), "cancelado sem sobras");
+            queue.Remove(id);
+            Check(queue.Torrents.Known(info.Hash) is null, "dados do torrent apagados com o item");
+            Console.WriteLine("Torrents: escolha de arquivos, colisão de nome, remoção e cancelamento: OK.");
+
+            queue.SetLimit(0);
+            // 4. Compartilha depois de concluir e para na meta.
+            queue.ConfigureTorrents(1, 0);
+            var shared = await FinishedAsync(queue, queue.AddTorrent(magnet, downloads));
+            Check(shared.Seeding && shared.Output!.EndsWith("(1)"), "compartilhando ao concluir");
+        }
+        // O semeador original sai: tudo o que o segundo RBDM receber vem do primeiro, já numa nova execução.
+        await seed.StopAsync();
+        swarm.Clear();
+        await using (var first = new DownloadQueue(state))
+        await using (var second = new DownloadQueue(Path.Combine(root, "estado2")))
+        {
+            first.ConfigureTorrents(1, 0);
+            second.ConfigureTorrents(0, 0);
+            var owner = first.Snapshot().Single();
+            Check(owner.Seeding, "compartilhamento retomado na nova execução");
+            await UntilAsync(() => swarm.Values.Any(peers => !peers.IsEmpty), "semeador anunciado");
+            var copy = await FinishedAsync(second, second.AddTorrent(first.ShareLink(owner.Id), Path.Combine(root, "outro PC")));
+            Check(File.ReadAllBytes(Path.Combine(copy.Output!, "filme.mp4")).SequenceEqual(video), "baixado a partir de outro RBDM pelo link compartilhado");
+            await UntilAsync(() => !Item(first, owner.Id).Seeding, "parada ao atingir a meta");
+            Check(Item(first, owner.Id).Uploaded >= video.Length, "total enviado registrado");
+        }
+        Console.WriteLine("Torrents: compartilhamento, nova execução, meta e link entre dois RBDM: OK.");
+
+        // 5. Torrent privado: a chave pessoal do rastreador nunca aparece no link nem na fila.
+        var secret = tracker.Urls.Single() + "/CHAVEPESSOAL/announce";
+        var hidden = new TorrentCreator(TorrentType.V1Only) { PieceLength = 256 * 1024, Private = true };
+        hidden.Announces.Add([secret]);
+        var one2 = Path.Combine(content, "filme.mp4");
+        using var stream = new MemoryStream();
+        await hidden.CreateAsync(new TorrentFileSource(one2), stream);
+        var closed = await seeder.AddAsync(Torrent.Load(stream.ToArray()), content);
+        await closed.HashCheckAsync(true);
+        var privateState = Path.Combine(root, "privado");
+        await using (var queue = new DownloadQueue(privateState))
+        {
+            queue.ConfigureTorrents(0, 0);
+            var info = queue.Torrents.Import(stream.ToArray());
+            var done = await FinishedAsync(queue, queue.AddTorrent(info.Magnet, downloads));
+            var refused = false;
+            try { queue.ShareLink(done.Id); } catch (InvalidOperationException) { refused = true; }
+            Check(info.Private && refused && !File.ReadAllText(Path.Combine(privateState, "queue.json")).Contains("CHAVEPESSOAL"), "chave pessoal protegida");
+            Check(File.ReadAllBytes(done.Output!).SequenceEqual(video) && Path.GetFileName(done.Output) == "filme.mp4", "torrent de um arquivo só");
+            Check(keys.Any(path => path.Contains("CHAVEPESSOAL")), "rastreador privado consultado");
+        }
+        await closed.StopAsync();
+        Console.WriteLine("Torrents: privado sem vazar a chave e arquivo único: OK.");
+    }
+
+    /// <summary>Uso manual: baixa um torrent público e legal para conferir DHT e rastreadores reais.</summary>
+    public static async Task PublicAsync(string link)
+    {
+        var root = Path.Combine(Path.GetTempPath(), "rbdm-torrent-real-" + Guid.NewGuid().ToString("N"));
+        await using (var queue = new DownloadQueue(Path.Combine(root, "estado")))
+        {
+            queue.ConfigureTorrents(0, 1024 * 1024);
+            var clock = Stopwatch.StartNew();
+            if (TorrentLinks.IsTorrentUrl(link))
+            {
+                using var engine = new TransferEngine();
+                link = queue.Torrents.Import(await engine.ReadTorrentAsync(link, CancellationToken.None)).Magnet;
+            }
+            var id = queue.AddTorrent(link, Path.Combine(root, "Torrents"));
+            while (clock.Elapsed < TimeSpan.FromSeconds(55))
+            {
+                await Task.Delay(5000);
+                var item = Item(queue, id);
+                Console.WriteLine($"{clock.Elapsed.TotalSeconds,4:0}s {item.State} {item.FileName} {item.Received / 1e6:0.0}/{item.Total / 1e6:0.0} MB pares={item.Swarm?.Peers} seeds={item.Swarm?.Seeds} {item.Swarm?.Phase} {item.Error}");
+                if (item.State is Rbdm.Core.TransferState.Completed or Rbdm.Core.TransferState.Failed) break;
+            }
+        }
+        Directory.Delete(root, true);
+    }
+
+    private static EngineSettings Local(string root, string name, int upload) => new EngineSettingsBuilder
+    {
+        CacheDirectory = Path.Combine(root, name), AllowPortForwarding = false, AllowLocalPeerDiscovery = false, DhtEndPoint = null,
+        AutoSaveLoadDhtCache = false, AutoSaveLoadFastResume = false, ListenEndPoints = new() { ["ipv4"] = new(IPAddress.Loopback, 0) },
+        MaximumUploadRate = upload
+    }.ToSettings();
+
+    private static Transfer Item(DownloadQueue queue, Guid id) => queue.Snapshot().Single(item => item.Id == id);
+
+    private static async Task<Transfer> FinishedAsync(DownloadQueue queue, Guid id)
+    {
+        await UntilAsync(() => Item(queue, id).State is Rbdm.Core.TransferState.Completed or Rbdm.Core.TransferState.Failed, "conclusão");
+        var item = Item(queue, id);
+        Check(item.State == Rbdm.Core.TransferState.Completed, "torrent concluído: " + item.Error);
+        return item;
+    }
+
+    private static async Task UntilAsync(Func<bool> ready, string what)
+    {
+        for (var clock = Stopwatch.StartNew(); clock.Elapsed < TimeSpan.FromSeconds(60); await Task.Delay(50))
+            if (ready()) return;
+        throw new Exception("Tempo esgotado: " + what);
+    }
+
+    private static void Check(bool ok, string what)
+    {
+        if (!ok) throw new Exception("Falhou: " + what);
+    }
+}

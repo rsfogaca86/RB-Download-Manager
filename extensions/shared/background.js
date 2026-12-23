@@ -38,6 +38,22 @@ const videoTypes = new Map([
     ["video/3gpp", "3gp"], ["video/x-ms-wmv", "wmv"], ["video/x-flv", "flv"]
 ]);
 
+// Facebook e Instagram pedem cada faixa em intervalos (bytestart e byteend no endereço). Sem eles, o mesmo endereço traz a
+// faixa inteira. O campo efg diz a que vídeo ela pertence, a duração e se é a do som.
+function metaTrack(url) {
+    const address = new URL(url);
+    if (!/(^|\.)(fbcdn\.net|cdninstagram\.com)$/i.test(address.hostname)) return;
+    const whole = url.replace(/([?&])(?:bytestart|byteend)=\d*(?=&|$)/g, "$1").replace(/&&+/g, "&").replace("?&", "?").replace(/[?&]$/, "");
+    const track = { url: whole, cut: whole !== url };
+    try {
+        const data = JSON.parse(atob(address.searchParams.get("efg").replace(/-/g, "+").replace(/_/g, "/")));
+        const tag = String(data.vencode_tag ?? "");
+        if (data.xpv_asset_id) Object.assign(track, { asset: String(data.xpv_asset_id), seconds: Number(data.duration_s) || undefined,
+            track: /audio/i.test(tag) ? "audio" : /progressive/i.test(tag) ? "whole" : "video" });
+    } catch { /* Sem o campo, a faixa aparece sozinha na lista. */ }
+    return track;
+}
+
 function detectVideo({ url, method, statusCode, responseHeaders = [] }) {
     if (method !== "GET" || ![200, 206].includes(statusCode) || url.length > 8192 || !directLink(url)) return;
     const { hostname, pathname } = new URL(url);
@@ -59,7 +75,8 @@ function detectVideo({ url, method, statusCode, responseHeaders = [] }) {
     const format = type || (suffix.exec(path) || suffix.exec(file))?.[1].toLowerCase();
     if (!format) return;
     const size = Number(statusCode === 206 ? header("content-range")?.split("/")[1] : header("content-length"));
-    return { url, format, size: Number.isSafeInteger(size) && size > 0 ? size : null };
+    const { cut, ...meta } = metaTrack(url) ?? {};
+    return { url, format, size: !cut && Number.isSafeInteger(size) && size > 0 ? size : null, ...meta };
 }
 
 // Uma alteração por vez em cada aba: o player pode pedir várias faixas no mesmo instante.
@@ -79,10 +96,14 @@ function queueMedia(tabId, change) {
     pendingMedia.set(tabId, task);
     return task;
 }
-function updateMedia(tabId, video, frameId = 0) {
+function updateMedia(tabId, video, frameId = 0, samePage = false) {
     const key = "media:" + tabId;
     queueMedia(tabId, async () => {
-        if (!video && !frameId) return api.storage.session.remove(key);
+        if (!video && !frameId) {
+            // Facebook e Instagram trocam o endereço sem trocar de página, e o vídeo seguinte já foi carregado antes disso.
+            const kept = samePage ? ((await api.storage.session.get(key))[key] ?? []).filter(item => item.asset) : [];
+            return kept.length ? api.storage.session.set({ [key]: kept }) : api.storage.session.remove(key);
+        }
         if (!await detecting()) return;
         const list = (await api.storage.session.get(key))[key] ?? [];
         if (!video) {
@@ -90,10 +111,16 @@ function updateMedia(tabId, video, frameId = 0) {
                 await api.storage.session.set({ [key]: list.filter(item => item.frameId !== frameId) });
             return;
         }
-        if (list.some(item => item.url === video.url && item.frameId === frameId)) return;
+        const known = list.findIndex(item => item.url === video.url && item.frameId === frameId);
+        if (known >= 0) {
+            // O vídeo que está tocando continua pedindo intervalos: fica entre os mais recentes.
+            if (!video.asset || known >= list.length - 8) return;
+            list.push(...list.splice(known, 1));
+            return api.storage.session.set({ [key]: list });
+        }
         const first = !list.some(item => item.frameId === frameId);
         list.push({ ...video, frameId, id: crypto.randomUUID() });
-        if (list.length > 24) {
+        if (list.length > (video.asset ? 60 : 24)) {
             const direct = list.findIndex(item => item.format !== "hls" && item.format !== "dash");
             list.splice(Math.max(0, direct), 1);
         }
@@ -103,12 +130,12 @@ function updateMedia(tabId, video, frameId = 0) {
 }
 
 // Só quando a pessoa abre a lista: lê a qualidade dos vídeos ainda sem ela e guarda o que descobriu.
-async function readMedia(tabId, frameId) {
+async function readMedia(tabId, frameId, wanted = rbdmQuality.recent) {
     const key = "media:" + tabId;
     await pendingMedia.get(tabId);
     const load = async () => (await api.storage.session.get(key))[key] ?? [];
     const own = list => frameId === undefined ? list : list.filter(item => item.frameId === frameId);
-    const list = own(await load()), found = new Map();
+    const list = wanted(own(await load())), found = new Map();
     await Promise.all(list.filter(item => !item.info).map(async item => {
         const info = await rbdmQuality.read(item);
         if (info) found.set(item.id, info);
@@ -125,13 +152,14 @@ const onlyParts = "Este site envia o vídeo em pedaços que não tocam sozinhos.
 
 api.webRequest.onResponseStarted.addListener(details => {
     if (details.tabId < 0) return;
+    if (details.type === "main_frame") updateMedia(details.tabId);
     if (details.type === "sub_frame" && details.frameId > 0) updateMedia(details.tabId, null, details.frameId);
     const video = detectVideo(details);
     if (video) updateMedia(details.tabId, video, details.frameId);
 }, { urls: mediaSites, types: ["media", "xmlhttprequest", "object", "other", "sub_frame", "main_frame"] },
 ["responseHeaders"]);
 api.tabs.onUpdated.addListener((tabId, change) => {
-    if (change.status === "loading" || change.url) updateMedia(tabId);
+    if (change.status === "loading" || change.url) updateMedia(tabId, null, 0, true);
 });
 api.tabs.onRemoved.addListener(tabId => updateMedia(tabId));
 api.permissions.onRemoved.addListener(permissions => { if (permissions.origins?.length) void stopDetection(); });
@@ -159,6 +187,70 @@ async function showPlayer(tabId, frameId) {
     } catch { /* Leitor interno ou frame já encerrado. A lista do painel continua disponível. */ }
 }
 
+const wholeUrl = src => { try { return metaTrack(src)?.url ?? src; } catch { return src; } };
+
+// Numa página com vários vídeos do Facebook ou Instagram, fica só o que está no player: pelo endereço ou, com o endereço
+// escondido (blob:), pela duração.
+function playing(list, src, seconds) {
+    const tracks = list.filter(item => item.asset);
+    if (!tracks.length) return list;
+    const exact = list.find(item => item.url === src);
+    if (exact) return exact.asset ? tracks.filter(item => item.asset === exact.asset) : list;
+    if (!/^(blob:|$)/.test(src ?? "")) return list;
+    const close = tracks.filter(item => item.seconds && seconds > 0 && Math.abs(item.seconds + .5 - seconds) <= 1.2);
+    return close.length ? close : rbdmQuality.recent(tracks, 1);
+}
+
+// Roda na página: os endereços de vídeo que ela já trouxe, inclusive as qualidades que o player ainda não pediu.
+function pageVideos() {
+    const found = new Set();
+    for (const { textContent: text } of document.scripts) {
+        if (!/\.mp4\?/.test(text)) continue;
+        const plain = text.replace(/\\+u([0-9a-f]{4})/gi, (_, code) => String.fromCharCode(parseInt(code, 16)))
+            .replace(/\\+\//g, "/").replace(/&amp;/g, "&");
+        for (const [url] of plain.matchAll(/https?:\/\/[\w.-]+\.(?:fbcdn\.net|cdninstagram\.com)(?::\d+)?\/[^\s"'<>\\]+\.mp4\?[^\s"'<>\\]+/g)) found.add(url);
+        if (found.size > 400) break;
+    }
+    return [...found];
+}
+
+async function addPageVideos(tabId, frameId, choose) {
+    const key = "media:" + tabId;
+    const own = ((await api.storage.session.get(key))[key] ?? []).filter(item => item.frameId === frameId);
+    const assets = new Set(choose(own).map(item => item.asset).filter(Boolean));
+    if (!assets.size) return;
+    let urls = [];
+    try { [{ result: urls }] = await api.scripting.executeScript({ target: { tabId, frameIds: [frameId] }, func: pageVideos }); }
+    catch { return; }
+    const known = new Set(own.map(item => item.url)), extra = [];
+    for (const url of urls ?? []) {
+        const { cut, ...meta } = url.length <= 8192 && directLink(url) && metaTrack(url) || {};
+        if (!assets.has(meta.asset) || known.has(meta.url) || extra.length >= 24) continue;
+        known.add(meta.url);
+        extra.push({ format: "mp4", size: null, ...meta, page: true, frameId, id: crypto.randomUUID() });
+    }
+    if (extra.length) await queueMedia(tabId, async () => {
+        const now = (await api.storage.session.get(key))[key];
+        // Antes dos observados: não empurram para fora o vídeo que está tocando.
+        if (now) await api.storage.session.set({ [key]: [...extra, ...now] });
+    });
+}
+
+// Durações iguais: decide a proporção da imagem e, se ainda houver dúvida, o vídeo pedido por último.
+function sameShape(list, width, height) {
+    const assets = [...new Set(list.filter(item => item.asset).map(item => item.asset))];
+    if (assets.length < 2) return list;
+    const fits = asset => list.some(({ asset: own, info }) => own === asset && info?.width && height > 0 &&
+        Math.abs(info.width / info.height - width / height) < .04);
+    const chosen = assets.findLast(fits) ?? assets.at(-1);
+    return list.filter(item => item.asset === chosen);
+}
+
+function pageTitle(tab) {
+    // "(3) Facebook": o número é o contador de avisos da página.
+    return (/^https?:\/\//i.test(tab.title) ? "" : tab.title || "").replace(/^\(\d+\+?\)\s*/, "").replace(/[\\/]/g, "-").slice(0, 125).trim() || "Vídeo";
+}
+
 // Um frame só pode selecionar uma resposta já observada nele. O endereço fica no worker.
 async function playerRequest(message, sender) {
     const tab = sender.tab;
@@ -168,21 +260,25 @@ async function playerRequest(message, sender) {
     const key = "media:" + tab.id;
     const list = ((await api.storage.session.get(key))[key] || []).filter(item => item.frameId === sender.frameId);
     if (message.command === "playerSources") {
-        const read = await readMedia(tab.id, sender.frameId), current = read.find(item => item.url === message.src);
+        const { width, height, seconds } = message, source = wholeUrl(message.src);
+        const choose = all => playing(all, source, seconds);
+        await addPageVideos(tab.id, sender.frameId, choose);
+        const read = await readMedia(tab.id, sender.frameId, choose);
+        const current = read.find(item => item.url === source && !item.asset);
         // O player já sabe a resolução do vídeo que está tocando, mesmo que o servidor recuse a leitura.
-        const { width, height } = message;
         if (current && !current.info?.width && [width, height].every(n => Number.isInteger(n) && n > 0 && n <= 16384))
             current.info = { ...current.info, width, height };
-        const items = rbdmQuality.describe(read).filter(item => !current || item.id === current.id);
+        const items = rbdmQuality.describe(sameShape(read, width, height)).filter(item => !current || item.id === current.id);
         return { ok: true, items: items.map(({ id, title, detail }) => ({ id, title, detail })),
             message: read.length && !items.length ? onlyParts : undefined };
     }
     const item = list.find(entry => entry.id && entry.id === message.id);
     if (!item) return { ok: false, message: "A página mudou. Abra a lista novamente." };
     const ext = ["hls", "dash"].includes(item.format) ? "mp4" : item.format;
-    const title = (/^https?:\/\//i.test(tab.title) ? "" : tab.title || "").replace(/[\\/]/g, "-").slice(0, 125).trim() || "Vídeo";
+    const title = pageTitle(tab);
     const fileName = title.toLowerCase().endsWith("." + ext) ? title : title + "." + ext;
-    return send({ command: "add", url: item.url, fileName, size: item.size || undefined });
+    const { audio } = rbdmQuality.describe(list).find(entry => entry.id === item.id) ?? {};
+    return send({ command: "add", url: item.url, fileName, size: item.size || undefined, audio });
 }
 
 // Sessão do YouTube do próprio usuário. Só depois da autorização no painel, só cookies de youtube.com e só para a
@@ -267,9 +363,33 @@ async function youtubeSend(command, tab, useAccount = true) {
     return { ...reply, accountState: account.state };
 }
 
-async function send(command) {
+// Torrents: o link magnet segue como texto. O arquivo .torrent é lido aqui, com a sessão da pessoa naquele site, porque
+// rastreadores privados só o entregam a quem está conectado. Se vier outra coisa (página de login), devolve nulo.
+const isMagnet = value => typeof value === "string" && value.length <= 16384 && /^magnet:\?/i.test(value);
+function isTorrent({ mime, filename, finalUrl, url }) {
+    return mime === "application/x-bittorrent" || [filename, finalUrl, url].some(value => {
+        try { return /\.torrent$/i.test(value && /^https?:/i.test(value) ? new URL(value).pathname : value ?? ""); } catch { return false; }
+    });
+}
+async function readTorrent(url, incognito) {
+    try {
+        // Numa janela anônima a sessão da pessoa não chega aqui, e a da janela normal não deve ser usada.
+        const response = await fetch(url, { credentials: incognito ? "omit" : "include", signal: AbortSignal.timeout(20000) });
+        if (!response.ok || Number(response.headers.get("content-length")) > 16777216) return null;
+        const data = new Uint8Array(await response.arrayBuffer());
+        if (data[0] !== 100 || data.length > 16777216) return null;
+        let text = "";
+        for (let at = 0; at < data.length; at += 32768) text += String.fromCharCode(...data.subarray(at, at + 32768));
+        return { command: "torrent", torrent: btoa(text) };
+    } catch { return null; }
+}
+
+async function send(command, incognito) {
+    if (command.command === "add" && isMagnet(command.url)) command = { command: "torrent", url: command.url };
+    else if (command.command === "add" && !command.automatic && directLink(command.url) && isTorrent(command))
+        command = await readTorrent(command.url, incognito) ?? command;
     if (command.command === "add" && !directLink(command.url)) {
-        return { ok: false, message: "Informe um link direto HTTP ou HTTPS." };
+        return { ok: false, message: "Informe um link direto HTTP, HTTPS ou magnet." };
     }
     try {
         return await api.runtime.sendNativeMessage(host, command);
@@ -390,13 +510,21 @@ api.runtime.onInstalled.addListener(() => {
 
 api.contextMenus.onClicked.addListener(async (info, tab) => {
     if (info.menuItemId !== "rbdm-download") return;
-    const reply = await send({ command: "add", url: info.linkUrl });
+    const reply = await send({ command: "add", url: info.linkUrl }, tab?.incognito);
     await feedback(reply);
 });
 
 api.runtime.onMessage.addListener((message, sender, respond) => {
     if (sender.tab && ["playerSources", "playerCapture"].includes(message?.command)) {
         playerRequest(message, sender).then(respond, () => respond({ ok: false, message: "Recarregue a página." }));
+        return true;
+    }
+    if (sender.tab && message?.command === "magnet") {
+        if (!isMagnet(message.url)) return false;
+        send({ command: "torrent", url: message.url }).then(async reply => {
+            await feedback(reply);
+            respond(reply);
+        });
         return true;
     }
     if (sender.tab && sender.frameId === 0 && message?.command === "youtubeAccount") {
@@ -478,7 +606,8 @@ api.runtime.onMessage.addListener((message, sender, respond) => {
         return true;
     }
     if (!["add", "ping"].includes(message?.command)) return false;
-    send({ command: message.command, url: message.url, fileName: message.fileName, size: message.size }).then(respond);
+    send({ command: message.command, url: message.url, fileName: message.fileName, size: message.size,
+        audio: directLink(message.audio) ? message.audio : undefined }, message.incognito === true).then(respond);
     return true;
 });
 
@@ -496,7 +625,11 @@ function knownSize(item) {
     return Number.isSafeInteger(item.totalBytes) && item.totalBytes > 0 ? item.totalBytes : undefined;
 }
 
-function handOff(item, size, fileName) {
+async function handOff(item, size, fileName) {
+    if (isTorrent(item)) {
+        const torrent = await readTorrent(item.finalUrl || item.url, item.incognito);
+        if (torrent) return send({ ...torrent, automatic: true, client: clientName() });
+    }
     return send({ command: "add", url: item.finalUrl || item.url, size, fileName, automatic: true, client: clientName() });
 }
 
@@ -507,7 +640,7 @@ async function takeOver(item) {
     try {
         const { automatic, minimumMiB } = await api.storage.local.get(defaults);
         const size = knownSize(item);
-        if (!automatic || !eligible(item) || !largeEnough(size, minimumMiB)) return false;
+        if (!automatic || !eligible(item) || !isTorrent(item) && !largeEnough(size, minimumMiB)) return false;
         reply = await handOff(item, size, item.filename?.split(/[\\/]/).pop() || undefined);
         if (!reply.ok) return false;
         await api.downloads.cancel(item.id);
@@ -533,10 +666,12 @@ async function consider(id) {
         for (const delay of [0, 150, 400, 900]) {
             if (delay) await new Promise(resolve => setTimeout(resolve, delay));
             const [item] = await api.downloads.search({ id });
-            if (!item || item.paused || item.state !== "in_progress") return;
+            // Um .torrent é tão pequeno que costuma terminar antes deste ponto.
+            const torrent = item && isTorrent(item) && Date.now() - Date.parse(item.startTime) < 60000;
+            if (!item || item.paused || item.state !== "in_progress" && !(torrent && item.state === "complete")) return;
             const size = knownSize(item);
-            if (!eligible(item) || !size && delay !== 900) continue;
-            if (!largeEnough(size, minimumMiB)) return;
+            if (!eligible({ ...item, state: "in_progress" }) || !size && delay !== 900) continue;
+            if (!torrent && !largeEnough(size, minimumMiB)) return;
 
             attempted.add(id);
             if (attempted.size > 512) attempted.delete(attempted.values().next().value);

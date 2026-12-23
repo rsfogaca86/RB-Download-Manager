@@ -31,10 +31,15 @@ public sealed class DownloadQueue : IAsyncDisposable
 
     private bool stopping;
     private string? storageError;
+    private long limit;
+    /// <summary>Motor BitTorrent. Só liga quando há um torrent na fila.</summary>
+    public TorrentService Torrents { get; }
 
     public DownloadQueue(string dataFolder)
     {
         Directory.CreateDirectory(dataFolder);
+        Torrents = new TorrentService(Path.Combine(dataFolder, "torrents"));
+        Torrents.SeedingStopped += SeedingStopped;
         statePath = Path.Combine(dataFolder, "queue.json");
         transfers = File.Exists(statePath)
             ? JsonSerializer.Deserialize<List<Transfer>>(File.ReadAllText(statePath)) ?? []
@@ -55,12 +60,76 @@ public sealed class DownloadQueue : IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// Ajusta o compartilhamento de torrents concluídos e retoma os que ficaram pela metade na execução anterior.
+    /// Ratio: 0 não compartilha, negativo não tem limite.
+    /// </summary>
+    public void ConfigureTorrents(double ratio, long uploadLimit)
+    {
+        Torrents.Configure(ratio, uploadLimit);
+        lock (gate)
+            for (var i = 0; i < transfers.Count; i++)
+                if (transfers[i] is { Seeding: true, State: TransferState.Completed } entry && Torrents.Stats(entry.Id) is null &&
+                    !Torrents.StartSeeding(entry))
+                    transfers[i] = entry with { Seeding = false };
+    }
+
+    private void SeedingStopped(Guid id, long uploaded)
+    {
+        lock (gate)
+        {
+            var index = Find(id);
+            if (index < 0) return;
+            try { Change(index, transfers[index] with { Seeding = false, Uploaded = uploaded }); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { storageError = ex.Message; }
+        }
+    }
+
+    /// <summary>Torrent que já está na lista e ainda usa o motor: baixando, na fila, pausado ou compartilhando.</summary>
+    public Transfer? FindTorrent(string hash)
+    {
+        lock (gate)
+            return transfers.FirstOrDefault(entry => entry.Request.Torrent is { } torrent && torrent.Hash == hash &&
+                (entry.State != TransferState.Completed || entry.Seeding));
+    }
+
+    /// <summary>Adiciona um torrent. Sem a lista de arquivos ainda conhecida, baixa tudo.</summary>
+    public Guid AddTorrent(string magnet, string folder, int[]? files = null, bool sequential = false)
+    {
+        var request = new DownloadRequest(magnet, folder, Torrent: new("", files, sequential)).Validate();
+        if (Torrents.Known(request.Torrent!.Hash) is { } info)
+            request = request with { FileName = info.Name, Torrent = request.Torrent with { Private = info.Private },
+                ExpectedSize = info.Files.Where(file => files is null || files.Contains(file.Index)).Sum(file => file.Size) };
+        if (FindTorrent(request.Torrent!.Hash) is not null) throw new ArgumentException("Este torrent já está na lista.");
+        return Enqueue([request], CancellationToken.None)[0];
+    }
+
+    /// <summary>Link magnet para compartilhar, com os rastreadores públicos do torrent.</summary>
+    public string ShareLink(Guid id)
+    {
+        Transfer entry;
+        lock (gate) entry = transfers[Find(id)];
+        if (entry.Request.Torrent is not { } torrent) throw new InvalidOperationException("Este download não é um torrent.");
+        if (torrent.Private) throw new InvalidOperationException("Torrent privado: só quem tem conta no site de origem consegue baixá-lo, então não há link para compartilhar.");
+        return Torrents.Known(torrent.Hash)?.Magnet ?? entry.Request.Url;
+    }
+
+    public Task<string> WatchAsync(Guid id, CancellationToken token)
+    {
+        lock (gate) return Torrents.WatchAsync(transfers[Find(id)], token);
+    }
+
+    public Task StopSeedingAsync(Guid id) => Torrents.StopSeedingAsync(id);
+
     public Transfer[] Snapshot()
     {
         lock (gate)
             return transfers.Select(entry => active.TryGetValue(entry.Id, out var run)
-                ? entry with { Sources = run.Stats(), Connections = run.ConnectionStats(), Notice = run.Notice } : entry).ToArray();
+                ? entry with { Sources = run.Stats(), Connections = run.ConnectionStats(), Notice = run.Notice, Swarm = SwarmOf(entry) } :
+                entry.Seeding ? entry with { Swarm = SwarmOf(entry) } : entry).ToArray();
     }
+
+    private TorrentStats? SwarmOf(Transfer entry) => entry.IsTorrent ? Torrents.Stats(entry.Id) : null;
 
     public string? StorageError
     {
@@ -143,10 +212,12 @@ public sealed class DownloadQueue : IAsyncDisposable
 
     public Guid[] AddBatch(IEnumerable<string> urls, string folder, int connections, bool categorize = false)
     {
-        var requests = urls.Select(url => new DownloadRequest(url, categorize ? DownloadFolders.ForFile(folder, Streams.IsManifest(url) ? "video.mp4" : DownloadRequest.NameFromUrl(url)) : folder, Connections: connections).Validate())
-            .DistinctBy(request => request.Url).ToArray();
+        var requests = urls.Select(url => new DownloadRequest(url, TorrentLinks.IsMagnet(url) ? categorize ? DownloadFolders.ForTorrent(folder) : folder : categorize ? DownloadFolders.ForFile(folder, Streams.IsManifest(url) ? "video.mp4" : DownloadRequest.NameFromUrl(url)) : folder, Connections: connections).Validate())
+            .DistinctBy(request => request.Torrent?.Hash ?? request.Url).ToArray();
         if (requests.Length == 0)
             throw new ArgumentException("Informe ao menos um link.");
+        if (requests.FirstOrDefault(request => request.Torrent is { } torrent && FindTorrent(torrent.Hash) is not null) is { } repeated)
+            throw new ArgumentException("Já está na lista: " + repeated.FileName);
         return Enqueue(requests, CancellationToken.None);
     }
 
@@ -197,7 +268,24 @@ public sealed class DownloadQueue : IAsyncDisposable
         }
     }
 
-    public void SetLimit(long bytesPerSecond) => engine.SetLimit(bytesPerSecond);
+    public void SetLimit(long bytesPerSecond)
+    {
+        lock (gate)
+        {
+            limit = bytesPerSecond;
+            ShareLimit();
+        }
+    }
+
+    /// <summary>O limite é um só: com torrents e downloads comuns ao mesmo tempo, cada grupo fica com metade.</summary>
+    private void ShareLimit()
+    {
+        var torrents = active.Keys.Any(id => transfers[Find(id)].IsTorrent);
+        var others = active.Keys.Any(id => !transfers[Find(id)].IsTorrent);
+        var share = limit > 0 && torrents && others ? Math.Max(1, limit / 2) : limit;
+        engine.SetLimit(share);
+        Torrents.SetLimit(share);
+    }
 
     public void PauseAll()
     {
@@ -227,11 +315,18 @@ public sealed class DownloadQueue : IAsyncDisposable
             if (active.ContainsKey(id))
                 throw new InvalidOperationException("Pause a transferência e aguarde antes de remover.");
             var entry = transfers[index];
-            if (deleteOutput is not null)
+            if (entry.IsTorrent && Torrents.Stats(id) is not null)
+                throw new InvalidOperationException("Aguarde o compartilhamento parar antes de remover.");
+            Torrents.StopWatching(id);
+            if (deleteOutput is not null && entry.IsTorrent && Directory.Exists(entry.Output) && IsInside(entry, entry.Output))
             {
-                if (entry.State != TransferState.Completed || entry.Output is not { } path ||
-                    !string.Equals(Path.TrimEndingDirectorySeparator(Path.GetDirectoryName(path) ?? ""),
-                        Path.TrimEndingDirectorySeparator(entry.Request.Folder), StringComparison.OrdinalIgnoreCase))
+                if (File.GetAttributes(entry.Output).HasFlag(FileAttributes.ReparsePoint))
+                    throw new IOException("O destino do arquivo mudou. Confira a pasta antes de excluir.");
+                deleteOutput(entry.Output);
+            }
+            else if (deleteOutput is not null)
+            {
+                if (entry.State != TransferState.Completed || entry.Output is not { } path || !IsInside(entry, path))
                     throw new IOException("O destino do arquivo mudou. Confira a pasta antes de excluir.");
                 var file = new FileInfo(path);
                 if (file.Exists)
@@ -246,8 +341,14 @@ public sealed class DownloadQueue : IAsyncDisposable
             transfers.RemoveAt(index);
             try { Save(); }
             catch { transfers.Insert(index, entry); throw; }
+            if (entry.Request.Torrent is { } torrent && transfers.All(other => other.Request.Torrent?.Hash != torrent.Hash))
+                Torrents.Forget(torrent.Hash);
         }
     }
+
+    private static bool IsInside(Transfer entry, string path) =>
+        string.Equals(Path.TrimEndingDirectorySeparator(Path.GetDirectoryName(path) ?? ""),
+            Path.TrimEndingDirectorySeparator(entry.Request.Folder), StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Cancela um download que não terminou: para, espera soltar os arquivos, descarta as partes e tira da lista.
@@ -286,7 +387,7 @@ public sealed class DownloadQueue : IAsyncDisposable
             foreach (var id in ids) Pause(id);
             running = ids.Where(active.ContainsKey).Select(id => active[id].Task).ToArray();
         }
-        await Task.WhenAll(running).ConfigureAwait(false);
+        await Task.WhenAll(running.Concat(ids.Select(Torrents.StopSeedingAsync))).ConfigureAwait(false);
         var removed = 0;
         foreach (var id in ids)
         {
@@ -306,9 +407,12 @@ public sealed class DownloadQueue : IAsyncDisposable
 
     private void Pump()
     {
-        while (!stopping && allowed && active.Count < maxConcurrent)
+        // Torrents e downloads comuns têm vagas separadas: um torrent sem pares não prende a fila dos demais.
+        while (!stopping && allowed)
         {
-            var index = transfers.FindIndex(entry => entry.State == TransferState.Queued);
+            var torrents = active.Keys.Count(id => transfers[Find(id)].IsTorrent);
+            var index = transfers.FindIndex(entry => entry.State == TransferState.Queued &&
+                (entry.IsTorrent ? torrents : active.Count - torrents) < maxConcurrent);
             if (index < 0)
                 break;
             var entry = transfers[index] with { State = TransferState.Running };
@@ -318,6 +422,7 @@ public sealed class DownloadQueue : IAsyncDisposable
             var approval = decisions.GetValueOrDefault(entry.Id)?.Task;
             run.Task = Task.Run(() => ExecuteAsync(entry, run, approval));
         }
+        ShareLimit();
     }
 
     private async Task ExecuteAsync(Transfer entry, Run run, Task<DownloadRequest>? approval)
@@ -325,9 +430,27 @@ public sealed class DownloadQueue : IAsyncDisposable
         var token = run.Stop.Token;
         string? path = null;
         string? error = null;
+        long uploaded = 0;
         try
         {
-            path = await engine.RunAsync(entry, run.Meters, run.Connections, (name, total, received) =>
+            path = entry.IsTorrent ? await Torrents.DownloadAsync(entry, run.Meters[0], sent => uploaded = sent, info =>
+            {
+                lock (gate)
+                {
+                    var index = Find(entry.Id);
+                    var request = transfers[index].Request;
+                    // O link passa a levar o nome e os rastreadores reais. Em torrent privado, fica sem a chave pessoal.
+                    Change(index, transfers[index] with { Request = request with { FileName = info.Name, Url = info.Magnet,
+                        Torrent = request.Torrent! with { Private = info.Private } } });
+                }
+            }, (name, total, received) =>
+            {
+                lock (gate)
+                {
+                    var index = Find(entry.Id);
+                    transfers[index] = transfers[index] with { FileName = name, Total = total, Received = received };
+                }
+            }, token) : await engine.RunAsync(entry, run.Meters, run.Connections, (name, total, received) =>
             {
                 lock (gate)
                 {
@@ -347,7 +470,7 @@ public sealed class DownloadQueue : IAsyncDisposable
             var state = path is not null ? TransferState.Completed :
                 token.IsCancellationRequested ? TransferState.Paused : TransferState.Failed;
             transfers[index] = transfers[index] with { State = state, Output = path, Error = error, Sources = run.Stats(), Connections = run.ConnectionStats(), Notice = run.Notice,
-                Finished = path is not null ? DateTimeOffset.Now : transfers[index].Finished };
+                Finished = path is not null ? DateTimeOffset.Now : transfers[index].Finished, Uploaded = Math.Max(transfers[index].Uploaded, uploaded) };
             active.Remove(entry.Id);
             run.Stop.Dispose();
             try
@@ -355,6 +478,9 @@ public sealed class DownloadQueue : IAsyncDisposable
                 Save();
                 if (path is not null)
                     TransferEngine.CleanWork(entry);
+                // Só compartilha o torrent inteiro: com arquivos desmarcados faltariam partes.
+                if (path is not null && entry.Request.Torrent is { Files: null } && Torrents.StartSeeding(transfers[index]))
+                    Change(index, transfers[index] with { Seeding = true });
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             { storageError = ex.Message; }
@@ -386,8 +512,18 @@ public sealed class DownloadQueue : IAsyncDisposable
             running = active.Values.Select(run => run.Task).ToArray();
             foreach (var run in active.Values)
                 run.Stop.Cancel();
+            // Guarda o total enviado para o compartilhamento continuar de onde parou.
+            for (var i = 0; i < transfers.Count; i++)
+                if (transfers[i].Seeding && Torrents.Stats(transfers[i].Id) is { } stats)
+                    transfers[i] = transfers[i] with { Uploaded = stats.Uploaded };
         }
         await Task.WhenAll(running);
+        await Torrents.DisposeAsync();
+        lock (gate)
+        {
+            try { Save(); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { storageError = ex.Message; }
+        }
         Guid[] pending;
         lock (gate) pending = decisions.Keys.ToArray();
         foreach (var id in pending)
@@ -410,7 +546,7 @@ public sealed class DownloadQueue : IAsyncDisposable
             .OfType<ConnectionStats>().ToArray();
 
         public SourceMeter[] Meters { get; } = new[] { request.Url }.Concat(request.Mirrors ?? [])
-            .Select(url => new SourceMeter(new Uri(url).Host)).ToArray();
+            .Select(url => new SourceMeter(request.Torrent is null ? new Uri(url).Host : "BitTorrent")).ToArray();
 
         public SourceStats[] Stats() => Meters.Select(meter => meter.Read()).ToArray();
         public CancellationTokenSource Stop { get; } = new();

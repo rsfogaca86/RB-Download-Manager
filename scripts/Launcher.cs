@@ -34,8 +34,13 @@ internal static class Launcher
         string folder = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "app",
             Architecture(Environment.Is64BitOperatingSystem));
         string command = args.Length == 1 ? args[0] : "";
-        if (command != "--register" && command != "--background" && command != "--startup") command = "";
-        if (command != "--register" && Updating())
+        // Link magnet ou arquivo .torrent (ex.: solto sobre o atalho): segue para o aplicativo como veio.
+        bool torrent = command.IndexOf('"') < 0 && (command.StartsWith("magnet:", StringComparison.OrdinalIgnoreCase) ||
+            command.EndsWith(".torrent", StringComparison.OrdinalIgnoreCase));
+        bool quiet = command == "--register" || command == "--unregister";
+        if (torrent) command = "\"" + command + "\"";
+        else if (!quiet && command != "--background" && command != "--startup") command = "";
+        if (!quiet && Updating())
         {
             if (command == "")
                 MessageBox.Show("O RB Download Manager está sendo atualizado.\nAguarde: ele abre sozinho quando terminar.",
@@ -49,7 +54,7 @@ internal static class Launcher
                 WorkingDirectory = folder, UseShellExecute = false
             }))
             {
-                if (command != "--register") return 0;
+                if (!quiet) return 0;
                 child.WaitForExit();
                 return child.ExitCode;
             }

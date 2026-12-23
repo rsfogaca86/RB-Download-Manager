@@ -19,9 +19,17 @@ public partial class App : Application
             {
                 SettingsDialog.AdoptStartup();
                 IntegrationDialog.RegisterHost();
+                TorrentHandler.Adopt();
                 Shutdown();
             }
             catch (Exception) { Shutdown(1); }
+            return;
+        }
+        if (e.Args is ["--unregister"])
+        {
+            try { TorrentHandler.Unregister(); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException) { }
+            Shutdown();
             return;
         }
         if (Updater.UpdateRunning())
@@ -33,10 +41,14 @@ public partial class App : Application
             Shutdown();
             return;
         }
+        TorrentSource? torrent = null;
+        if (e.Args is [var link] && !link.StartsWith("--"))
+            try { torrent = TorrentHandler.FromArgument(link); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         singleton = new Mutex(true, @"Local\" + BrowserWire.PipeName, out var first);
         if (!first)
         {
-            if (e.Args is not ["--startup"]) await RestoreExistingAsync();
+            if (e.Args is not ["--startup"]) await RestoreExistingAsync(torrent);
             Shutdown();
             return;
         }
@@ -50,12 +62,14 @@ public partial class App : Application
             YouTubeSession.CleanLeftovers();
             AltClickWatcher.Start();
             SettingsDialog.AdoptStartup();
+            TorrentHandler.Adopt();
             var queue = new DownloadQueue(state);
             System.Windows.Forms.WindowsFormsSynchronizationContext.AutoInstall = false;
             var dashboard = new Dashboard(queue, state);
             MainWindow = dashboard;
             dashboard.CreateTrayIcon();
             if (e.Args is not ["--background" or "--startup"]) MainWindow.Show();
+            if (torrent is not null) dashboard.OpenTorrent(torrent);
         }
         catch (Exception ex)
         {
@@ -65,7 +79,7 @@ public partial class App : Application
         }
     }
 
-    private static async Task RestoreExistingAsync()
+    private static async Task RestoreExistingAsync(TorrentSource? torrent)
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(3));
         try
@@ -73,7 +87,8 @@ public partial class App : Application
             using var client = new NamedPipeClientStream(".", BrowserWire.PipeName, PipeDirection.InOut,
                 PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
             await client.ConnectAsync(deadline.Token).ConfigureAwait(false);
-            await BrowserWire.WriteAsync(client, new BrowserCommand("show"), deadline.Token).ConfigureAwait(false);
+            await BrowserWire.WriteAsync(client, torrent is null ? new BrowserCommand("show") :
+                new BrowserCommand("torrent", torrent.Magnet, Torrent: torrent.Data), deadline.Token).ConfigureAwait(false);
             await BrowserWire.ReadAsync<BrowserReply>(client, deadline.Token).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is IOException or OperationCanceledException or UnauthorizedAccessException)

@@ -231,21 +231,36 @@ globalThis.rbdmQuality = (() => {
 
     // Pronto para mostrar, da melhor qualidade para a pior. "720p" é o lado menor, como no RBDM: vídeo em pé de 720×1280 é 720p.
     function describe(items) {
+        // Facebook e Instagram: imagem e som do mesmo vídeo vêm em faixas separadas, que o RBDM junta.
+        const soundOf = ({ asset }) => asset && items.find(other => other.asset === asset && !other.info?.part &&
+            (other.track === "audio" || other.info?.audio && other.info.video === false));
         const indexes = items.map(item => item.info).filter(info => info?.variants);
-        return items.filter(item => !item.info?.part).map(item => {
+        // Endereço que só apareceu no texto da página e não pôde ser lido: já expirou.
+        return items.filter(item => !item.info?.part && !(item.page && !item.info)).map(item => {
             const variant = indexes.flatMap(info => info.variants).find(v => v.url === item.url);
             const info = { ...item.info, ...(variant?.width && variant), ...(variant && { audio: variant.audio, video: true }) };
-            const sound = !variant && indexes.some(info => info.sounds.includes(item.url)) || info.audio === true && info.video === false;
+            const sound = item.track === "audio" || !variant && indexes.some(info => info.sounds.includes(item.url)) || info.audio === true && info.video === false;
             if (!(info.width && info.height) && !sound) Object.assign(info, fromAddress(item.url));
             const lines = sound ? 0 : info.width && info.height ? side(info) : info.lines ?? 0;
-            const mute = !sound && info.video === true && info.audio === false;
-            return { ...item, lines, mute, sound, index: Boolean(info.index),
+            const extra = !sound && (info.audio === false || info.audio === undefined && item.track !== "whole") ? soundOf(item) : undefined;
+            const mute = !sound && !extra && info.video === true && info.audio === false;
+            const bytes = (item.size || info.total || 0) + (extra ? extra.size || extra.info?.total || 0 : 0);
+            return { ...item, lines, mute, sound, bytes, audio: extra?.url, index: Boolean(info.index),
                 title: sound ? "Só áudio" : lines ? lines + "p" : "Qualidade não informada",
                 detail: [info.width && !sound && info.width + "×" + info.height, item.format.toUpperCase(),
                     info.heights?.length > 1 && "melhor de " + info.heights.map(h => h + "p").join(", "), info.live && "ao vivo",
-                    info.seconds && clock(info.seconds), mute && "sem áudio",
-                    (item.size || info.total) && size(item.size || info.total)].filter(Boolean).join(" · ") };
-        }).sort((a, b) => a.sound - b.sound || b.lines - a.lines || a.mute - b.mute || b.index - a.index || (b.size ?? 0) - (a.size ?? 0));
+                    (info.seconds || item.seconds) && clock(info.seconds || item.seconds), mute && "sem áudio",
+                    bytes > 0 && size(bytes)].filter(Boolean).join(" · ") };
+        }).filter((item, i, all) => !item.asset ||
+            // O mesmo vídeo na mesma resolução: fica o que já vem com som (H.264, toca em qualquer player) ou o de melhor compressão.
+            !all.some((other, j) => other.asset === item.asset && other.sound === item.sound && other.lines === item.lines &&
+                ((other.track === "whole") - (item.track === "whole") || other.bytes - item.bytes || i - j) > 0)).sort((a, b) => a.sound - b.sound || b.lines - a.lines || a.mute - b.mute || b.index - a.index || (b.size ?? 0) - (a.size ?? 0));
     }
-    return { read, describe };
+
+    // Uma linha do tempo carrega dezenas de vídeos: só os últimos interessam.
+    function recent(list, count = 3) {
+        const assets = [...new Set(list.toReversed().map(item => item.asset).filter(Boolean))].slice(0, count);
+        return list.filter(item => !item.asset || assets.includes(item.asset));
+    }
+    return { read, describe, recent };
 })();

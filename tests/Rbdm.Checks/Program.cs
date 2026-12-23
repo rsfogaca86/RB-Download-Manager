@@ -5,6 +5,25 @@ using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Rbdm.Core;
 
+if (args is ["--torrent", .. var torrentArgs])
+{
+    if (torrentArgs is [var publicLink]) await TorrentChecks.PublicAsync(publicLink);
+    else await TorrentChecks.RunAsync();
+    return;
+}
+// Partes independentes, para rodar ao mesmo tempo: --torrent, --videos e --resto. Sem argumento, roda tudo.
+if (args is ["--videos"])
+{
+    StreamChecks.Offline();
+    await StreamChecks.LocalAsync();
+    return;
+}
+var everything = args is not ["--resto"];
+if (args is ["--par", var pictureUrl, var soundUrl])
+{
+    await StreamChecks.PairAsync(pictureUrl, soundUrl);
+    return;
+}
 if (args is ["--url", var link, ..])
 {
     await StreamChecks.PublicAsync(link, args.Length > 2 ? int.Parse(args[2]) : 16384);
@@ -59,6 +78,7 @@ if (args is ["--url", var link, ..])
     Console.WriteLine("Navegadores: extensão removida, desativada, contato e pedido: OK.");
 }
 StreamChecks.Offline();
+if (everything) await TorrentChecks.RunAsync();
 Check(YouTube.RequiresSignIn("ERROR: [youtube] abc: Sign in to confirm you’re not a bot.") &&
     YouTube.RequiresSignIn("ERROR: [youtube] abc: Sign in to confirm your age") &&
     !YouTube.RequiresSignIn("ERROR: [youtube] HTTP Error 403: Forbidden") &&
@@ -70,7 +90,7 @@ using (var pipe = new MemoryStream())
     Check(await BrowserWire.ReadAsync<BrowserReply>(pipe, CancellationToken.None) is { Ok: false, NeedsSignIn: true },
         "pedido de login preservado na ponte");
 }
-await StreamChecks.LocalAsync();
+if (everything) await StreamChecks.LocalAsync();
 
 using (var sample = System.Text.Json.JsonDocument.Parse("""
     {"title":"Teste de áudio","formats":[
@@ -315,10 +335,10 @@ Check(DownloadQueue.InSchedule(22,22,6) && DownloadQueue.InSchedule(2,22,6) &&
     DownloadFolders.Prepare(pastas);
     Check(DownloadFolders.Names.All(n => Directory.Exists(Path.Combine(pastas, n))), "subpastas criadas");
     foreach (var (file, folder) in new[] { ("a.pdf", "PDFs"), ("a.mp3", "Musicas"), ("a.FLAC", "Musicas"), ("a.m4a", "Musicas"),
-                 ("a.docx", "Documentos"), ("a.mp4", "Videos"), ("a.zip", "Programas") })
+                 ("a.docx", "Documentos"), ("a.mp4", "Videos"), ("a.zip", "Programas"), ("a.torrent", "Torrents") })
         Check(DownloadFolders.ForFile(pastas, file) == Path.Combine(pastas, folder), "pasta de " + file);
     Directory.Delete(pastas, true);
-    Console.WriteLine("Subpastas Documentos, PDFs, Musicas, Videos e Programas: OK.");
+    Console.WriteLine("Subpastas Documentos, PDFs, Musicas, Videos, Programas e Torrents: OK.");
 }
 const int MiB = 1024 * 1024;
 var bytes = new byte[12 * MiB];
@@ -332,7 +352,7 @@ var peak = 0;
 var concurrency = new object();
 var busy = new ConcurrentDictionary<string, int>();
 var most = new ConcurrentDictionary<string, int>();
-var host = WebApplication.CreateBuilder(args);
+var host = WebApplication.CreateBuilder();
 host.Logging.ClearProviders();
 host.WebHost.UseUrls("http://127.0.0.1:0");
 await using var server = host.Build();

@@ -48,12 +48,14 @@ public partial class Dashboard : Window
         try { BrowserListener.DownloadsFolder(); }
         catch (Exception ex) { Notice.Text = ex.Message; }
         ApplyQueueSettings();
+        ApplyTorrentSettings();
         scheduleTimer.Tick += (_, _) => ApplyQueueSettings();
         scheduleTimer.Start();
         queue.Completed += NotifyCompletion;
         listener = Task.Run(() => BrowserListener.ListenAsync(queue,
             id => Dispatcher.InvokeAsync(() => OnBrowserRequest(id)),
-            list => Dispatcher.InvokeAsync(() => OpenPlaylist(list, true)), listenerStop.Token));
+            list => Dispatcher.InvokeAsync(() => OpenPlaylist(list, true)),
+            torrent => Dispatcher.InvokeAsync(() => OpenTorrent(torrent)), listenerStop.Token));
         timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(600) };
         timer.Tick += (_, _) => Refresh();
         InputBindings.Add(new System.Windows.Input.KeyBinding(
@@ -221,6 +223,8 @@ public partial class Dashboard : Window
                 rows[entry.Id] = row = new TransferRow(entry, clock.Elapsed.TotalSeconds);
             if (row.Entry != entry || row.Sources.Length == 0)
                 row.Update(entry, clock.Elapsed.TotalSeconds);
+            if (entry is { State: TransferState.Running, Request.Torrent: { } torrent } && row.HasMedia is null)
+                row.HasMedia = queue.Torrents.Known(torrent.Hash)?.Files.Any(file => file.IsMedia && (torrent.Files is null || torrent.Files.Contains(file.Index)));
         }
         if (!checkingFiles && (filesChecked == default || clock.Elapsed - filesChecked > TimeSpan.FromSeconds(2)))
             _ = MarkMissingAsync();
@@ -236,7 +240,7 @@ public partial class Dashboard : Window
         var search = Search.Text.Trim();
         // Ordem de chegada: o download mais novo fica sempre embaixo.
         var target = snapshot.Select(entry => rows[entry.Id]).Where(row =>
-            FilterMatches(row.Entry.State) && (category == "any" || CategoryOf(row.Title) == category) && (row.Title.Contains(search, StringComparison.CurrentCultureIgnoreCase) ||
+            FilterMatches(row.Entry.State) && (category == "any" || (row.IsTorrent ? "torrent" : CategoryOf(row.Title)) == category) && (row.Title.Contains(search, StringComparison.CurrentCultureIgnoreCase) ||
                                                row.Origin.Contains(search, StringComparison.CurrentCultureIgnoreCase))).ToArray();
         var shown = target.ToHashSet();
         var before = visible.ToHashSet();
@@ -363,9 +367,22 @@ public partial class Dashboard : Window
             Refresh();
     }
 
-    private async void AddDownload(object sender, RoutedEventArgs e)
+    private async void AddDownload(object sender, RoutedEventArgs e) => await AddDownloadAsync(TorrentInClipboard());
+
+    /// <summary>Link magnet ou de .torrent recém-copiado: já vem preenchido em Novo download.</summary>
+    private static string TorrentInClipboard()
     {
-        var dialog = new NewDownload { Owner = this };
+        try
+        {
+            var text = Clipboard.ContainsText() ? Clipboard.GetText().Trim() : "";
+            return TorrentLinks.IsMagnet(text) || TorrentLinks.IsTorrentUrl(text) ? text : "";
+        }
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.ExternalException or OutOfMemoryException) { return ""; }
+    }
+
+    private async Task AddDownloadAsync(string links)
+    {
+        var dialog = new NewDownload(links) { Owner = this };
         if (dialog.ShowDialog() != true)
             return;
         if (dialog.Playlist is { } list)
@@ -373,12 +390,24 @@ public partial class Dashboard : Window
             OpenPlaylist(list, false);
             return;
         }
+        if (dialog.Torrent is { } torrent)
+        {
+            OpenTorrent(TorrentSource.FromLink(torrent), front: false);
+            return;
+        }
         try
         {
             var request = dialog.Request!;
-            var id = dialog.Links.Length > 1
-                ? queue.AddBatch(dialog.Links, request.Folder, request.Connections, dialog.AutoFolder)[^1]
-                : await queue.AddAsync(request);
+            Guid id = default;
+            if (dialog.Links.Length > 1)
+            {
+                var magnets = dialog.Links.Where(TorrentLinks.IsMagnet).ToArray();
+                foreach (var magnet in magnets)
+                    id = queue.AddTorrent(magnet, dialog.AutoFolder ? DownloadFolders.ForTorrent(request.Folder) : request.Folder);
+                var files = dialog.Links.Except(magnets).ToArray();
+                if (files.Length > 0) id = queue.AddBatch(files, request.Folder, request.Connections, dialog.AutoFolder)[^1];
+            }
+            else id = await queue.AddAsync(request);
             SelectDownload(id);
             Notice.Text = "";
         }
@@ -397,18 +426,93 @@ public partial class Dashboard : Window
             queue.Resume(entry.Id);
             return;
         }
-        if (!File.Exists(entry.Output))
+        if (!Path.Exists(entry.Output))
             throw new IOException("O arquivo foi movido ou removido.");
         Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{entry.Output}\"") { UseShellExecute = true });
     });
 
-    private void Remove(object sender, RoutedEventArgs e) => Act(sender, entry =>
+    private async void Remove(object sender, RoutedEventArgs e)
     {
-        var dialog = new RemoveDialog(entry) { Owner = this };
-        if (dialog.ShowDialog() != true)
-            return;
-        queue.Remove(entry.Id, dialog.DeleteFile ? Recycle : null);
-    });
+        if (sender is not FrameworkElement { DataContext: TransferRow row }) return;
+        var dialog = new RemoveDialog(row.Entry) { Owner = this };
+        if (dialog.ShowDialog() != true) return;
+        try
+        {
+            // Enquanto compartilha, o motor mantém os arquivos abertos.
+            if (row.Entry.Seeding) await queue.StopSeedingAsync(row.Entry.Id);
+            RunAction(() => queue.Remove(row.Entry.Id, dialog.DeleteFile ? Recycle : null));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException) { Notice.Text = ex.Message; }
+    }
+
+    private async void CopyMagnet(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: TransferRow row }) return;
+        try
+        {
+            Clipboard.SetDataObject(queue.ShareLink(row.Entry.Id), true);
+            Notice.Text = "";
+            row.Copied = true;
+            await Task.Delay(1800);
+            row.Copied = false;
+        }
+        catch (InvalidOperationException ex) { Notice.Text = Ui.T(ex.Message); }
+        catch (System.Runtime.InteropServices.ExternalException) { Notice.Text = Ui.T("Outro programa está usando a área de transferência. Tente de novo."); }
+    }
+
+    private async void WatchTorrent(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { DataContext: TransferRow row } button) return;
+        button.IsEnabled = false;
+        try
+        {
+            var url = await Task.Run(() => queue.WatchAsync(row.Entry.Id, listenerStop.Token));
+            MediaPlayer.Open(url);
+            Notice.Text = "";
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or Win32Exception) { Notice.Text = Ui.T(ex.Message); }
+        finally { button.IsEnabled = true; }
+    }
+
+    private async void StopSeeding(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: TransferRow row }) return;
+        try { await queue.StopSeedingAsync(row.Entry.Id); }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException) { Notice.Text = ex.Message; }
+        Refresh();
+    }
+
+    private void DragOverWindow(object sender, DragEventArgs e)
+    {
+        e.Effects = Dropped(e.Data).Length > 0 ? DragDropEffects.Copy | DragDropEffects.Link : DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    /// <summary>Arquivos .torrent ou links soltos na janela.</summary>
+    private async void DropOnWindow(object sender, DragEventArgs e)
+    {
+        e.Handled = true;
+        var items = Dropped(e.Data);
+        foreach (var item in items.Where(item => TorrentLinks.IsMagnet(item) || TorrentLinks.IsTorrentName(item)))
+            try
+            {
+                if (TorrentLinks.IsTorrentUrl(item)) OpenTorrent(TorrentSource.FromLink(item), front: false);
+                else if (TorrentHandler.FromArgument(item) is { } torrent) OpenTorrent(torrent, front: false);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Notice.Text = ex.Message; }
+        var links = items.Where(item => item.StartsWith("http", StringComparison.OrdinalIgnoreCase) && !TorrentLinks.IsTorrentUrl(item)).ToArray();
+        if (links.Length > 0) await AddDownloadAsync(string.Join(Environment.NewLine, links));
+    }
+
+    private static string[] Dropped(IDataObject data)
+    {
+        if (data.GetData(DataFormats.FileDrop) is string[] files) return files.Where(TorrentLinks.IsTorrentName).ToArray();
+        return data.GetData(DataFormats.UnicodeText) is string text
+            ? text.Split(['\r', '\n'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+                .Where(line => TorrentLinks.IsMagnet(line) || Uri.TryCreate(line, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https").Distinct().ToArray()
+            : [];
+    }
 
     private async void CancelTransfer(object sender, RoutedEventArgs e)
     {
@@ -434,6 +538,14 @@ public partial class Dashboard : Window
 
     private static void Recycle(string path)
     {
+        if (Directory.Exists(path))
+        {
+            Microsoft.VisualBasic.FileIO.FileSystem.DeleteDirectory(path,
+                Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs,
+                Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin,
+                Microsoft.VisualBasic.FileIO.UICancelOption.ThrowException);
+            return;
+        }
         Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(path,
             Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs,
             Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin,
@@ -452,6 +564,13 @@ public partial class Dashboard : Window
         queue.Configure(options.Concurrent, options.AllowStart);
     }
 
+    private void ApplyTorrentSettings()
+    {
+        var options = UserSettings.Current;
+        try { queue.ConfigureTorrents(options.SeedRatio, options.UploadLimit * 1024L * 1024); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Notice.Text = ex.Message; }
+    }
+
     private void NotifyCompletion(string name)
     {
         if (!UserSettings.Current.Notify || closing) return;
@@ -468,6 +587,7 @@ public partial class Dashboard : Window
         SpeedLimit.SelectedIndex = settings.SpeedIndex;
         preferences?.Save();
         ApplyQueueSettings();
+        ApplyTorrentSettings();
         VersionLabel.Text = $"{Ui.T("Versão")} {App.CurrentVersion}";
         CheckUpdatesButton.Content = Ui.T("Verificar atualizações");
         if (tray?.ContextMenuStrip is { } menu)
@@ -610,6 +730,20 @@ public partial class Dashboard : Window
         FrontWindow.Bring(dialog);
     }
 
+    internal void OpenTorrent(TorrentSource source, bool front = true)
+    {
+        if (closing) return;
+        var dialog = new TorrentDialog(queue, source, id =>
+        {
+            Notice.Text = "";
+            if (IsVisible && !closing) SelectDownload(id);
+        }, front);
+        if (IsVisible) dialog.Owner = this;
+        else dialog.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        dialog.Show();
+        FrontWindow.Bring(dialog);
+    }
+
     private void RestoreWindow()
     {
         if (closing) return;
@@ -657,6 +791,8 @@ public partial class Dashboard : Window
             capture.StopForExit();
         foreach (var playlist in Application.Current.Windows.OfType<PlaylistDialog>().ToArray())
             playlist.Close();
+        foreach (var torrent in Application.Current.Windows.OfType<TorrentDialog>().ToArray())
+            torrent.Close();
         await queue.DisposeAsync();
         listenerStop.Dispose();
         Closing -= OnClosing;

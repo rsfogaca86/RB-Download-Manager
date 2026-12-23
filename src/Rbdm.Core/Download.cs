@@ -7,12 +7,13 @@ public enum TransferState { Queued, Running, Pausing, Paused, Completed, Failed 
 
 public sealed record DownloadRequest(string Url, string Folder, string? FileName = null,
     string[]? Mirrors = null, string? Sha256 = null, int Connections = 8, long? ExpectedSize = null,
-    VideoSelection? Video = null, string? WorkRoot = null)
+    VideoSelection? Video = null, string? WorkRoot = null, TorrentSelection? Torrent = null)
 {
     public const int MaxConnections = 32;
 
     public DownloadRequest Validate()
     {
+        if (Torrent is not null || TorrentLinks.IsMagnet(Url)) return ValidateTorrent();
         var primary = ValidateUrl(Url);
         if (Video is { } video)
         {
@@ -42,6 +43,21 @@ public sealed record DownloadRequest(string Url, string Folder, string? FileName
             Url = primary, Mirrors = urls, Sha256 = string.IsNullOrEmpty(hash) ? null : hash,
             Video = media, ExpectedSize = stream ? null : ExpectedSize,
             Folder = Path.GetFullPath(Folder), FileName = stream ? Streams.NameFor(primary, FileName) : string.IsNullOrWhiteSpace(FileName) ? null : CleanName(FileName)
+        };
+    }
+
+    private DownloadRequest ValidateTorrent()
+    {
+        var magnet = TorrentLinks.Normalize(Url) ?? throw new ArgumentException("O link magnet não é válido.");
+        if (string.IsNullOrWhiteSpace(Folder))
+            throw new ArgumentException("Escolha uma pasta de destino.");
+        if (Torrent?.Files is { Length: 0 })
+            throw new ArgumentException("Escolha ao menos um arquivo do torrent.");
+        return this with
+        {
+            Url = magnet, Folder = Path.GetFullPath(Folder), Mirrors = [], Sha256 = null, Video = null, WorkRoot = null, Connections = 1,
+            FileName = CleanName(string.IsNullOrWhiteSpace(FileName) ? TorrentLinks.NameOf(magnet) : FileName),
+            Torrent = (Torrent ?? new("")) with { Hash = TorrentLinks.HashOf(magnet) }
         };
     }
 
@@ -101,8 +117,12 @@ public sealed record DownloadRequest(string Url, string Folder, string? FileName
 public sealed record Transfer(Guid Id, DownloadRequest Request, TransferState State = TransferState.Queued,
     long Received = 0, long? Total = null, string? FileName = null, string? Output = null, string? Error = null, SourceStats[]? Sources = null,
     ConnectionStats[]? Connections = null, bool Pending = false,
-    DateTimeOffset? Added = null, DateTimeOffset? Finished = null, ConnectionNotice? Notice = null)
+    DateTimeOffset? Added = null, DateTimeOffset? Finished = null, ConnectionNotice? Notice = null,
+    long Uploaded = 0, bool Seeding = false)
 {
+    /// <summary>Situação do torrent neste instante. Não vai para o arquivo da fila.</summary>
+    [JsonIgnore] public TorrentStats? Swarm { get; init; }
+    [JsonIgnore] public bool IsTorrent => Request.Torrent is not null;
     [JsonIgnore] public string DisplayName => FileName ?? Request.FileName ?? DownloadRequest.NameFromUrl(Request.Url);
     [JsonIgnore] public string WorkDirectory => Path.Combine(Request.WorkRoot ?? Request.Folder, $".rbdm-{Id:N}");
 }

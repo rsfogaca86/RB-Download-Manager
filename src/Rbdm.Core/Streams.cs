@@ -73,6 +73,17 @@ public static class Streams
         return new(heights.Reverse().ToArray(), Number(info, "duration") is > 0 and var seconds ? seconds : null, live);
     }
 
+    /// <summary>Descreve ao yt-dlp as duas faixas já conhecidas, sem consultar página nenhuma. Ele baixa, retoma e junta.</summary>
+    private static string Tracks(string video, string audio) => JsonSerializer.Serialize(new
+    {
+        id = "video", title = "video", extractor = "rbdm", extractor_key = "Rbdm", _type = "video",
+        formats = new object[]
+        {
+            new { format_id = "v", url = video, ext = "mp4", vcodec = "unknown", acodec = "none", protocol = "https" },
+            new { format_id = "a", url = audio, ext = "m4a", vcodec = "none", acodec = "unknown", protocol = "https" }
+        }
+    });
+
     internal static async Task<string> DownloadAsync(DownloadRequest request, string assembled, SourceMeter source,
         ConnectionMeter connection, int fragments, Action<string, long?, long> report, CancellationToken token)
     {
@@ -85,14 +96,16 @@ public static class Streams
         report(name, null, 0);
         try
         {
-            if ((await ReadAsync(request.Url, token)).Live) throw new IOException(LiveMessage);
+            var pair = selection.Audio is null ? null : Path.Combine(Path.GetDirectoryName(assembled)!, "faixas.json");
+            if (pair is not null) await File.WriteAllTextAsync(pair, Tracks(request.Url, selection.Audio!), token);
+            else if ((await ReadAsync(request.Url, token)).Live) throw new IOException(LiveMessage);
             source.State = "Baixando";
             // Ao retomar, o yt-dlp continua das partes que já estão na pasta temporária.
             File.Delete(path);
             var counts = new Dictionary<string, (long Received, long Total)>();
             var status = "Falha";
             source.Start();
-            fragments = Math.Clamp(fragments, 1, DownloadRequest.MaxConnections);
+            fragments = pair is null ? Math.Clamp(fragments, 1, DownloadRequest.MaxConnections) : 1;
             connection.Start(source.Host, 0, null, fragments);
             try
             {
@@ -100,7 +113,7 @@ public static class Streams
                     "--newline", "--quiet", "--progress", "--progress-delta", "0.4", "--progress-template",
                     "download:RBDM|%(info.format_id)s|%(progress.downloaded_bytes)s|%(progress.total_bytes,progress.total_bytes_estimate)s",
                     "--concurrent-fragments", fragments.ToString(), "--abort-on-unavailable-fragments",
-                    "-f", Format, "-S", $"res:{selection.Height},vcodec:h264",
+                    .. pair is null ? new[] { "-f", Format, "-S", $"res:{selection.Height},vcodec:h264" } : ["--load-info-json", pair, "-f", "v+a"],
                     "--merge-output-format", "mp4", "--remux-video", "mp4",
                     "-o", stem.Replace("%", "%%") + ".%(ext)s"], line =>
                 {

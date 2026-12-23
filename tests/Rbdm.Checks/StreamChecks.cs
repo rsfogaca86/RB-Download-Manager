@@ -99,7 +99,7 @@ static class StreamChecks
                 var file = Path.Combine(site, path.TrimStart('/'));
                 if (!File.Exists(file)) { context.Response.StatusCode = path.Contains("negado") ? 403 : 404; return; }
                 context.Response.ContentType = Path.GetExtension(file) switch
-                    { ".m3u8" => "application/vnd.apple.mpegurl", ".mpd" => "application/dash+xml", ".mp4" => "video/mp4", _ => "application/octet-stream" };
+                    { ".m3u8" => "application/vnd.apple.mpegurl", ".mpd" => "application/dash+xml", ".mp4" => "video/mp4", ".m4a" => "audio/mp4", _ => "application/octet-stream" };
                 if (path == "/src.mp4") context.Response.ContentLength = new FileInfo(file).Length;
                 if (Path.GetExtension(file) == ".ts") { Interlocked.Increment(ref segments); await Task.Delay(delay); }
                 await context.Response.SendFileAsync(file);
@@ -161,6 +161,22 @@ static class StreamChecks
                 BadAsync("/negado.m3u8", "recusou"), BadAsync("/nada.mpd", "não encontrado"));
             Check((await best).Contains("language=por"), "áudio em português preferido: " + await best);
 
+            // Imagem e som em endereços separados, como no Facebook e no Instagram.
+            Run("ffmpeg.exe", site, "-loglevel", "error", "-i", "src.mp4", "-map", "0:v", "-c", "copy", "-movflags", "frag_keyframe+empty_moov", "imagem.mp4");
+            Run("ffmpeg.exe", site, "-loglevel", "error", "-i", "src.mp4", "-map", "0:a", "-c", "copy", "-movflags", "frag_keyframe+empty_moov", "som.mp4");
+            async Task<Guid> PairAsync(string sound, string name)
+            {
+                var id = await queue.CaptureAsync(new(address + "/imagem.mp4?x=1", output, name, ExpectedSize: 5,
+                    Video: VideoSelection.Pair(address + sound)), CancellationToken.None);
+                queue.Accept(id, output, name);
+                return id;
+            }
+            await GoodAsync(PairAsync("/som.mp4?y=%2B1", "par.mp4"), "par.mp4", "360");
+            var broken = await EndAsync(await PairAsync("/negado.mp4", "par ruim.mp4"));
+            Check(broken.State == TransferState.Failed && broken.Error!.Contains("recusou") && !File.Exists(Path.Combine(output, "par ruim.mp4")),
+                "vídeo sem o som não é entregue: " + broken.Error);
+            Console.WriteLine("Imagem e som separados: um MP4 completo ou nenhum: OK.");
+
             // Pausar e retomar: continua das partes já baixadas.
             delay = 400;
             segments = 0;
@@ -177,6 +193,23 @@ static class StreamChecks
             Console.WriteLine($"HLS, DASH, AES-128, idioma, resolução, recusas e retomada ({segments} partes restantes): OK.");
         }
         finally { Directory.Delete(root, true); }
+    }
+
+    /// <summary>Uso: Rbdm.Checks --par IMAGEM SOM. Junta de verdade duas faixas públicas (Facebook, Instagram).</summary>
+    public static async Task PairAsync(string picture, string sound)
+    {
+        var root = Path.Combine(Path.GetTempPath(), "rbdm-stream-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            await using var queue = new DownloadQueue(Path.Combine(root, "data"));
+            await queue.AddAsync(new(picture, Path.Combine(root, "out"), "Facebook.mp4", Video: VideoSelection.Pair(sound)));
+            Transfer item;
+            do { await Task.Delay(300); item = queue.Snapshot().Single(); }
+            while (item.State is TransferState.Running or TransferState.Queued);
+            Check(item.State == TransferState.Completed, "par público: " + item.Error);
+            Console.WriteLine($"{Path.GetFileName(item.Output)} {item.Received} bytes\n{Probe(item.Output!)}");
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     }
 
     /// <summary>Uso: Rbdm.Checks --url LINK [altura]. Baixa um vídeo público de verdade e mostra o resultado.</summary>

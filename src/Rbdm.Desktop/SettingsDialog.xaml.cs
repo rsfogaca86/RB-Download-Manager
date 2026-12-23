@@ -31,6 +31,28 @@ public partial class SettingsDialog : Window
         { /* Fica como está; Configurações permite salvar de novo. */ }
     }
 
+    private static readonly double[] Ratios = [0, 1, 2, -1];
+    private static readonly int[] Uploads = [1, 2, 5, 10, 20, 0];
+
+    private void ShowDefault()
+    {
+        var mine = TorrentHandler.IsDefault;
+        DefaultState.Text = Ui.T(mine ? "O RBDM abre os links magnet e os arquivos .torrent." : "Links magnet e arquivos .torrent abrem em outro programa ou em nenhum.");
+        DefaultApp.Visibility = mine ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void MakeDefault(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var done = TorrentHandler.MakeDefault();
+            ShowDefault();
+            if (!done) DefaultState.Text = Ui.T("Na página do Windows que abriu, escolha o RBDM para MAGNET e .torrent.");
+        }
+        catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException or System.Security.SecurityException or
+            System.ComponentModel.Win32Exception) { Error.Text = ex.Message; }
+    }
+
     internal int SpeedIndex => Speed.SelectedIndex;
 
     public SettingsDialog(int speed)
@@ -41,6 +63,9 @@ public partial class SettingsDialog : Window
         StartHour.ItemsSource = EndHour.ItemsSource = Enumerable.Range(0, 24).Select(h => $"{h:00}:00").ToArray();
         Speed.ItemsSource = new[] { Ui.T("Sem limite"), "1 MB/s", "2 MB/s", "5 MB/s", "10 MB/s", "20 MB/s", "50 MB/s" };
         Speed.SelectedIndex = speed;
+        Seed.ItemsSource = new[] { "Não compartilhar", "Até enviar 1× o tamanho", "Até enviar 2× o tamanho", "Sem limite" }.Select(Ui.T).ToArray();
+        Upload.ItemsSource = Uploads.Select(value => value == 0 ? Ui.T("Sem limite") : value + " MB/s").ToArray();
+        ShowDefault();
         Fill(UserSettings.Current);
         try
         {
@@ -69,6 +94,9 @@ public partial class SettingsDialog : Window
         Schedule.IsChecked = options.Schedule;
         StartHour.SelectedIndex = options.StartHour;
         EndHour.SelectedIndex = options.EndHour;
+        Seed.SelectedIndex = Array.IndexOf(Ratios, options.SeedRatio);
+        // Valor escrito à mão no arquivo de configurações: mostra o mais próximo da lista.
+        Upload.SelectedIndex = options.UploadLimit == 0 ? Uploads.Length - 1 : Math.Max(0, Array.FindLastIndex(Uploads, value => value > 0 && value <= options.UploadLimit));
     }
 
     private void Browse(object sender, RoutedEventArgs e)
@@ -94,7 +122,8 @@ public partial class SettingsDialog : Window
             new UserSettings((string)((ComboBoxItem)Locale.SelectedItem).Tag,
                 folder == BrowserListener.DefaultFolder ? "" : folder, (int)Concurrent.SelectedItem,
                 (int)Connections.SelectedItem, Categorize.IsChecked == true, Notify.IsChecked == true,
-                Schedule.IsChecked == true, StartHour.SelectedIndex, EndHour.SelectedIndex, Remember.IsChecked == true).Save();
+                Schedule.IsChecked == true, StartHour.SelectedIndex, EndHour.SelectedIndex, Remember.IsChecked == true,
+                Ratios[Seed.SelectedIndex], Uploads[Upload.SelectedIndex]).Save();
             bool enable = StartWithWindows.IsChecked == true;
             // A moved or updated copy rewrites a stale entry instead of keeping the old path.
             if (StartWithWindows.IsEnabled && (enable ? !current : registered))

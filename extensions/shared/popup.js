@@ -60,6 +60,7 @@ account.addEventListener("click", async () => {
 // Mostra a lista na hora e completa com as qualidades assim que forem lidas.
 async function readVideos(list = []) {
     const version = ++reading, key = mediaKey;
+    list = rbdmQuality.recent(list);
     if (list.some(item => !item.info)) renderVideos(rbdmQuality.describe(list).map(item => item.info ? item : { ...item, title: "Lendo a qualidade…" }));
     const reply = list.length ? await api.runtime.sendMessage({ command: "qualities", tabId: Number(key.slice(6)) }).catch(() => null) : null;
     if (version === reading && key === mediaKey) renderVideos(reply?.items ?? rbdmQuality.describe(list), reply?.message);
@@ -69,7 +70,7 @@ function renderVideos(list, empty) {
     videos.replaceChildren();
     hint.textContent = !list.length ? empty || "Reproduza o vídeo. Se a lista ficar vazia, recarregue a página e tente novamente." :
         list.filter(item => item.format === "hls").length > 1 ? "Para garantir o áudio, prefira a opção com “melhor de”." : "";
-    const title = tabTitle.replace(/[\\/]/g, "-").slice(0, 125).trim() || "Vídeo";
+    const title = tabTitle.replace(/^\(\d+\+?\)\s*/, "").replace(/[\\/]/g, "-").slice(0, 125).trim() || "Vídeo";
     for (const item of list) {
         const source = new URL(item.url);
         const stream = item.format === "hls" || item.format === "dash";
@@ -90,7 +91,7 @@ function renderVideos(list, empty) {
         button.addEventListener("click", () => {
             const ext = "." + (stream ? "mp4" : item.format);
             const fileName = title.toLowerCase().endsWith(ext) ? title : title + ext;
-            void show({ command: "add", url: item.url, fileName, size: item.size ?? undefined }, button);
+            void show({ command: "add", url: item.url, fileName, size: item.size ?? undefined, audio: item.audio }, button);
         });
         info.append(label, quality, detail);
         row.append(info, button);
@@ -177,9 +178,11 @@ auto.addEventListener("change", async () => {
 });
 minimum.addEventListener("change", () => api.storage.local.set({ minimumMiB: Number(minimum.value) }));
 check.addEventListener("click", () => show({ command: "ping" }, check));
-form.addEventListener("submit", event => {
+form.addEventListener("submit", async event => {
     event.preventDefault();
-    void show({ command: "add", url: url.value.trim() }, form.querySelector("button"));
+    // Janela anônima: a sessão da janela normal não pode ser usada para ler um .torrent.
+    const [tab] = await api.tabs.query({ active: true, currentWindow: true });
+    void show({ command: "add", url: url.value.trim(), incognito: tab?.incognito === true }, form.querySelector("button"));
 });
 // Só a pessoa pode liberar janelas anônimas, na página do próprio navegador. O painel leva até lá.
 async function loadPrivate() {

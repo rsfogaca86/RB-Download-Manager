@@ -72,7 +72,8 @@
         message("Lendo as qualidades…");
         try {
             const result = await api.runtime.sendMessage({ command: "playerSources", src,
-                width: player.videoWidth, height: player.videoHeight });
+                width: player.videoWidth, height: player.videoHeight,
+                seconds: Number.isFinite(player.duration) ? player.duration : 0 });
             if (version !== generation) return;
             if (!result?.items?.length) return message(result?.message || "Reproduza o vídeo e tente novamente.");
             choices.replaceChildren();

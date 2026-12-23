@@ -3,7 +3,7 @@ using System.Text.Json;
 
 namespace Rbdm.Core;
 
-public sealed record DownloadPreview(string Name, string Host, long? Length, bool Ranges, bool StrongTag, bool IsPage = false, bool IsStream = false)
+public sealed record DownloadPreview(string Name, string Host, long? Length, bool Ranges, bool StrongTag, bool IsPage = false, bool IsStream = false, bool IsTorrent = false)
 {
     /// <summary>O servidor permite dividir o arquivo entre as conexões configuradas.</summary>
     public bool CanSplit => Ranges && Length is > 0;
@@ -25,8 +25,13 @@ public sealed class TransferEngine : IDisposable
         var source = await http.ProbeAsync(original, token);
         var name = DownloadRequest.ResolveName(null, source.Name, source.Endpoint, original, source.MediaType);
         return new(name, new Uri(source.Endpoint).Host, source.Length, source.Ranges, source.Verifiable,
-            source.MediaType is "text/html" or "application/xhtml+xml", Streams.IsManifestType(source.MediaType));
+            source.MediaType is "text/html" or "application/xhtml+xml", Streams.IsManifestType(source.MediaType),
+            source.MediaType == TorrentLinks.FileType || TorrentLinks.IsTorrentName(name));
     }
+
+    /// <summary>Lê um arquivo .torrent publicado num site.</summary>
+    public Task<byte[]> ReadTorrentAsync(string url, CancellationToken token) =>
+        http.ReadSmallAsync(DownloadRequest.ValidateUrl(url), 16 * 1024 * 1024, token);
 
     public async Task ConfirmBrowserDownloadAsync(string url, long size, CancellationToken token)
     {
@@ -351,9 +356,8 @@ public sealed class TransferEngine : IDisposable
         var work = transfer.WorkDirectory;
         if (!Directory.Exists(work) || File.GetAttributes(work).HasFlag(FileAttributes.ReparsePoint))
             return;
-        foreach (var file in Directory.EnumerateFiles(work))
-            File.Delete(file);
-        Directory.Delete(work);
+        // Só o torrent tem subpastas aqui; a exclusão não entra em atalhos nem redirecionamentos.
+        Directory.Delete(work, recursive: transfer.Request.Torrent is not null || !Directory.EnumerateDirectories(work).Any());
     }
 
     private static string Publish(string work, string assembled, string folder, string name, long size)
@@ -390,7 +394,7 @@ public sealed class TransferEngine : IDisposable
         return file.Exists && file.Length == previous.Size ? file.FullName : null;
     }
 
-    private static void MarkInternetFile(string path)
+    internal static void MarkInternetFile(string path)
     {
         if (!OperatingSystem.IsWindows())
             return;
@@ -398,12 +402,14 @@ public sealed class TransferEngine : IDisposable
         catch (IOException ex) when ((ex.HResult & 0xffff) is 1 or 50 or 123) { }
     }
 
-    internal static void WriteAtomic(string path, string value)
+    internal static void WriteAtomic(string path, string value) => WriteAtomic(path, System.Text.Encoding.UTF8.GetBytes(value));
+
+    internal static void WriteAtomic(string path, byte[] value)
     {
         var temporary = path + ".tmp";
         using (var output = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None))
         {
-            output.Write(System.Text.Encoding.UTF8.GetBytes(value));
+            output.Write(value);
             output.Flush(flushToDisk: true);
         }
         File.Move(temporary, path, overwrite: true);
