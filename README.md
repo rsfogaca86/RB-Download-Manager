@@ -9,7 +9,7 @@ Gerenciador de downloads para Windows 10 e 11. Acelera downloads dividindo o arq
 - Captura automática de downloads no Chrome, Edge, Firefox e Opera
 - Funciona também em janelas anônimas e privativas, depois que você libera a extensão nelas
 - Alt + clique num link para baixar pelo navegador, sem o RBDM
-- Detecção automática de vídeos diretos, HLS e DASH na aba, inclusive em players incorporados
+- Detecção automática de vídeos diretos, HLS e DASH na aba, com resolução, duração e tamanho, inclusive em players incorporados
 - Download de vídeos do YouTube com escolha de resolução e idioma do áudio, e formatos Premium para assinantes
 - Download de vídeos em HLS (`.m3u8`) e DASH (`.mpd`), salvos em MP4
 - Download de filmes do Cinema Livre, para contas com acesso ao filme completo
@@ -21,7 +21,7 @@ Gerenciador de downloads para Windows 10 e 11. Acelera downloads dividindo o arq
 
 ## Vídeos desta aba
 
-A detecção já vem ativada. Reproduza o vídeo e clique na seta verde do RBDM sobre o player ou escolha **Baixar** em **Vídeos desta aba**. Confirme o destino no RBDM. Se houver vários links HLS, prefira o índice principal, geralmente chamado `master.m3u8`.
+A detecção já vem ativada. Reproduza o vídeo e clique na seta verde do RBDM sobre o player ou escolha **Baixar** em **Vídeos desta aba**. Confirme o destino no RBDM. A lista vem da melhor qualidade para a pior e avisa quando a opção é só áudio ou não tem áudio. Se houver vários links HLS, prefira a opção com "melhor de".
 
 ## Conta do YouTube
 

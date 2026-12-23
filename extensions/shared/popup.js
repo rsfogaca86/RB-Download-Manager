@@ -9,7 +9,7 @@ const detect = document.querySelector("#detect");
 const hint = document.querySelector("#hint");
 const videos = document.querySelector("#videos");
 const sites = { origins: ["http://*/*", "https://*/*"] };
-let mediaKey, tabTitle;
+let mediaKey, tabTitle, reading = 0;
 const account = document.querySelector("#account");
 const accountHint = document.querySelector("#accountHint");
 const gecko = Boolean(api.runtime.getManifest().browser_specific_settings);
@@ -57,10 +57,18 @@ account.addEventListener("click", async () => {
     } catch { await loadAccount("Confira as permissões da extensão no navegador."); }
 });
 
-function renderVideos(list = []) {
+// Mostra a lista na hora e completa com as qualidades assim que forem lidas.
+async function readVideos(list = []) {
+    const version = ++reading, key = mediaKey;
+    if (list.some(item => !item.info)) renderVideos(rbdmQuality.describe(list).map(item => item.info ? item : { ...item, title: "Lendo a qualidade…" }));
+    const reply = list.length ? await api.runtime.sendMessage({ command: "qualities", tabId: Number(key.slice(6)) }).catch(() => null) : null;
+    if (version === reading && key === mediaKey) renderVideos(reply?.items ?? rbdmQuality.describe(list), reply?.message);
+}
+
+function renderVideos(list, empty) {
     videos.replaceChildren();
-    hint.textContent = !list.length ? "Reproduza o vídeo. Se a lista ficar vazia, recarregue a página e tente novamente." :
-        list.filter(item => item.format === "hls").length > 1 ? "Para incluir o áudio, prefira o índice principal (master)." : "";
+    hint.textContent = !list.length ? empty || "Reproduza o vídeo. Se a lista ficar vazia, recarregue a página e tente novamente." :
+        list.filter(item => item.format === "hls").length > 1 ? "Para garantir o áudio, prefira a opção com “melhor de”." : "";
     const title = tabTitle.replace(/[\\/]/g, "-").slice(0, 125).trim() || "Vídeo";
     for (const item of list) {
         const source = new URL(item.url);
@@ -69,20 +77,22 @@ function renderVideos(list = []) {
         row.className = "video";
         const info = document.createElement("div");
         const label = document.createElement("strong");
-        label.textContent = item.format.toUpperCase() + (item.size ? " · " + (item.size / 1048576).toFixed(1) + " MiB" : "");
+        label.textContent = item.title;
+        const quality = document.createElement("small");
+        quality.textContent = quality.title = item.detail;
         const detail = document.createElement("small");
         detail.textContent = source.hostname + " / " + (source.pathname.split("/").filter(Boolean).pop() || "vídeo");
         detail.title = detail.textContent;
         const button = document.createElement("button");
         button.type = "button";
         button.textContent = "Baixar";
-        button.setAttribute("aria-label", "Baixar " + label.textContent + " de " + detail.textContent);
+        button.setAttribute("aria-label", "Baixar " + label.textContent + " · " + item.detail + " de " + detail.textContent);
         button.addEventListener("click", () => {
             const ext = "." + (stream ? "mp4" : item.format);
             const fileName = title.toLowerCase().endsWith(ext) ? title : title + ext;
             void show({ command: "add", url: item.url, fileName, size: item.size ?? undefined }, button);
         });
-        info.append(label, detail);
+        info.append(label, quality, detail);
         row.append(info, button);
         videos.append(row);
     }
@@ -114,11 +124,11 @@ async function loadVideos() {
     }
     tabTitle = /^https?:\/\//i.test(tab.title) ? "" : tab.title || "";
     mediaKey = "media:" + tab.id;
-    renderVideos((await api.storage.session.get(mediaKey))[mediaKey]);
+    await readVideos((await api.storage.session.get(mediaKey))[mediaKey]);
 }
 
 api.storage.onChanged.addListener((changes, area) => {
-    if (area === "session" && mediaKey && changes[mediaKey]) renderVideos(changes[mediaKey].newValue);
+    if (area === "session" && mediaKey && changes[mediaKey]) void readVideos(changes[mediaKey].newValue);
 });
 detect.addEventListener("click", async () => {
     detect.disabled = true;

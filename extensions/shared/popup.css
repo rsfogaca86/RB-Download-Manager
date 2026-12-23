@@ -21,7 +21,7 @@ section button { padding: 5px 8px; font-size: 13px; }
 #account, #allowPrivate { margin-top: 9px; }
 [hidden] { display: none !important; }
 .setting + .note { margin: 0 0 12px; }
-#videos { max-height: 158px; overflow-y: auto; }
+#videos { max-height: 210px; overflow-y: auto; }
 .video { padding: 8px 0; }
 .video + .video { border-top: 1px solid #dbe3ec; }
 .video div { min-width: 0; }

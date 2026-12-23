@@ -11,15 +11,17 @@
           color:#13243d; color-scheme:light; }
         button { font:inherit; cursor:pointer; border:0; }
         button:focus-visible {outline:3px solid #609bfa;outline-offset:2px}
-        section {position:absolute;right:0;top:47px;width:min(310px,88vw);background:white;border-radius:12px;
+        section {position:absolute;right:0;top:47px;width:min(340px,88vw);background:white;border-radius:12px;
           box-shadow:0 8px 30px #06192e40;overflow:hidden}
         header {background:#13243d;color:white;padding:12px 15px;font-weight:600;display:flex;justify-content:space-between}
         header button {background:none;color:white}
         #choices {padding:6px;max-height:40vh;overflow:auto}
-        #choices button {display:block;text-align:left;padding:10px;color:#006b54;font-weight:600;background:white;width:100%}
+        #choices button {display:flex;align-items:center;justify-content:space-between;gap:12px;text-align:left;padding:10px;
+          color:#006b54;font-weight:600;background:white;width:100%;border-radius:8px}
         #choices button:hover {background:#d9f7ed}
+        #choices span {font-size:12px;color:#50617a;font-weight:400;text-align:right}
         @media (max-height:260px) {
-          section {top:0;right:46px;width:min(310px,calc(100vw - 70px))}
+          section {top:0;right:46px;width:min(340px,calc(100vw - 70px))}
           header {padding:6px}
           #choices {max-height:calc(100vh - 65px)}
         }
@@ -67,17 +69,20 @@
         const version = ++generation;
         trigger.setAttribute("aria-expanded", "true");
         panel.hidden = false;
-        message("Consultando vídeos…");
+        message("Lendo as qualidades…");
         try {
-            const result = await api.runtime.sendMessage({ command: "playerSources", src });
+            const result = await api.runtime.sendMessage({ command: "playerSources", src,
+                width: player.videoWidth, height: player.videoHeight });
             if (version !== generation) return;
             if (!result?.items?.length) return message(result?.message || "Reproduza o vídeo e tente novamente.");
             choices.replaceChildren();
             for (const item of result.items) {
                 const button = document.createElement("button");
                 button.type = "button";
-                button.textContent = "Baixar " + item.format.toUpperCase() + (item.master ? " · Principal" : "") +
-                    (item.size ? " · " + (item.size / 1048576).toFixed(1) + " MiB" : "");
+                const detail = document.createElement("span");
+                detail.textContent = item.detail.replace(/ (MB|GB|áudio)/g, "\u00a0$1");
+                button.append(item.title, detail);
+                button.setAttribute("aria-label", "Baixar " + item.title + " · " + item.detail);
                 button.addEventListener("click", async click => {
                     if (!click.isTrusted || version !== generation || player?.currentSrc !== src) return;
                     message("Abrindo confirmação…");

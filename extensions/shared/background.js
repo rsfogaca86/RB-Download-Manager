@@ -1,3 +1,5 @@
+// No Firefox, quality.js vem pelo manifesto.
+globalThis.importScripts?.("quality.js");
 const api = globalThis.browser ?? chrome;
 const host = "com.rbdownloadmanager.bridge";
 const forwarding = new Set();
@@ -69,9 +71,17 @@ async function detecting() {
     const { detection } = await api.storage.local.get({ detection: true });
     return detection && api.permissions.contains({ origins: mediaSites });
 }
+function queueMedia(tabId, change) {
+    const task = (pendingMedia.get(tabId) ?? Promise.resolve()).then(change)
+        .catch(() => console.warn("RBDM: não foi possível atualizar os vídeos da aba.")).finally(() => {
+            if (pendingMedia.get(tabId) === task) pendingMedia.delete(tabId);
+        });
+    pendingMedia.set(tabId, task);
+    return task;
+}
 function updateMedia(tabId, video, frameId = 0) {
     const key = "media:" + tabId;
-    const task = (pendingMedia.get(tabId) ?? Promise.resolve()).then(async () => {
+    queueMedia(tabId, async () => {
         if (!video && !frameId) return api.storage.session.remove(key);
         if (!await detecting()) return;
         const list = (await api.storage.session.get(key))[key] ?? [];
@@ -89,11 +99,29 @@ function updateMedia(tabId, video, frameId = 0) {
         }
         await api.storage.session.set({ [key]: list });
         if (first) await showPlayer(tabId, frameId);
-    }).catch(() => console.warn("RBDM: não foi possível atualizar os vídeos da aba.")).finally(() => {
-        if (pendingMedia.get(tabId) === task) pendingMedia.delete(tabId);
     });
-    pendingMedia.set(tabId, task);
 }
+
+// Só quando a pessoa abre a lista: lê a qualidade dos vídeos ainda sem ela e guarda o que descobriu.
+async function readMedia(tabId, frameId) {
+    const key = "media:" + tabId;
+    await pendingMedia.get(tabId);
+    const load = async () => (await api.storage.session.get(key))[key] ?? [];
+    const own = list => frameId === undefined ? list : list.filter(item => item.frameId === frameId);
+    const list = own(await load()), found = new Map();
+    await Promise.all(list.filter(item => !item.info).map(async item => {
+        const info = await rbdmQuality.read(item);
+        if (info) found.set(item.id, info);
+    }));
+    if (found.size) await queueMedia(tabId, async () => {
+        // A página pode ter mudado durante a leitura: só completa o que continua na lista.
+        const now = await load();
+        if (now.some(item => found.has(item.id)))
+            await api.storage.session.set({ [key]: now.map(item => found.has(item.id) ? { ...item, info: found.get(item.id) } : item) });
+    });
+    return list.map(item => found.has(item.id) ? { ...item, info: found.get(item.id) } : item);
+}
+const onlyParts = "Este site envia o vídeo em pedaços que não tocam sozinhos. Reproduza mais um pouco e abra a lista de novo.";
 
 api.webRequest.onResponseStarted.addListener(details => {
     if (details.tabId < 0) return;
@@ -140,9 +168,14 @@ async function playerRequest(message, sender) {
     const key = "media:" + tab.id;
     const list = ((await api.storage.session.get(key))[key] || []).filter(item => item.frameId === sender.frameId);
     if (message.command === "playerSources") {
-        const current = list.find(item => item.url === message.src);
-        return { ok: true, items: (current ? [current] : list).map(({ id, format, size, url }) =>
-            ({ id, format, size, master: /\/master\.m3u8$/i.test(new URL(url).pathname) })) };
+        const read = await readMedia(tab.id, sender.frameId), current = read.find(item => item.url === message.src);
+        // O player já sabe a resolução do vídeo que está tocando, mesmo que o servidor recuse a leitura.
+        const { width, height } = message;
+        if (current && !current.info?.width && [width, height].every(n => Number.isInteger(n) && n > 0 && n <= 16384))
+            current.info = { ...current.info, width, height };
+        const items = rbdmQuality.describe(read).filter(item => !current || item.id === current.id);
+        return { ok: true, items: items.map(({ id, title, detail }) => ({ id, title, detail })),
+            message: read.length && !items.length ? onlyParts : undefined };
     }
     const item = list.find(entry => entry.id && entry.id === message.id);
     if (!item) return { ok: false, message: "A página mudou. Abra a lista novamente." };
@@ -439,6 +472,11 @@ api.runtime.onMessage.addListener((message, sender, respond) => {
         return true;
     }
     if (sender.url?.split("?")[0] !== api.runtime.getURL("popup.html")) return false;
+    if (message?.command === "qualities" && Number.isInteger(message.tabId)) {
+        readMedia(message.tabId).then(list => respond({ items: rbdmQuality.describe(list), message: list.length ? onlyParts : "" }),
+            () => respond(null));
+        return true;
+    }
     if (!["add", "ping"].includes(message?.command)) return false;
     send({ command: message.command, url: message.url, fileName: message.fileName, size: message.size }).then(respond);
     return true;

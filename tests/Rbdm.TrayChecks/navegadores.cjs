@@ -5,6 +5,7 @@
 // no Chrome e no Edge, a troca de versão sozinha com o YouTube aberto (leva cerca de um minuto).
 const fs = require("fs"), http = require("http"), os = require("os"), path = require("path");
 const { spawn } = require("child_process");
+const clip = require("./clip.cjs");
 const hidden = process.argv.includes("--anonima");
 const [name, shots] = process.argv.slice(2).filter(a => a !== "--anonima");
 const root = path.resolve(__dirname, "../..");
@@ -72,7 +73,7 @@ function build(family, account) {
 
 const data = Buffer.alloc(3 * 1024 * 1024, 71), cut = new Set();
 const server = http.createServer((req, res) => {
-    if (req.url === "/v.mp4") return res.setHeader("content-type", "video/mp4").end("data");
+    if (req.url === "/v.mp4") return res.setHeader("content-type", "video/mp4").end(clip(720, 1280, 65));
     if (req.url === "/player") return res.setHeader("content-type", "text/html").end("<video></video>");
     if (!req.url.endsWith(".bin")) return res.setHeader("content-type", "text/html").end(["take", "alt", "refuse"]
         .map(id => `<a id="${id}" href="/${id}.bin" style="display:block;height:40px">${id}</a>`).join(""));
@@ -118,7 +119,10 @@ async function withoutAccount(driver) {
     await driver.goto(`http://127.0.0.1:${server.address().port}/player`);
     await driver.eval(`fetch("/v.mp4").then(() => true)`);
     await until(driver, `Boolean(document.querySelector("#rbdm-video"))`, "Detecção não veio ligada");
-    console.log(name, "detecção em outros sites ligada desde a instalação: OK");
+    await press(driver, panel + '?.querySelector("#trigger")');
+    const quality = await until(driver, `${panel}.querySelector("#choices button")?.innerText`, "Qualidade do vídeo");
+    check(/^720p\s*720×1280 · MP4 · 1:05 · sem\sáudio/.test(quality), "Qualidade: " + quality);
+    console.log(name, "detecção em outros sites ligada desde a instalação, com a resolução na lista: OK");
     await immediate(driver);
     await until(driver, `/^Opcional: conecte sua conta/.test(${footer})`, "Convite opcional");
     if (shots) await driver.shot(path.join(shots, name + "-sem-conta.png"));

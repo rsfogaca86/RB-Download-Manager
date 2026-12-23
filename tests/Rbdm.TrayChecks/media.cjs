@@ -5,9 +5,18 @@ const fs = require("node:fs");
 const http = require("node:http");
 const os = require("node:os");
 const path = require("node:path");
+const clip = require("./clip.cjs");
+
+const clips = { "/a.mp4": clip(640, 360, 12), "/b.mp4": clip(1920, 1080, 12), "/c.mp4": clip(720, 1280, 65) };
+const reads = [];
 
 const server = http.createServer((req, res) => {
     const route = req.url.split("?")[0];
+    if (clips[route]) {
+        if (req.headers.range) reads.push(route);
+        res.writeHead(200, { "Content-Type": "video/mp4", "Content-Length": clips[route].length, "Cache-Control": "no-store" });
+        return res.end(clips[route]);
+    }
     const types = {
         "/master.m3u8": "application/octet-stream", "/play": "application/dash+xml; charset=utf-8",
         "/file": "video/mp4", "/part.m4s": "video/mp4", "/init.mp4": "video/mp4",
@@ -23,6 +32,8 @@ const server = http.createServer((req, res) => {
         res.setHeader("Content-Range", "bytes 0-3/1048576");
     }
     if (route === "/denied.mp4") res.statusCode = 403;
+    if (route === "/master.m3u8") return res.end("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1,RESOLUTION=854x480\nb.m3u8\n" +
+        "#EXT-X-STREAM-INF:BANDWIDTH=2,RESOLUTION=1280x720\na.m3u8\n");
     res.end("data");
 });
 
@@ -69,7 +80,10 @@ const server = http.createServer((req, res) => {
         const rows = popup.locator(".video");
         await rows.nth(2).waitFor();
         assert.equal(await rows.count(), 3);
-        assert.deepEqual((await rows.locator("strong").allTextContents()).sort(), ["DASH", "HLS", "MP4 · 1.0 MiB"]);
+        await rows.filter({ hasText: "melhor de" }).waitFor();
+        const shown = () => rows.evaluateAll(list => list.map(row => row.querySelector("strong").textContent + " | " + row.querySelector("small").textContent));
+        const unknown = "Qualidade não informada | ";
+        assert.deepEqual((await shown()).sort(), ["720p | 1280×720 · HLS · melhor de 720p, 480p", unknown + "DASH", unknown + "MP4 · 1 MB"]);
         assert.ok(!(await popup.locator("body").innerText()).includes("sig="));
         assert.deepEqual(await worker.evaluate(() => sent), []);
         await rows.filter({ hasText: "HLS" }).locator("button").click();
@@ -89,10 +103,10 @@ const server = http.createServer((req, res) => {
         const player = page.frames()[1].locator("#rbdm-video");
         await player.locator("#trigger").click();
         assert.equal(await player.locator("#trigger svg").count(), 1);
-        await player.getByText("Baixar HLS · Principal").waitFor();
+        await player.getByText("1280×720 · HLS · melhor de 720p, 480p").waitFor();
         assert.equal(await player.locator("#choices button").count(), 3);
         assert.ok(!(await player.locator("#choices").innerText()).includes("WEBM"));
-        await player.getByText("Baixar MP4").click();
+        await player.getByText("MP4 · 1 MB").click();
         await player.getByText("enviado 3").waitFor();
         assert.deepEqual(await worker.evaluate(() => sent[2]), await worker.evaluate(() => sent[1]));
         const other = await browser.newPage();
@@ -128,9 +142,34 @@ const server = http.createServer((req, res) => {
         await popup.reload();
         await page.evaluate(() => fetch("/movie.webm?3"));
         await rows.first().waitFor();
+        // Vários MP4 na mesma página: resolução, duração e ordem da melhor para a pior, na seta e no painel.
+        await page.goto(origin + "/embed");
+        await rows.first().waitFor({ state: "detached" });
+        await popup.goto("about:blank");
+        await page.evaluate(() => Promise.all(["/a.mp4", "/b.mp4", "/c.mp4"].map(url => fetch(url))));
+        await arrow.waitFor({ state: "attached" });
+        await page.addStyleTag({ content: "video{width:800px;height:450px;background:#111}" });
+        assert.deepEqual(reads, [], "Leu os vídeos antes de a lista ser aberta");
+        await arrow.locator("#trigger").click();
+        await arrow.getByText("1080p").waitFor();
+        const expected = ["1080p | 1920×1080 · MP4 · 0:12 · sem áudio · 0,1 MB", "720p | 720×1280 · MP4 · 1:05 · sem áudio · 0,1 MB",
+            "360p | 640×360 · MP4 · 0:12 · sem áudio · 0,1 MB"];
+        assert.deepEqual(await arrow.locator("#choices button").evaluateAll(list =>
+            list.map(b => b.firstChild.textContent + " | " + b.querySelector("span").textContent.replaceAll("\u00a0", " "))), expected);
+        if (process.argv[2]) await page.screenshot({ path: path.join(process.argv[2], "seta.png") });
+        await page.bringToFront();
+        await popup.goto(panel);
+        await rows.filter({ hasText: "1080p" }).waitFor();
+        assert.deepEqual(await shown(), expected);
+        assert.deepEqual([...reads].sort(), ["/a.mp4", "/b.mp4", "/c.mp4"], "Releu o que já sabia");
+        if (process.argv[2]) await popup.locator("body").screenshot({ path: path.join(process.argv[2], "painel.png") });
+        await page.bringToFront();
+        await arrow.getByText("720×1280").click();
+        await arrow.getByText(/^enviado/).waitFor();
+        assert.equal(await worker.evaluate(() => sent.at(-1).url), origin + "/c.mp4");
         await page.close();
         await rows.first().waitFor({ state: "detached" });
-        console.log("Edge: detecção já ligada, desligar e religar, iframe, HLS, DASH, MP4 parcial, WebM, filtros, envio, isolamento e limpeza OK.");
+        console.log("Edge: detecção já ligada, desligar e religar, iframe, HLS, DASH, MP4 parcial, WebM, filtros, envio, qualidades na seta e no painel, isolamento e limpeza OK.");
     } finally {
         await browser?.close();
         server.close();

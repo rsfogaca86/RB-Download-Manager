@@ -23,7 +23,7 @@
     "js": ["player-ui.js", "cinemalivre.js"],
     "run_at": "document_start"
   }],
-  "background": { "scripts": ["background.js"] },
+  "background": { "scripts": ["quality.js", "background.js"] },
   "action": { "default_popup": "popup.html", "default_icon": "icon.png" },
   "icons": { "128": "icon.png" }
 }
