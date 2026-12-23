@@ -1,5 +1,5 @@
 <Window x:Class="Rbdm.Desktop.IntegrationDialog" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="{DynamicResource Ui.BrowserIntegration}" Width="560"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="{DynamicResource Ui.BrowserIntegration}" Width="620"
         SizeToContent="Height" ResizeMode="NoResize" WindowStartupLocation="CenterOwner"
         Background="White" Style="{StaticResource {x:Type Window}}">
   <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="{Binding Source={x:Static SystemParameters.WorkArea}, Path=Height}">
@@ -16,7 +16,7 @@
       <TextBlock x:Name="Result" AutomationProperties.LiveSetting="Polite" TextWrapping="Wrap" Margin="0,12,0,0"
                  Foreground="{StaticResource Muted}"/>
       <DockPanel Margin="0,18,0,0" LastChildFill="False">
-        <Button x:Name="RemoveButton" Click="Unregister" DockPanel.Dock="Left"/>
+        <Button x:Name="RemoveButton" Click="RemoveAll" DockPanel.Dock="Left"/>
         <Button x:Name="InstallAllButton" Style="{StaticResource Primary}" Click="InstallAll" DockPanel.Dock="Right"/>
       </DockPanel>
     </StackPanel>

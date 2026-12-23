@@ -3,12 +3,34 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.Win32;
+using Rbdm.Core;
 
 namespace Rbdm.Desktop;
 
 /// <summary>Navegador encontrado no Windows e o que o RBDM precisa para instalar a extensão nele.</summary>
 internal sealed record BrowserTarget(string Name, string Executable, string ExtensionsPage, string Family,
-    string[] ProfileRoots);
+    string[] ProfileRoots)
+{
+    /// <summary>Nome usado no canal com a extensão (BrowserLink).</summary>
+    public string Client => Name switch
+        { "Microsoft Edge" => "edge", "Brave" => "brave", "Opera" => "opera", "Mozilla Firefox" => "firefox", _ => "chrome" };
+
+    /// <summary>Argumentos fixos ao abrir o navegador (usado nos testes, com perfil temporário).</summary>
+    public string[] Launch { get; init; } = [];
+}
+
+internal enum ExtensionState
+{
+    Missing, Temporary, PrivateBlocked, DeveloperModeOff, Disabled, OtherFolder, Outdated, Unconfirmed, Ready
+}
+
+/// <summary>Situação da extensão num navegador. Profiles: pastas de perfil em que ela está ("" quando não se sabe).</summary>
+internal sealed record ExtensionStatus(ExtensionState State, string? Version = null, string[]? Profiles = null, bool Store = false)
+{
+    public bool Installed => State is not (ExtensionState.Missing or ExtensionState.Temporary);
+    /// <summary>A página de controle responde: dá para atualizar e remover sem o usuário mexer no navegador.</summary>
+    public bool Controllable => !Store && State is ExtensionState.Outdated or ExtensionState.Unconfirmed or ExtensionState.Ready;
+}
 
 /// <summary>
 /// Detecta navegadores, mantém a extensão em uma pasta fixa da conta (atualizada junto com o RBDM)
@@ -22,14 +44,14 @@ internal static class BrowserSetup
     private static readonly string Local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
     private static readonly string Roaming = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
 
-    public static string ExtensionsRoot { get; } = Path.Combine(Local, "RBDM", "extensao");
+    public static string ExtensionsRoot { get; } = Path.Combine(Path.GetDirectoryName(BrowserLink.Folder)!, "extensao");
 
     public static string FolderFor(string family) => Path.Combine(ExtensionsRoot, family);
 
-    /// <summary>ID da extensão na loja do Edge (RbdmEdgeStoreId no Directory.Build.props), ou null antes de publicada.</summary>
+    /// <summary>ID que a extensão teve na loja do Edge: só para reconhecer instalações antigas e trocá-las.</summary>
     public static string? EdgeStoreId { get; } = StoreId("EdgeStoreId");
 
-    /// <summary>ID da extensão na Chrome Web Store (RbdmChromeStoreId no Directory.Build.props), ou null.</summary>
+    /// <summary>ID que a extensão teve na Chrome Web Store, para o mesmo fim.</summary>
     public static string? ChromeStoreId { get; } = StoreId("ChromeStoreId");
 
     private static string? StoreId(string name) => typeof(BrowserSetup).Assembly
@@ -40,11 +62,6 @@ internal static class BrowserSetup
     /// <summary>Extensões que a ponte aceita: a da pasta fixa e as das lojas, que dão a cada uma um ID próprio.</summary>
     public static string[] AllowedOrigins() => new[] { ChromiumId(), EdgeStoreId, ChromeStoreId }
         .OfType<string>().Select(id => $"chrome-extension://{id}/").ToArray();
-
-    /// <summary>O Edge instala pela loja quando a extensão já está publicada lá.</summary>
-    public static bool UsesStore(BrowserTarget target) => target.Name == "Microsoft Edge" && EdgeStoreId != null;
-
-    public static string EdgeStorePage => $"https://microsoftedge.microsoft.com/addons/detail/{EdgeStoreId}";
 
     /// <summary>
     /// Extensão do Firefox assinada pela Mozilla, quando o pacote a trouxer: instala com um clique e permanece.
@@ -171,54 +188,103 @@ internal static class BrowserSetup
     }
 
     /// <summary>
-    /// Motivo para a extensão carregada no navegador não ser a desta versão, ou null quando está em dia.
-    /// Chromium: carregada de outra pasta, ou pasta fixa com outra versão. Firefox: versão instalada diferente.
+    /// Situação real da extensão no navegador: junta o perfil gravado em disco com o último contato dela com a ponte.
     /// </summary>
-    public static string? Outdated(BrowserTarget target, string chromiumId, string geckoId)
+    public static ExtensionStatus Inspect(BrowserTarget target, string chromiumId, string geckoId)
     {
         if (target.Family == "firefox")
         {
-            var installed = FirefoxVersions(target, geckoId);
-            var wanted = PackageVersionOrZero("firefox");
-            return installed.FirstOrDefault(v => Older(v, wanted)) is { } old ? old : null;
+            var state = FirefoxState(target, geckoId);
+            if (state != "permanent") return new(state == "temporary" ? ExtensionState.Temporary : ExtensionState.Missing);
+            var versions = FirefoxVersions(target, geckoId);
+            var wantedXpi = PackageVersionOrZero("firefox");
+            if (versions.FirstOrDefault(v => Older(v, wantedXpi)) is { } oldXpi) return new(ExtensionState.Outdated, oldXpi);
+            return new(FirefoxPrivateBlocked(target, geckoId) ? ExtensionState.PrivateBlocked : ExtensionState.Ready, versions.FirstOrDefault());
         }
+
+        var storeId = target.Client switch { "edge" => EdgeStoreId, "chrome" => ChromeStoreId, _ => null };
+        var contact = BrowserLink.Contact(target.Client);
+        var own = new List<(string Profile, ExtensionEntry Entry)>();
+        var store = new List<(string Profile, ExtensionEntry Entry)>();
+        var saved = DateTimeOffset.MinValue;
+        foreach (var root in target.ProfileRoots)
+        foreach (var profile in Profiles(root).Append(root))
+        foreach (var name in new[] { "Secure Preferences", "Preferences" })
+        {
+            var (time, entries) = ReadProfile(Path.Combine(profile, name), [chromiumId, storeId]);
+            if (time > saved && name == "Secure Preferences") saved = time;
+            var folder = profile == root ? "" : Path.GetFileName(profile);
+            if (entries.TryGetValue(chromiumId, out var mine) && own.All(o => o.Profile != folder)) own.Add((folder, mine));
+            if (storeId is not null && entries.TryGetValue(storeId, out var sold) && store.All(o => o.Profile != folder)) store.Add((folder, sold));
+        }
+        var fromStore = contact is not null && contact.Id == storeId;
+        if (!BrowserLink.IsPresent(own.Count > 0, saved, fromStore ? null : contact)) own.Clear();
+        else if (own.Count == 0) own.Add(("", new(null, false, false)));
+
+        // A cópia da loja não recebe mais versões: precisa sair, mesmo se a da pasta também estiver instalada.
+        if (store.Any(s => !s.Entry.Disabled))
+            return new(ExtensionState.OtherFolder, fromStore ? contact!.Version : null, store.Select(s => s.Profile).ToArray(), Store: true);
+        if (own.Count == 0) return new(ExtensionState.Missing);
+        var profiles = own.Select(o => o.Profile).ToArray();
         var fixedFolder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(FolderFor("chromium")));
-        // Instalada pela loja do Edge: o próprio navegador a atualiza; só uma cópia antiga por pasta precisa sair.
-        var fromStore = UsesStore(target) && ChromiumInstalled(target, EdgeStoreId!);
-        var paths = ChromiumPaths(target, chromiumId);
-        if (fromStore) return paths.Count > 0 ? "folder" : null;
-        if (paths.Any(p => !Path.TrimEndingDirectorySeparator(p).Equals(fixedFolder, StringComparison.OrdinalIgnoreCase)))
-            return "folder";
-        var current = FixedFolderVersion("chromium");
-        return current is null || Older(current, PackageVersionOrZero("chromium")) ? current ?? "?" : null;
+        if (own.Any(o => o.Entry.Folder is { } folder && Path.IsPathFullyQualified(folder) &&
+                !Path.TrimEndingDirectorySeparator(folder).Equals(fixedFolder, StringComparison.OrdinalIgnoreCase)))
+            return new(ExtensionState.OtherFolder, contact?.Version, profiles);
+        if (own.Any(o => o.Entry.DeveloperModeOff)) return new(ExtensionState.DeveloperModeOff, null, profiles);
+        if (own.All(o => o.Entry.Disabled)) return new(ExtensionState.Disabled, null, profiles);
+        if (contact is null || contact.Left || fromStore) return new(ExtensionState.Unconfirmed, null, profiles);
+        return new(contact.Version != PackageVersionOrZero("chromium") ? ExtensionState.Outdated : ExtensionState.Ready, contact.Version, profiles);
+    }
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string,
+        (DateTime Time, long Length, Dictionary<string, ExtensionEntry> Entries)> ProfileCache = new();
+
+    /// <summary>Lê só o que interessa do perfil, e de novo apenas quando o arquivo muda (são vários MB).</summary>
+    private static (DateTimeOffset Time, Dictionary<string, ExtensionEntry> Entries) ReadProfile(string file, string?[] ids)
+    {
+        var info = new FileInfo(file);
+        if (!info.Exists) return (DateTimeOffset.MinValue, []);
+        var (time, length) = (info.LastWriteTimeUtc, info.Length);
+        if (ProfileCache.TryGetValue(file, out var known) && known.Time == time && known.Length == length) return (time, known.Entries);
+        var entries = new Dictionary<string, ExtensionEntry>();
+        var text = ReadShared(file);
+        if (text is null) return known.Entries is null ? (DateTimeOffset.MinValue, entries) : (known.Time, known.Entries);
+        if (ids.Any(id => id is not null && text.Contains('"' + id + '"', StringComparison.Ordinal)))
+        {
+            try
+            {
+                using var json = JsonDocument.Parse(text);
+                foreach (var id in ids.OfType<string>())
+                    if (BrowserLink.ReadEntry(json.RootElement, id) is { } entry) entries[id] = entry;
+            }
+            catch (JsonException)
+            {
+                // Lido no meio de uma gravação: vale o anterior até a próxima leitura.
+                return known.Entries is null ? (DateTimeOffset.MinValue, entries) : (known.Time, known.Entries);
+            }
+        }
+        ProfileCache[file] = (time, length, entries);
+        return (time, entries);
+    }
+
+    /// <summary>
+    /// Abre a página de controle da extensão em cada perfil que a tem. Ela confere a versão, recarrega a extensão
+    /// da pasta fixa ou, se houver pedido, a remove.
+    /// </summary>
+    public static void OpenControl(BrowserTarget target, string[]? profiles)
+    {
+        foreach (var profile in profiles is { Length: > 0 } ? profiles : [""])
+        {
+            var start = new ProcessStartInfo(target.Executable) { UseShellExecute = false };
+            foreach (var argument in target.Launch) start.ArgumentList.Add(argument);
+            if (profile.Length > 0) start.ArgumentList.Add("--profile-directory=" + profile);
+            start.ArgumentList.Add($"chrome-extension://{ChromiumId()}/controle.html");
+            Process.Start(start)?.Dispose();
+        }
     }
 
     private static bool Older(string version, string wanted) =>
         !Version.TryParse(version, out var have) || !Version.TryParse(wanted, out var want) ? version != wanted : have < want;
-
-    /// <summary>Pastas de onde os perfis do Chromium carregam a extensão sem compactação (somente leitura).</summary>
-    public static IReadOnlyList<string> ChromiumPaths(BrowserTarget target, string id)
-    {
-        var paths = new List<string>();
-        var files = target.ProfileRoots.SelectMany(root => Profiles(root).Append(root))
-            .SelectMany(p => new[] { Path.Combine(p, "Secure Preferences"), Path.Combine(p, "Preferences") });
-        foreach (var file in files)
-        {
-            var text = ReadShared(file);
-            if (text is null || !text.Contains('"' + id + '"', StringComparison.Ordinal)) continue;
-            try
-            {
-                using var json = JsonDocument.Parse(text);
-                if (json.RootElement.TryGetProperty("extensions", out var extensions) &&
-                    extensions.TryGetProperty("settings", out var settings) &&
-                    settings.TryGetProperty(id, out var entry) &&
-                    entry.TryGetProperty("path", out var path) && path.GetString() is { } folder && Path.IsPathFullyQualified(folder))
-                    paths.Add(folder);
-            }
-            catch (JsonException) { }
-        }
-        return paths;
-    }
 
     /// <summary>Versões permanentes da extensão instaladas nos perfis do Firefox.</summary>
     public static IReadOnlyList<string> FirefoxVersions(BrowserTarget target, string geckoId)
@@ -298,12 +364,6 @@ internal static class BrowserSetup
         }
         return null;
     }
-
-    /// <summary>Procura o ID da extensão nos perfis do navegador (somente leitura).</summary>
-    public static bool IsInstalled(BrowserTarget target, string chromiumId, string geckoId) =>
-        target.Family == "firefox" ? FirefoxState(target, geckoId) == "permanent"
-            : ChromiumInstalled(target, chromiumId) || (UsesStore(target) && ChromiumInstalled(target, EdgeStoreId!))
-                || (target.Name == "Google Chrome" && ChromeStoreId != null && ChromiumInstalled(target, ChromeStoreId));
 
     /// <summary>"permanent", "temporary" ou null, lido do extensions.json dos perfis do Firefox.</summary>
     public static string? FirefoxState(BrowserTarget target, string geckoId)
@@ -395,24 +455,6 @@ internal static class BrowserSetup
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
     }
 
-    private static bool ChromiumInstalled(BrowserTarget target, string id)
-    {
-        var files = target.ProfileRoots.SelectMany(root => Profiles(root).Append(root))
-            .SelectMany(p => new[] { Path.Combine(p, "Secure Preferences"), Path.Combine(p, "Preferences") });
-        foreach (var file in files)
-        {
-            try
-            {
-                if (!File.Exists(file)) continue;
-                using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-                using var reader = new StreamReader(stream);
-                if (reader.ReadToEnd().Contains('"' + id + '"', StringComparison.Ordinal)) return true;
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-        }
-        return false;
-    }
-
     private static IEnumerable<string> Profiles(string root)
     {
         if (!Directory.Exists(root)) return [];
@@ -420,15 +462,18 @@ internal static class BrowserSetup
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return []; }
     }
 
+    /// <summary>O que o passo a passo ensina: instalar, trocar a pasta antiga, reativar ou remover.</summary>
+    public enum Guide { Install, Replace, DeveloperMode, Enable, Remove }
+
     /// <summary>
     /// Abre no navegador uma página local com o passo a passo e botões de copiar. O Chromium ignora
     /// endereços internos (chrome://extensions) recebidos pela linha de comando, então o endereço vai
     /// copiado para o usuário colar na barra.
     /// </summary>
-    public static void Open(BrowserTarget target, bool replaceOld = false)
+    public static void Open(BrowserTarget target, Guide guide = Guide.Install)
     {
         Directory.CreateDirectory(ExtensionsRoot);
-        if (target.Family == "firefox" && HasSignedFirefox)
+        if (target.Family == "firefox" && HasSignedFirefox && guide == Guide.Install)
         {
             // O Firefox abre a confirmação nativa "Adicionar RB Download Manager?" para o XPI assinado.
             var install = new ProcessStartInfo(target.Executable) { UseShellExecute = false };
@@ -436,27 +481,19 @@ internal static class BrowserSetup
             Process.Start(install)?.Dispose();
             return;
         }
-        if (UsesStore(target))
-        {
-            // Pela loja: o Edge mostra Obter, sem modo do desenvolvedor, e passa a atualizar a extensão sozinho.
-            var store = new ProcessStartInfo(target.Executable) { UseShellExecute = false };
-            store.ArgumentList.Add(EdgeStorePage);
-            Process.Start(store)?.Dispose();
-            if (replaceOld) CopyText(target.ExtensionsPage);
-            return;
-        }
         var slug = new string(target.Name.Where(char.IsLetterOrDigit).ToArray()).ToLowerInvariant();
         var page = Path.Combine(ExtensionsRoot, $"instalar-{slug}.html");
-        File.WriteAllText(page, GuidePage(target, replaceOld), System.Text.Encoding.UTF8);
+        File.WriteAllText(page, GuidePage(target, guide), System.Text.Encoding.UTF8);
         CopyText(target.ExtensionsPage);
         var uri = new Uri(page).AbsoluteUri;
         var start = new ProcessStartInfo(target.Executable) { UseShellExecute = false };
+        foreach (var argument in target.Launch) start.ArgumentList.Add(argument);
         if (target.Family == "firefox") start.ArgumentList.Add("-new-tab");
         start.ArgumentList.Add(uri);
         Process.Start(start)?.Dispose();
     }
 
-    public static string GuidePage(BrowserTarget target, bool replaceOld = false)
+    public static string GuidePage(BrowserTarget target, Guide guide = Guide.Install)
     {
         static string H(string text) => System.Net.WebUtility.HtmlEncode(text);
         string Copy(string value) =>
@@ -469,19 +506,42 @@ internal static class BrowserSetup
                 Ui.T("Clique em Carregar extensão temporária, cole o caminho abaixo no nome do arquivo e pressione Enter:") + Copy(PathToPaste(target)),
                 H(Ui.T("No Firefox comum, a extensão temporária sai ao fechar o navegador. Repita estes passos depois de reiniciar."))
             }
-            : new[]
+            : guide switch
             {
-                Ui.T("Clique na barra de endereço, cole (Ctrl+V) e pressione Enter. O endereço já está copiado:") + Copy(target.ExtensionsPage),
-                replaceOld
-                    ? H(Ui.T("No cartão RB Download Manager, clique em Remover: ele foi carregado de uma pasta antiga e não recebe atualizações."))
-                    : H(Ui.T("Ative o Modo do desenvolvedor (só na primeira vez).")),
-                Ui.T("Clique em Carregar sem compactação, cole o caminho abaixo no campo Pasta, pressione Enter e depois Selecionar pasta:") + Copy(PathToPaste(target)),
-                H(Ui.T("Pronto. O RBDM percebe a instalação sozinho e a extensão passa a se atualizar junto com o aplicativo."))
+                Guide.DeveloperMode => new[]
+                {
+                    Ui.T("Clique na barra de endereço, cole (Ctrl+V) e pressione Enter. O endereço já está copiado:") + Copy(target.ExtensionsPage),
+                    H(Ui.T("Ligue o Modo do desenvolvedor e deixe ligado: sem ele o navegador desativa a extensão.")),
+                    H(Ui.T("No cartão RB Download Manager, ligue a chave se ela estiver desligada."))
+                },
+                Guide.Enable => new[]
+                {
+                    Ui.T("Clique na barra de endereço, cole (Ctrl+V) e pressione Enter. O endereço já está copiado:") + Copy(target.ExtensionsPage),
+                    H(Ui.T("No cartão RB Download Manager, ligue a chave se ela estiver desligada."))
+                },
+                Guide.Remove => new[]
+                {
+                    Ui.T("Clique na barra de endereço, cole (Ctrl+V) e pressione Enter. O endereço já está copiado:") + Copy(target.ExtensionsPage),
+                    H(Ui.T("No cartão RB Download Manager, clique em Remover e confirme."))
+                },
+                _ => new[]
+                {
+                    Ui.T("Clique na barra de endereço, cole (Ctrl+V) e pressione Enter. O endereço já está copiado:") + Copy(target.ExtensionsPage),
+                    guide == Guide.Replace
+                        ? H(Ui.T("No cartão RB Download Manager, clique em Remover: é uma cópia antiga, que não recebe atualizações."))
+                        : H(Ui.T("Ligue o Modo do desenvolvedor e deixe ligado: sem ele o navegador desativa a extensão.")),
+                    Ui.T("Clique em Carregar sem compactação, cole o caminho abaixo no campo Pasta, pressione Enter e depois Selecionar pasta:") + Copy(PathToPaste(target)),
+                    H(Ui.T("Pronto. O RBDM percebe a instalação sozinho e a extensão passa a se atualizar junto com o aplicativo."))
+                }
             };
+        var heading = string.Format(Ui.T(guide switch
+        {
+            Guide.DeveloperMode or Guide.Enable => "Reativar o RBDM no {0}", Guide.Remove => "Remover o RBDM do {0}", _ => "Instalar o RBDM no {0}"
+        }), target.Name);
         var items = string.Concat(steps.Select(step => $"<li>{step}</li>"));
         return $$"""
             <!DOCTYPE html>
-            <html lang="pt-BR"><head><meta charset="utf-8"><title>{{H(Ui.T("Instalar extensão do RBDM"))}}</title>
+            <html lang="pt-BR"><head><meta charset="utf-8"><title>{{H(heading)}}</title>
             <style>
             body{font:15px/1.6 "Segoe UI",system-ui,sans-serif;color:#15283A;background:#F6F8FA;margin:0;padding:40px 16px}
             main{max-width:640px;margin:auto;background:#fff;border:1px solid #E5EBEF;border-radius:10px;padding:28px 32px}
@@ -493,8 +553,8 @@ internal static class BrowserSetup
             button.done{background:#DCF4EC;color:#006D59}
             </style></head>
             <body><main>
-            <h1>{{H(string.Format(Ui.T("Instalar o RBDM no {0}"), target.Name))}}</h1>
-            <p>{{H(Ui.T("Leva menos de um minuto e só é preciso fazer uma vez."))}}</p>
+            <h1>{{H(heading)}}</h1>
+            <p>{{H(Ui.T("Leva menos de um minuto."))}}</p>
             <ol>{{items}}</ol>
             </main>
             <script>

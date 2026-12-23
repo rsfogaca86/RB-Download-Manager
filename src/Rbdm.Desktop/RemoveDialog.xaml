@@ -3,12 +3,12 @@
         Style="{StaticResource {x:Type Window}}" Background="White" Width="494" SizeToContent="Height"
         WindowStartupLocation="CenterOwner" ResizeMode="NoResize">
   <StackPanel Margin="24">
-    <TextBlock Text="{DynamicResource Ui.RemoveDownload}" FontSize="21" FontWeight="SemiBold"/>
+    <TextBlock x:Name="Heading" Text="{DynamicResource Ui.RemoveDownload}" FontSize="21" FontWeight="SemiBold"/>
     <TextBlock x:Name="Target" ToolTip="{Binding RelativeSource={RelativeSource Self}, Path=Text}" TextWrapping="Wrap" MaxHeight="96" TextTrimming="CharacterEllipsis"
                Foreground="{StaticResource Muted}" Margin="0,8,0,20"/>
     <Button x:Name="Keep" Content="{DynamicResource Ui.RemoveFromListOnly}" Click="RemoveOnly" Style="{StaticResource Primary}"/>
     <Button x:Name="Delete" Content="{DynamicResource Ui.RemoveFromListAndMoveFileToRecycleBin}" Click="RemoveFile"
             Foreground="#9A291B" Margin="0,10,0,0"/>
-    <Button Content="{DynamicResource Ui.Cancel}" IsCancel="True" HorizontalAlignment="Right" Margin="0,18,0,0"/>
+    <Button x:Name="Back" Content="{DynamicResource Ui.Cancel}" IsCancel="True" HorizontalAlignment="Right" Margin="0,18,0,0"/>
   </StackPanel>
 </Window>

@@ -383,6 +383,21 @@ public partial class Dashboard : Window
         queue.Remove(entry.Id, dialog.DeleteFile ? Recycle : null);
     });
 
+    private async void CancelTransfer(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: TransferRow row }) return;
+        // Continua baixando enquanto a pergunta está aberta: desistir de cancelar não custa nada.
+        if (new RemoveDialog(row.Entry, cancel: true) { Owner = this }.ShowDialog() != true) return;
+        try
+        {
+            var canceled = await queue.CancelAsync(row.Entry.Id);
+            Notice.Text = canceled ? "" : Ui.T("O download terminou antes de ser cancelado.");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        { Notice.Text = ex.Message; }
+        Refresh();
+    }
+
     private void Act(object sender, Action<Transfer> action)
     {
         if (sender is not FrameworkElement { DataContext: TransferRow row })
@@ -450,27 +465,33 @@ public partial class Dashboard : Window
             {
                 var failures = await Task.Run(() =>
                 {
-                    try { return BrowserSetup.SyncExtensions(); }
+                    try
+                    {
+                        IntegrationDialog.RepairBridge();
+                        return BrowserSetup.SyncExtensions();
+                    }
                     catch (Exception ex) { return (IReadOnlyList<string>)[ex.Message]; }
                 }, stop);
                 if (failures.Count == 0) break;
                 await Task.Delay(TimeSpan.FromMinutes(attempt < 5 ? 0.5 : 2), stop);
             }
-            await Task.Delay(TimeSpan.FromSeconds(15), stop);
+            // A extensão se recarrega sozinha em até 10 minutos; só avisa se passar disso.
+            await Task.Delay(TimeSpan.FromMinutes(15), stop);
             var stale = await Task.Run(() =>
             {
                 try
                 {
                     var chromium = BrowserSetup.ChromiumId();
                     var gecko = BrowserSetup.GeckoId();
-                    return BrowserSetup.Detect().Where(t => BrowserSetup.IsInstalled(t, chromium, gecko) &&
-                        BrowserSetup.Outdated(t, chromium, gecko) is not null).Select(t => t.Name).ToList();
+                    // Sem contato não é prova de problema: o navegador pode estar fechado.
+                    return BrowserSetup.Detect().Where(t => BrowserSetup.Inspect(t, chromium, gecko).State is
+                        ExtensionState.OtherFolder or ExtensionState.DeveloperModeOff or ExtensionState.Outdated).Select(t => t.Name).ToList();
                 }
                 catch (Exception) { return []; }
             }, stop);
             if (stale.Count > 0 && !closing)
                 tray?.ShowBalloonTip(8000, Ui.T("Extensão do navegador desatualizada"),
-                    string.Format(Ui.T("{0}: abra Navegadores no RBDM e clique em Atualizar."), string.Join(", ", stale)),
+                    string.Format(Ui.T("{0}: abra Navegadores no RBDM para corrigir."), string.Join(", ", stale)),
                     Forms.ToolTipIcon.Info);
         }
         catch (OperationCanceledException) { }

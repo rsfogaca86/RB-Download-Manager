@@ -3,8 +3,6 @@ const host = "com.rbdownloadmanager.bridge";
 const forwarding = new Set();
 const attempted = new Set();
 const defaults = { automatic: true, minimumMiB: 0 };
-// Sites recusados. Vazio aqui; scripts/pacote-loja-chrome.ps1 preenche no pacote da Chrome Web Store.
-const refusedSites = [];
 
 async function feedback(reply) {
     await api.action.setBadgeText({ text: reply.ok ? "OK" : "!" });
@@ -21,17 +19,9 @@ function directLink(value) {
     }
 }
 
-function refused(value) {
-    const name = new URL(value).hostname.replace(/\.$/, "");
-    return refusedSites.some(site => name === site || name.endsWith("." + site));
-}
-
 async function send(command) {
     if (command.command === "add" && !directLink(command.url)) {
         return { ok: false, message: "Informe um link direto HTTP ou HTTPS." };
-    }
-    if (command.command === "add" && refused(command.url)) {
-        return { ok: false, message: "Esta extensão não baixa conteúdo deste site." };
     }
     try {
         return await api.runtime.sendNativeMessage(host, command);
@@ -39,30 +29,40 @@ async function send(command) {
         const detail = /forbidden|denied|permission/i.test(error.message)
             ? "Extensão sem acesso. Carregue a pasta oficial desta versão."
             : /not found|no such|does not exist/i.test(error.message)
-                ? "Ponte ausente. No RBDM, abra Navegadores e clique em Reparar integração."
-                : "A ponte não respondeu. Abra o RBDM e use Reparar integração em Navegadores.";
+                ? "Ponte ausente. No RBDM, abra Navegadores e clique em Reconectar."
+                : "A ponte não respondeu. Abra o RBDM e use Reconectar em Navegadores.";
         return { ok: false, message: detail };
 
     }
 }
 
+function clientName() {
+    if (!navigator.userAgentData) return "firefox";
+    const brands = navigator.userAgentData.brands.map(b => b.brand).join();
+    return /Edge/.test(brands) ? "edge" : /Brave/.test(brands) ? "brave" : /Opera/.test(brands) ? "opera" : "chrome";
+}
+
+// Apresenta a extensão ao RBDM (navegador e versão em uso) e recebe de volta a versão do aplicativo.
 // Depois que o RBDM atualiza a pasta da extensão, recarrega para aplicar a nova versão. Se a pasta
-// ainda não tinha sido atualizada na hora (o RBDM copia ao abrir), tenta de novo algumas vezes.
+// ainda não tinha sido atualizada na hora (o RBDM copia ao abrir), o alarme confere de novo.
 async function followApp() {
     try {
-        const reply = await api.runtime.sendNativeMessage(host, { command: "version" });
         const current = api.runtime.getManifest().version;
+        const reply = await api.runtime.sendNativeMessage(host, { command: "checkin", client: clientName(), clientVersion: current });
         if (!reply?.ok || !/^\d+\.\d+\.\d+$/.test(reply.message) || reply.message === current) return;
-        // Instalada por loja (Edge Add-ons) ou XPI assinado: quem atualiza é o navegador; recarregar não adianta.
+        // XPI assinado do Firefox (ou cópia antiga de loja): quem atualiza é o navegador; recarregar não adianta.
         const self = await api.management?.getSelf?.().catch(() => null);
         if (self && self.installType !== "development") {
             try { await api.runtime.requestUpdateCheck?.(); } catch { /* sem canal de atualização */ }
             return;
         }
-        const { reloadedFor, reloadTries = 0 } = await api.storage.local.get(["reloadedFor", "reloadTries"]);
-        const tries = reloadedFor === reply.message ? reloadTries : 0;
-        if (tries >= 3) return;
-        await api.storage.local.set({ reloadedFor: reply.message, reloadTries: tries + 1 });
+        // A pasta é lida do disco: só recarrega quando o RBDM já pôs a versão nova nela. Senão, o alarme tenta depois.
+        const onDisk = await (await fetch(api.runtime.getURL("manifest.json"), { cache: "no-store" })).json();
+        if (onDisk.version === current) return;
+        // Trava contra repetição: a mesma versão não recarrega de novo em menos de um minuto.
+        const { reloadedFor, reloadedAt = 0 } = await api.storage.local.get(["reloadedFor", "reloadedAt"]);
+        if (reloadedFor === onDisk.version && Date.now() - reloadedAt < 60 * 1000) return;
+        await api.storage.local.set({ reloadedFor: onDisk.version, reloadedAt: Date.now() });
         api.runtime.reload();
     } catch {
         // Ponte ausente: a extensão continua funcionando com a versão carregada.
@@ -70,6 +70,9 @@ async function followApp() {
 }
 
 api.runtime.onStartup.addListener(() => { void followApp(); });
+// Com o navegador parado nada acorda a extensão: o alarme garante a atualização mesmo assim.
+api.alarms.get("rbdm-versao").then(alarm => alarm ?? api.alarms.create("rbdm-versao", { periodInMinutes: 10 }));
+api.alarms.onAlarm.addListener(alarm => { if (alarm.name === "rbdm-versao") void followApp(); });
 // O service worker acorda várias vezes: consulta a ponte no máximo a cada 2 minutos (resposta local e rápida).
 api.storage.local.get("versionCheckedAt").then(({ versionCheckedAt }) => {
     if (Date.now() - (versionCheckedAt ?? 0) < 2 * 60 * 1000) return;
@@ -77,6 +80,7 @@ api.storage.local.get("versionCheckedAt").then(({ versionCheckedAt }) => {
 });
 
 api.runtime.onInstalled.addListener(() => {
+    void followApp();
     api.contextMenus.create({
         id: "rbdm-download",
         title: "Baixar com RB Download Manager",
@@ -92,7 +96,6 @@ api.contextMenus.onClicked.addListener(async (info, tab) => {
 });
 
 api.runtime.onMessage.addListener((message, sender, respond) => {
-    // <fora-da-loja-do-chrome>
     if (sender.tab && sender.frameId === 0 &&
         ["formats", "video"].includes(message?.command)) {
         const page = new URL(sender.url);
@@ -133,7 +136,6 @@ api.runtime.onMessage.addListener((message, sender, respond) => {
         send({ command: "add", url, fileName: `${name} - ${height}p.mp4` }).then(respond);
         return true;
     }
-    // </fora-da-loja-do-chrome>
     if (sender.url !== api.runtime.getURL("popup.html")) return false;
     if (!["add", "ping"].includes(message?.command)) return false;
     send({ command: message.command, url: message.url }).then(respond);
@@ -142,7 +144,7 @@ api.runtime.onMessage.addListener((message, sender, respond) => {
 
 function eligible(item) {
     return item && item.state === "in_progress" && item.danger === "safe" &&
-        directLink(item.finalUrl || item.url) && !refused(item.finalUrl || item.url);
+        directLink(item.finalUrl || item.url);
 }
 
 async function consider(id) {

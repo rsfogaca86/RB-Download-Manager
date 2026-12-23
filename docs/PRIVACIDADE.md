@@ -17,7 +17,7 @@ O RBDM não coleta, não vende e não compartilha dados pessoais. Não há conta
 - **Extensão da Chrome Web Store:** não funciona nas páginas do YouTube nem do Cinema Livre e recusa links do YouTube. Os dois itens acima não se aplicam a ela.
 - **Preferências** (captura automática e tamanho mínimo) e a última mensagem de status ficam guardadas no armazenamento local do navegador.
 
-Essas informações vão só para o aplicativo RBDM instalado no mesmo computador, pela comunicação local do navegador (Native Messaging). A extensão não envia nada à internet.
+Essas informações vão só para o aplicativo RBDM instalado no mesmo computador, pela comunicação local do navegador (Native Messaging). A extensão não envia nada à internet. Para o RBDM saber se ela está instalada e em dia, a ponte grava nesse computador o nome do navegador, a versão da extensão e a hora do último contato.
 
 ## Conexões do aplicativo
 

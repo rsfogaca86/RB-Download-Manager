@@ -7,12 +7,9 @@
     <Product>RB Download Manager</Product>
     <!-- Repositório GitHub (dono/nome) cujas Releases alimentam o atualizador automático. -->
     <RbdmRepository>rsfogaca86/RB-Download-Manager</RbdmRepository>
-    <!-- ID da extensão na loja do Edge (32 letras de a a p, em Partner Center > Extensão > Identidade).
-         Vazio enquanto a extensão não estiver publicada; preenchido, a ponte aceita a extensão da loja
-         e Navegadores instala pelo Edge Add-ons. -->
+    <!-- IDs que a extensão teve nas lojas até a 0.5.17. A distribuição é só local; servem para a ponte aceitar e
+         Navegadores reconhecer e trocar instalações antigas. -->
     <RbdmEdgeStoreId>jpmfdlgfamchknimcahfedbeegeaoepm</RbdmEdgeStoreId>
-    <!-- ID na Chrome Web Store. A ponte aceita a extensão da loja, mas Navegadores continua instalando por
-         pasta no Chrome: a versão da loja não tem o botão do YouTube. -->
     <RbdmChromeStoreId>llnancadgbggnhpffdanholhbicbocjn</RbdmChromeStoreId>
   </PropertyGroup>
   <ItemGroup>

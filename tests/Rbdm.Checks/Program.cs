@@ -20,6 +20,40 @@ if (args is ["--url", var link, ..])
         "opção desligada, cópia atual e outros programas preservados");
     Console.WriteLine("Início com o Windows: cópia antiga substituída: OK.");
 }
+{
+    // Registro real que o Chrome deixa depois de remover: o ID continua lá, vazio.
+    ExtensionEntry? Entry(string json)
+    {
+        using var data = System.Text.Json.JsonDocument.Parse("{\"extensions\":{\"settings\":{\"abc\":" + json + "}}}");
+        return BrowserLink.ReadEntry(data.RootElement, "abc");
+    }
+    Check(Entry("{}") is null && Entry("null") is null, "extensão removida não conta como instalada");
+    Check(Entry("""{"path":"C:\\x","location":4,"disable_reasons":[]}""") is { Folder: "C:\\x", Disabled: false }, "extensão ativa");
+    Check(Entry("""{"path":"C:\\x","disable_reasons":[16777216]}""") is { DeveloperModeOff: true } &&
+          Entry("""{"path":"C:\\x","disable_reasons":1}""") is { Disabled: true, DeveloperModeOff: false }, "extensão desativada");
+    var saved = DateTimeOffset.Now;
+    ExtensionContact Seen(int seconds, bool left) => new("abc", "0.5.18", saved.AddSeconds(seconds), left);
+    Check(BrowserLink.IsPresent(false, saved, Seen(1, false)) && !BrowserLink.IsPresent(true, saved, Seen(1, true)) &&
+          !BrowserLink.IsPresent(false, saved, Seen(-1, false)) && BrowserLink.IsPresent(true, saved, null), "contato mais novo que o perfil");
+    Check(BrowserLink.CallerId(["chrome-extension://" + new string('a', 32) + "/", "--parent-window=0"]) == new string('a', 32) &&
+          BrowserLink.CallerId(["https://a.example/"]) is null, "origem informada pelo navegador");
+    var folder = BrowserLink.Folder;
+    BrowserLink.Folder = Path.Combine(Path.GetTempPath(), "rbdm-link-" + Guid.NewGuid().ToString("N"));
+    try
+    {
+        BrowserLink.Record("chrome", "abc", "0.5.18");
+        Check(BrowserLink.Contact("chrome") is { Version: "0.5.18", Left: false } && BrowserLink.Contact("edge") is null, "contato gravado");
+        BrowserLink.RequestRemoval("chrome");
+        Check(BrowserLink.Pending("chrome") == "remove" && BrowserLink.Pending("edge") is null, "pedido só para o navegador certo");
+        BrowserLink.ClearRequest("chrome");
+        Check(BrowserLink.Pending("chrome") is null, "pedido recolhido");
+        var refused = false;
+        try { BrowserLink.Record("..\\x", "abc", "1.0"); } catch (ArgumentException) { refused = true; }
+        Check(refused, "navegador desconhecido recusado");
+    }
+    finally { Directory.Delete(BrowserLink.Folder, true); BrowserLink.Folder = folder; }
+    Console.WriteLine("Navegadores: extensão removida, desativada, contato e pedido: OK.");
+}
 StreamChecks.Offline();
 await StreamChecks.LocalAsync();
 
@@ -230,7 +264,14 @@ server.Run(async context =>
         context.Response.Headers.ContentDisposition = "attachment; filename*=UTF-8''Servidor%20final.iso";
     var data = file == "wrong" ? wrong : bytes;
     var tag = $"\"{file}-1\"";
-    context.Response.Headers.ETag = tag;
+    if (!file.StartsWith("dated", StringComparison.Ordinal))
+        context.Response.Headers.ETag = tag;
+    else
+    {
+        // Como o Yandex: sem ETag, só com a data. Em "dated-moved" ela muda depois da consulta; em "dated-fresh" é de agora.
+        var changed = file == "dated-moved" && context.Request.Headers.Range != "bytes=0-0" ? 2 : 1;
+        context.Response.GetTypedHeaders().LastModified = file == "dated-fresh" ? DateTimeOffset.UtcNow : new DateTimeOffset(2026, 11, changed, 0, 0, 0, TimeSpan.Zero);
+    }
     context.Response.ContentType = file == "html" ? "text/html" : "application/octet-stream";
     if (context.Request.Headers.IfMatch.Count != 0 && context.Request.Headers.IfMatch != tag)
     {
@@ -376,6 +417,16 @@ try
         Check(new FileInfo((await WaitAsync(queue, empty, TransferState.Completed)).Output!).Length == 0, "arquivo vazio");
         Console.WriteLine("Fluxo único, Range recusado, arquivo vazio e colisão de nome: OK.");
 
+        foreach (var kind in new[] { "dated", "dated-moved", "dated-fresh" })
+        {
+            var id = await queue.AddAsync(new($"{address}/{kind}", output, kind + ".bin", Connections: 4));
+            VerifyFile(await WaitAsync(queue, id, TransferState.Completed));
+        }
+        Check(requests.Count(item => item.Name == "dated" && item.Complete) >= 4, "data estável divide o arquivo");
+        Check(requests.Any(item => item.Name == "dated-moved"), "data que muda no meio volta ao fluxo único");
+        Check(requests.All(item => item.Name != "dated-fresh"), "arquivo recém-alterado não é dividido");
+        Console.WriteLine("Divisão pela data de modificação, sem ETag: OK.");
+
         queue.Remove(plain);
         Check(File.Exists(plainResult.Output), "remoção da lista preserva arquivo");
         try
@@ -425,6 +476,15 @@ try
             Check(File.ReadAllText(result.Output + ":Zone.Identifier").Contains("ZoneId=3"), "zona gravada no NTFS");
             Console.WriteLine("Marcação de zona do Windows: OK.");
         }
+        var canceling = await reopened.AddAsync(new($"{address}/resume", output, "cancelar.bin", Connections: 4));
+        var canceledWork = reopened.Snapshot().Single(item => item.Id == canceling).WorkDirectory;
+        await UntilAsync(() => File.Exists(Path.Combine(canceledWork, "0000.chunk")));
+        Check(await reopened.CancelAsync(canceling) && reopened.Snapshot().All(item => item.Id != canceling) &&
+            !Directory.Exists(canceledWork) && !File.Exists(Path.Combine(output, "cancelar.bin")), "cancelar em andamento descarta tudo");
+        var finished = reopened.Snapshot().First(item => item.State == TransferState.Completed);
+        Check(!await reopened.CancelAsync(finished.Id) && File.Exists(finished.Output) && !await reopened.CancelAsync(Guid.NewGuid()),
+            "cancelar não toca em download concluído");
+        Console.WriteLine("Cancelar: para o download, descarta as partes e preserva concluídos: OK.");
         var clearing = await reopened.AddAsync(new($"{address}/resume", output, "limpar.bin", Connections: 4));
         var runningWork = reopened.Snapshot().Single(item => item.Id == clearing).WorkDirectory;
         await UntilAsync(() => File.Exists(Path.Combine(runningWork, "0000.chunk")));

@@ -4,8 +4,12 @@ using System.Net.Http.Headers;
 namespace Rbdm.Core;
 
 internal sealed record Source(string Endpoint, long? Length, string? Tag, bool Ranges, string Name,
-    string? MediaType)
+    string? MediaType, DateTimeOffset? Modified = null)
 {
+    /// <summary>Há como garantir que todas as partes são do mesmo arquivo: ETag forte ou data de modificação.</summary>
+    public bool Verifiable => Tag is not null || Modified is not null;
+    public string? Identity => Tag ?? Modified?.ToString("O");
+
     internal SourceMeter Meter { get; init; } = null!;
 }
 
@@ -72,8 +76,16 @@ internal sealed class HttpSources : IDisposable
         return new Source(endpoint, supportsRange ? range!.Length : response.Content.Headers.ContentLength,
             response.Headers.ETag is { IsWeak: false } eTag ? eTag.ToString() : null, supportsRange,
             string.IsNullOrWhiteSpace(contentName) ? DownloadRequest.NameFromUrl(endpoint) : DownloadRequest.CleanName(contentName),
-            response.Content.Headers.ContentType?.MediaType);
+            response.Content.Headers.ContentType?.MediaType, StableDate(response));
     }
+
+    /// <summary>
+    /// Data de modificação que serve de validador quando não há ETag forte. Como manda a RFC 9110 (8.8.2.2), só
+    /// se for ao menos um minuto anterior à resposta: um arquivo recém-alterado pode mudar no mesmo segundo.
+    /// </summary>
+    private static DateTimeOffset? StableDate(HttpResponseMessage response) =>
+        response.Content.Headers.LastModified is { } modified && response.Headers.Date is { } date &&
+        date - modified >= TimeSpan.FromMinutes(1) ? modified : null;
 
     public async Task CopyAsync(Source source, ConnectionMeter connection, string path, long? first, long? last, long? length,
         Action<long> progress, CancellationToken token)
@@ -106,7 +118,8 @@ internal sealed class HttpSources : IDisposable
     private async Task ReceiveAsync(Source source, string path, long? first, long? last, long? length,
         Action<long> progress, CancellationToken token)
     {
-        using var response = await SendAsync(source.Endpoint, first, last, source.Tag, token);
+        using var response = await SendAsync(source.Endpoint, first, last, source.Tag, token,
+            first is not null && source.Tag is null ? source.Modified : null);
         EnsureIdentity(response);
         if (response.RequestMessage!.RequestUri!.AbsoluteUri != source.Endpoint ||
             (source.Tag is not null && response.Headers.ETag is { } actual && source.Tag != actual.ToString()))
@@ -116,6 +129,9 @@ internal sealed class HttpSources : IDisposable
             var range = response.Content.Headers.ContentRange;
             if (response.StatusCode != HttpStatusCode.PartialContent || range?.Unit != "bytes" ||
                 range.From != start || range.To != last || range.Length != source.Length)
+                throw new RangeRejected();
+            // Sem ETag, cada parte precisa trazer a mesma data; se não, baixa o arquivo inteiro de uma vez.
+            if (source.Tag is null && source.Modified is { } modified && response.Content.Headers.LastModified != modified)
                 throw new RangeRejected();
         }
         else if (response.StatusCode != HttpStatusCode.OK)
@@ -152,7 +168,8 @@ internal sealed class HttpSources : IDisposable
         output.Flush(flushToDisk: true);
     }
 
-    private async Task<HttpResponseMessage> SendAsync(string url, long? first, long? last, string? tag, CancellationToken token)
+    private async Task<HttpResponseMessage> SendAsync(string url, long? first, long? last, string? tag, CancellationToken token,
+        DateTimeOffset? unmodifiedSince = null)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
         request.Headers.UserAgent.ParseAdd("RBDM/0.1");
@@ -161,6 +178,7 @@ internal sealed class HttpSources : IDisposable
             request.Headers.Range = new RangeHeaderValue(first, last);
         if (tag is not null)
             request.Headers.IfMatch.ParseAdd(tag);
+        request.Headers.IfUnmodifiedSince = unmodifiedSince;
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(Timeout);
         try { return await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token); }

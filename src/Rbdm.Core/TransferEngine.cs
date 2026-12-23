@@ -24,7 +24,7 @@ public sealed class TransferEngine : IDisposable
         var original = DownloadRequest.ValidateUrl(url);
         var source = await http.ProbeAsync(original, token);
         var name = DownloadRequest.ResolveName(null, source.Name, source.Endpoint, original, source.MediaType);
-        return new(name, new Uri(source.Endpoint).Host, source.Length, source.Ranges, source.Tag is not null,
+        return new(name, new Uri(source.Endpoint).Host, source.Length, source.Ranges, source.Verifiable,
             source.MediaType is "text/html" or "application/xhtml+xml", Streams.IsManifestType(source.MediaType));
     }
 
@@ -75,7 +75,7 @@ public sealed class TransferEngine : IDisposable
         var available = probed.OfType<Source>().Where(source => source.Length == lengthExpected).ToArray();
         foreach (var source in probed.OfType<Source>())
             source.Meter.State = source.Length == lengthExpected ? "Disponível" : "Tamanho divergente";
-        var ranges = available.Where(source => source.Ranges && (source.Tag is not null || request.Sha256 is not null)).ToArray();
+        var ranges = available.Where(source => source.Ranges && (source.Verifiable || request.Sha256 is not null)).ToArray();
         long received = 0;
         var progressGate = new object();
         void Advance(long count)
@@ -145,7 +145,7 @@ public sealed class TransferEngine : IDisposable
         {
             length,
             chunkSize,
-            identity = request.Sha256 ?? sources[0].Endpoint + "\n" + sources[0].Tag
+            identity = request.Sha256 ?? sources[0].Endpoint + "\n" + sources[0].Identity
         });
         if (!File.Exists(layout) || File.ReadAllText(layout) != signature)
         {

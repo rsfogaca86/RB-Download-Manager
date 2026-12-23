@@ -8,10 +8,22 @@ public partial class RemoveDialog : Window
 {
     public bool DeleteFile { get; private set; }
 
-    public RemoveDialog(Transfer transfer)
+    public RemoveDialog(Transfer transfer, bool cancel = false)
     {
         InitializeComponent();
         Target.Text = transfer.Output ?? transfer.DisplayName;
+        if (cancel)
+        {
+            Title = Heading.Text = Ui.T("Cancelar download");
+            if (transfer.Received > 0)
+                Target.Text += "\n" + string.Format(Ui.T("{0} já baixados serão descartados."), TransferRow.Bytes(transfer.Received));
+            Keep.Content = Ui.T("Cancelar download");
+            Back.Content = Ui.T("Voltar");
+            Delete.Visibility = Visibility.Collapsed;
+            // Enter não descarta o que já foi baixado.
+            Loaded += (_, _) => Back.Focus();
+            return;
+        }
         if (transfer.State == TransferState.Completed && File.Exists(transfer.Output))
             return;
 

@@ -15,6 +15,15 @@ try
         await BrowserWire.WriteAsync(output, new BrowserReply(true, version), CancellationToken.None);
         return;
     }
+    if (command is { Command: "checkin" or "checkout", Client: { } browser, ClientVersion: { } running })
+    {
+        // A extensão se apresenta: fica registrado quem está ativo e com qual versão. Também não abre o RBDM.
+        BrowserLink.Record(browser, BrowserLink.CallerId(args) ?? throw new IOException("Origem desconhecida."), running,
+            left: command.Command == "checkout");
+        await BrowserWire.WriteAsync(output, new BrowserReply(true, typeof(BrowserWire).Assembly.GetName().Version!.ToString(3),
+            Order: BrowserLink.Pending(browser)), CancellationToken.None);
+        return;
+    }
     if (command is { Command: "formats", Url: not null })
     {
         BrowserReply result;

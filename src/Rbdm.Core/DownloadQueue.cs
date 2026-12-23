@@ -251,6 +251,29 @@ public sealed class DownloadQueue : IAsyncDisposable
     }
 
     /// <summary>
+    /// Cancela um download que não terminou: para, espera soltar os arquivos, descarta as partes e tira da lista.
+    /// Se ele concluir nesse meio-tempo, o arquivo fica e a resposta é false.
+    /// </summary>
+    public async Task<bool> CancelAsync(Guid id)
+    {
+        Task? running = null;
+        lock (gate)
+        {
+            if (Find(id) < 0) return false;
+            Pause(id);
+            if (active.TryGetValue(id, out var run)) running = run.Task;
+        }
+        if (running != null) await running.ConfigureAwait(false);
+        lock (gate)
+        {
+            var index = Find(id);
+            if (index < 0 || transfers[index].State == TransferState.Completed) return false;
+            Remove(id);
+            return true;
+        }
+    }
+
+    /// <summary>
     /// Tira todos os downloads da lista, menos as capturas que aguardam confirmação. Os que estão baixando param
     /// e têm os temporários descartados; os arquivos já concluídos continuam na pasta. Devolve quantos saíram.
     /// </summary>

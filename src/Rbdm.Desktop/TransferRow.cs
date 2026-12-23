@@ -31,7 +31,10 @@ public sealed class TransferRow(Transfer entry, double sampledAt) : INotifyPrope
         TransferState.Failed => Ui.T("Tentar de novo"),
         _ => Ui.T("Retomar")
     };
-    public bool CanRemove => Entry.State is not (TransferState.Running or TransferState.Pausing);
+    /// <summary>Não terminou: oferece Cancelar no lugar da lixeira.</summary>
+    public bool Unfinished => Entry.State is TransferState.Queued or TransferState.Running or TransferState.Pausing or TransferState.Paused;
+    public System.Windows.Visibility CancelVisibility => Unfinished ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
+    public System.Windows.Visibility RemoveVisibility => Unfinished ? System.Windows.Visibility.Collapsed : System.Windows.Visibility.Visible;
     public bool CanAct => Entry.State != TransferState.Pausing;
     public string StatusBrush => Entry.State switch
     {
