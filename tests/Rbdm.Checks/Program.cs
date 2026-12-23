@@ -86,6 +86,50 @@ using (var sample = System.Text.Json.JsonDocument.Parse("""
 }
 
 using (var sample = System.Text.Json.JsonDocument.Parse("""
+    {"title":"Premium","formats":[
+        {"format_id":"137","ext":"mp4","protocol":"https","height":1080,"width":1920,"fps":30,"vcodec":"avc1","acodec":"none","filesize":2000,"format_note":"1080p"},
+        {"format_id":"356","ext":"webm","protocol":"https","height":1080,"width":1920,"fps":30,"vcodec":"vp9","acodec":"none","filesize":5000,"format_note":"1080p Premium"},
+        {"format_id":"140","ext":"m4a","protocol":"https","vcodec":"none","acodec":"aac","language":"pt","abr":128,"filesize":100},
+        {"format_id":"251","ext":"webm","protocol":"https","vcodec":"none","acodec":"opus","language":"pt","abr":130,"filesize":120}
+    ]}
+    """))
+{
+    var open = YouTube.ReadFormats(sample.RootElement);
+    Check(open.Account == null && open.Formats!.Single() is { Format: "137+140", Premium: false }, "sem conta, Premium fica de fora");
+    var account = YouTube.ReadFormats(sample.RootElement, account: true);
+    Check(account.Account == true && account.Formats!.Length == 2 && account.Formats[0] is { Format: "137+140", Premium: false } &&
+        account.Formats[1] is { Format: "356+251", Ext: "webm", Premium: true, Bytes: 5120 }, "Premium ao lado da resolução comum");
+    Check(YouTube.PickAuto(account.Formats!, 1080)!.Format == "137+140", "playlist mantém o formato comum");
+
+    BrowserCookie[] cookies = [new("LOGIN_INFO", "a", ".youtube.com"), new("SAPISID", "b", ".youtube.com", Expires: 1800000000.5)];
+    Check(YouTubeSession.From(null) == null && YouTubeSession.From(cookies[..1]) == null &&
+        YouTubeSession.From([cookies[0] with { Domain = ".google.com" }, cookies[1]]) == null &&
+        YouTubeSession.From([cookies[0] with { Domain = "evilyoutube.com" }, cookies[1]]) == null &&
+        YouTubeSession.From([cookies[0] with { Value = "x\n.google.com" }, cookies[1]]) == null, "sessão só do YouTube e conectada");
+    string path;
+    using (var file = YouTubeSession.From([.. cookies, new("fora", "c", ".example.com")])!.Open())
+    {
+        path = file.Path;
+        Check(File.ReadAllText(path) == "# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t0\tLOGIN_INFO\ta\n" +
+            ".youtube.com\tTRUE\t/\tTRUE\t1800000000\tSAPISID\tb\n", "arquivo de cookies do yt-dlp");
+    }
+    Check(!File.Exists(path), "cópia temporária da sessão apagada");
+    Console.WriteLine("Formatos Premium e sessão do YouTube: OK.");
+}
+
+{
+    var click = new BypassClick();
+    var now = DateTimeOffset.UtcNow;
+    Check(!click.Take("chrome", now), "sem Alt, o RBDM assume");
+    click.Note("chrome", now);
+    Check(!click.Take("edge", now) && click.Take("chrome", now.AddSeconds(3)) && !click.Take("chrome", now.AddSeconds(3)),
+        "Alt + clique vale para um download do mesmo navegador");
+    click.Note("chrome", now);
+    Check(!click.Take("chrome", now.AddSeconds(16)), "Alt + clique antigo não vale");
+    Console.WriteLine("Alt + clique deixa o download no navegador: OK.");
+}
+
+using (var sample = System.Text.Json.JsonDocument.Parse("""
     {"title":"Minha playlist","entries":[
         {"id":"aaaaaaaaaaa","title":"Primeiro","duration":61.4},
         {"id":"bbbbbbbbbbb","title":"[Private video]"},

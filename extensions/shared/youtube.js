@@ -2,8 +2,19 @@
     const api = globalThis.browser ?? chrome;
     // Em janelas privativas só roda se o usuário permitir no navegador (no Chromium o manifesto proíbe).
     if (window !== window.top) return;
+    // Uma cópia por página: a extensão pode se atualizar com a página aberta ou abrindo.
+    try { globalThis.rbdmStop?.(); } catch { /* Cópia de uma versão já encerrada. */ }
+    let stopped = false;
+    globalThis.rbdmStop = () => {
+        stopped = true;
+        clearInterval(watch);
+        playerMode.disconnect();
+        host.remove();
+    };
+    document.querySelectorAll("#rbdm-video").forEach(old => old.remove());
     const host = document.createElement("div");
     host.id = "rbdm-video";
+    host.dataset.rbdm = api.runtime.getManifest().version;
     const root = host.attachShadow({ mode: "open" });
     root.innerHTML = `
     <style>
@@ -28,17 +39,25 @@
       #playlist {display:block;width:calc(100% - 12px);margin:6px 6px 0;padding:10px;border-radius:7px;
         background:#d9f7ed;color:#004d3d;font-weight:600;text-align:left}
       #playlist:hover {background:#bdeedd}
-      #playlist[hidden] {display:none}
+      #playlist[hidden],#extra[hidden],#extra button[hidden] {display:none}
+      #extra {padding:10px 16px 12px;border-top:1px solid #dbe3ec;font-size:12px;color:#50617a}
+      #extra[data-alert=true] {background:#fff5e5;color:#6b4300}
+      #extra p {margin:0}
+      #extra button {margin-top:7px;padding:7px 11px;border-radius:6px;background:#d9f7ed;color:#004d3d;font-weight:600}
+      #extra button:hover {background:#bdeedd}
     </style>
     <section id="panel" hidden aria-label="Resoluções do vídeo">
       <header>Baixar com RBDM<button type="button" aria-label="Fechar"><svg width="16" height="16" viewBox="0 0 16 16" stroke="currentColor" stroke-width="1.6"><path d="M3 3l10 10M13 3L3 13"/></svg></button></header>
       <button id="playlist" type="button" hidden>Baixar a playlist inteira</button>
       <div id="choices" aria-live="polite"></div>
+      <footer id="extra" hidden><p></p><button type="button" hidden>Conectar conta do YouTube</button></footer>
     </section>`;
     globalThis.rbdmButton(root);
     const trigger = root.querySelector("#trigger");
     const panel = root.querySelector("#panel");
     const choices = root.querySelector("#choices");
+    const extra = root.querySelector("#extra");
+    const connectButton = extra.querySelector("button");
     const playlistButton = root.querySelector("#playlist");
     const playlistId = () => {
         const list = new URL(location.href).searchParams.get("list");
@@ -54,7 +73,7 @@
             if (version === generation) message(reply?.message || "Confira a conexão com o RBDM.");
         } catch { if (version === generation) message("Confira a conexão com o RBDM."); }
     });
-    let current, generation = 0;
+    let current, generation = 0, resume = null;
     const videoId = () => location.pathname === "/watch" ? new URL(location.href).searchParams.get("v") :
         location.pathname.match(/^\/shorts\/([\w-]{11})$/)?.[1];
     function close() {
@@ -91,8 +110,28 @@
         }
         return [];
     }
-    function accessOptions(id, version, explanation) {
+    function note(text, { connect = false, alert = false } = {}) {
+        extra.hidden = !text;
+        extra.dataset.alert = String(alert);
+        extra.querySelector("p").textContent = text || "";
+        connectButton.hidden = !connect;
+    }
+    // Abre o painel da extensão, o único lugar em que o navegador aceita o pedido. Ao voltar, continua de onde parou.
+    function connect(wanted = null) {
+        resume = { id: videoId(), wanted };
+        close();
+        void api.runtime.sendMessage({ command: "youtubeAccount" }).catch(() => {});
+    }
+    connectButton.addEventListener("click", event => { if (event.isTrusted) connect(); });
+    api.runtime.onMessage.addListener(message => {
+        if (stopped || message?.command !== "youtubeConnected") return;
+        const wanted = resume?.id === videoId() ? resume.wanted : null;
+        resume = null;
+        void open(wanted);
+    });
+    function accessOptions(id, version, explanation, state, wanted) {
         message(explanation);
+        note("");
         function action(text, run) {
             const button = document.createElement("button");
             button.type = "button";
@@ -102,6 +141,7 @@
             });
             choices.append(button);
         }
+        if (state === "off") action("Conectar conta do YouTube", () => connect(wanted));
         for (const file of availableFiles(id)) {
             action(file.height + "p · MP4 do player", async () => {
                 message("Verificando arquivo…");
@@ -110,104 +150,160 @@
                         title: document.title.replace(/ - YouTube$/, ""), height: file.height });
                     if (version === generation) {
                         if (reply?.ok) message(reply.message);
-                        else accessOptions(id, version, reply?.message || "O link expirou.");
+                        else accessOptions(id, version, reply?.message || "O link expirou.", state, wanted);
                     }
                 } catch { if (version === generation) message("Teste a conexão com o RBDM."); }
             });
         }
-        action("Consultar resoluções novamente", open);
-        const menu = document.querySelector("ytd-watch-metadata #actions button[aria-label='Mais ações'], " +
-            "ytd-watch-metadata #actions button[aria-label='More actions'], " +
-            "ytd-watch-metadata #actions button[aria-label='Más acciones']");
-        if (!menu) return;
-        const tip = document.createElement("p");
-        tip.textContent = "Com Premium, use Download no YouTube para ver off-line. Essa opção fica no YouTube.";
-        choices.append(tip);
-        action("Abrir Mais ações do YouTube", () => {
-            if (!menu.isConnected) return;
-            close();
-            menu.scrollIntoView({ block: "center" });
-            menu.click();
-        });
+        action(wanted ? "Voltar às resoluções" : "Consultar resoluções novamente", () => open());
     }
-    async function open() {
+    function signInHelp(state) {
+        return state === "on" ? "O YouTube recusou o download com a sua conta. Recarregue a página, confira o login e tente de novo." :
+            state === "signedOut" ? "O YouTube pediu confirmação para liberar o download. Entre na sua conta neste navegador e tente de novo." :
+            "O YouTube pediu confirmação para liberar o download. Conecte a sua conta do YouTube para continuar.";
+    }
+    const short = video => Math.min(video.width, video.height);
+    const caption = video => short(video) + "p" + (video.premium ? " Premium" : "");
+    // Português, idioma original e os demais em ordem alfabética: a mesma ordem na lista da página e na da consulta.
+    function languagesOf(list) {
+        const rank = code => ({ "pt-br": 0, pt: 1 })[code.toLowerCase()] ??
+            (/^pt-/i.test(code) ? 2 : list.tracks?.some(t => t.language === code && t.original) ? 3 : 4);
+        return [...new Set([...list.tracks || [], ...list.formats].map(t => t.language || "und"))]
+            .filter((code, _, all) => code !== "und" || all.length === 1)
+            .sort((a, b) => rank(a) - rank(b) || languageName(a).localeCompare(languageName(b), "pt-BR"));
+    }
+    function languageName(code) {
+        if (code === "und") return "Áudio do vídeo";
+        let name = code;
+        try { name = new Intl.DisplayNames(["pt-BR"], { type: "language" }).of(code) || code; } catch { /* Código fora do padrão. */ }
+        return name.charAt(0).toUpperCase() + name.slice(1);
+    }
+    // Uma linha por resolução, já com a faixa do idioma escolhido.
+    function videosIn(list, language) {
+        const tracks = list.tracks || [], matches = tracks.filter(t => t.language === language), videos = [];
+        for (const source of list.formats) {
+            const video = { ...source };
+            if (source.format.includes("+") && tracks.length) {
+                const target = source.videoExt === "mp4" ? "m4a" : "webm";
+                const track = matches.find(t => t.ext === target) || matches[0];
+                if (!track) continue;
+                video.format = source.format.split("+")[0] + "+" + track.id;
+                video.language = language;
+                video.ext = track.ext === target ? source.videoExt : "mkv";
+                video.bytes = source.videoBytes && track.bytes ? source.videoBytes + track.bytes : null;
+            } else if ((source.language || "und") !== language && languagesOf(list).length > 1) continue;
+            videos.push(video);
+        }
+        return videos;
+    }
+    // Primeira vez: o RBDM baixa sozinho o suporte a vídeo; mostra o progresso e tenta de novo.
+    async function consult(id, alive, progress) {
+        try {
+            for (const until = Date.now() + 20 * 60000; ;) {
+                const result = await api.runtime.sendMessage({ command: "formats", id });
+                if (!result?.pending || Date.now() > until || !alive()) return result;
+                progress(result.message);
+                await new Promise(resolve => setTimeout(resolve, 2500));
+                if (!alive()) return result;
+            }
+        } catch { return { ok: false, message: "Não foi possível consultar o RBDM. Teste a conexão na extensão." }; }
+    }
+    // Mostra na hora as resoluções e os idiomas que a página já conhece. A consulta do RBDM corre junto: confirma a
+    // lista, acrescenta os formatos Premium da conta e fornece o formato exato que será baixado.
+    async function open(wanted = null) {
         const id = videoId(), version = ++generation;
+        const alive = () => version === generation && id === videoId();
+        let list = null, select = null, rows = null, chosen = null, state = "off";
         current = id;
         trigger.setAttribute("aria-expanded", "true");
         playlistButton.hidden = !playlistId();
         panel.hidden = false;
         message("Consultando resoluções disponíveis…");
-        try {
-            let result = await api.runtime.sendMessage({ command: "formats", id });
-            // Primeira vez: o RBDM baixa sozinho o suporte a vídeo; mostra o progresso e tenta de novo.
-            for (const until = Date.now() + 20 * 60000; result?.pending && Date.now() < until;) {
-                if (version !== generation || id !== videoId()) return;
-                message(result.message);
-                await new Promise(resolve => setTimeout(resolve, 2500));
-                if (version !== generation || id !== videoId()) return;
-                result = await api.runtime.sendMessage({ command: "formats", id });
+        note("");
+        const query = consult(id, alive, text => { if (chosen || !list) message(text); else note(text); });
+        const known = await api.runtime.sendMessage({ command: "pageFormats", id }).catch(() => null);
+        if (!alive()) return;
+        state = known?.accountState ?? state;
+        if (known?.ok) show(known);
+        if (wanted && list) void choose(wanted);
+        else if (list) note(state === "on" ? "Conta conectada. Procurando formatos Premium…" :
+            state === "signedOut" ? "Entre no YouTube neste navegador para ver também os formatos Premium." :
+            "Opcional: conecte sua conta para ver também os formatos Premium.", { connect: state === "off" });
+        const result = await query;
+        if (!alive()) return;
+        state = result?.accountState ?? state;
+        if (chosen) return;
+        if (result?.ok && result.formats?.length) {
+            show(result);
+            if (wanted) return void choose(wanted);
+            if (state === "on") note(!result.account ? "O YouTube não aceitou a sua conta agora. Recarregue a página para tentar de novo." :
+                result.formats.some(f => f.premium) ? "Conta conectada. Formatos Premium incluídos." :
+                "Conta conectada. Este vídeo não tem formatos Premium para ela.");
+        } else if (!list) {
+            if (result?.needsSignIn) accessOptions(id, version, signInHelp(state), state);
+            else message(result?.message || "Nenhuma resolução disponível.");
+        } else note(result?.needsSignIn ? signInHelp(state) : result?.message || "O RBDM não conseguiu consultar este vídeo.",
+            { connect: Boolean(result?.needsSignIn) && state === "off", alert: true });
+
+        function show(next) {
+            const codes = languagesOf(next);
+            const same = list && select?.isConnected && languagesOf(list).join() === codes.join();
+            const before = select?.value;
+            list = next;
+            if (!same) {
+                const label = document.createElement("label");
+                label.textContent = codes.length > 1 ? "Idioma do áudio · " + codes.length + " disponíveis" : "Idioma do áudio";
+                select = document.createElement("select");
+                for (const code of codes)
+                    select.add(new Option(languageName(code) + (next.tracks?.some(t => t.language === code && t.original) ? " · Original" : ""), code));
+                if (codes.includes(before)) select.value = before;
+                select.addEventListener("change", render);
+                label.append(select);
+                rows = document.createElement("div");
+                choices.replaceChildren(label, rows);
             }
-            if (version !== generation || id !== videoId()) return;
-            if (result?.needsSignIn) return accessOptions(id, version, result.message);
-            if (!result?.ok || !result.formats?.length) return message(result?.message || "Nenhuma resolução disponível.");
-            choices.replaceChildren();
-            const tracks = result.tracks || [];
-            const languages = [...new Set([...tracks, ...result.formats].map(t => t.language || "und"))];
-            const names = new Intl.DisplayNames(["pt-BR"], { type: "language" });
-            const label = document.createElement("label");
-            label.textContent = "Idioma do áudio";
-            const select = document.createElement("select");
-            for (const code of languages) {
-                let name = "Idioma não informado";
-                if (code !== "und") {
-                    try { name = names.of(code) || code; } catch { name = code; }
-                    name = name.charAt(0).toUpperCase() + name.slice(1);
-                }
-                if (tracks.some(t => t.language === code && t.original)) name += " · Original";
-                select.add(new Option(name, code));
-            }
-            label.append(select);
-            const list = document.createElement("div");
-            choices.append(label, list);
-            function render() {
-                list.replaceChildren();
-                const language = select.value;
-                const matches = tracks.filter(t => t.language === language);
-                for (const source of result.formats) {
-                    const video = { ...source };
-                    if (source.format.includes("+") && tracks.length) {
-                        const target = source.videoExt === "mp4" ? "m4a" : "webm";
-                        const track = matches.find(t => t.ext === target) || matches[0];
-                        if (!track) continue;
-                        video.format = source.format.split("+")[0] + "+" + track.id;
-                        video.language = language;
-                        video.ext = track.ext === target ? source.videoExt : "mkv";
-                        video.bytes = source.videoBytes && track.bytes ? source.videoBytes + track.bytes : null;
-                    } else if ((source.language || "und") !== language) continue;
-                    addOption(video);
-                }
-            }
-            select.addEventListener("change", render);
             render();
-            function addOption(video) {
+        }
+        function render() {
+            rows.replaceChildren(...videosIn(list, select.value).map(video => {
                 const button = document.createElement("button");
                 button.type = "button";
-                button.textContent = Math.min(video.width, video.height) + "p" + (video.fps > 30 ? " · " + video.fps + " fps" : "");
+                button.textContent = caption(video) + (video.fps > 30 ? " · " + video.fps + " fps" : "");
                 button.title = video.width + " × " + video.height;
                 const detail = document.createElement("span");
                 detail.textContent = video.ext.toUpperCase() + (video.bytes ? " · ≈ " + size(video.bytes) : "");
                 button.append(detail);
-                button.addEventListener("click", async event => {
-                    if (!event.isTrusted || version !== generation || id !== videoId()) return;
-                    message("Abrindo confirmação…");
-                    try {
-                        const reply = await api.runtime.sendMessage({ command: "video", id, title: video.language && video.language !== "und" ? "[" + video.language + "] " + result.title : result.title, video });
-                        if (version === generation) message(reply.message);
-                    } catch { if (version === generation) message("Confira a conexão com o RBDM."); }
+                button.addEventListener("click", event => {
+                    if (event.isTrusted && alive())
+                        void choose({ size: short(video), premium: Boolean(video.premium), language: select.value, caption: caption(video) });
                 });
-                list.append(button);
+                return button;
+            }));
+        }
+        async function choose(pick) {
+            chosen = pick;
+            message("Preparando " + pick.caption + "…");
+            note("");
+            const reply = await query;
+            if (!alive()) return;
+            state = reply?.accountState ?? state;
+            if (reply?.needsSignIn) return accessOptions(id, version, signInHelp(state), state, pick);
+            if (!reply?.ok || !reply.formats?.length) return accessOptions(id, version, reply?.message || "O RBDM não conseguiu consultar este vídeo.", state === "off" ? "" : state, pick);
+            const codes = languagesOf(reply);
+            const language = codes.includes(pick.language) ? pick.language : pick.language === "und" || codes.length === 1 && codes[0] === "und" ? codes[0] : null;
+            const video = videosIn(reply, language).find(v => short(v) === pick.size && Boolean(v.premium) === pick.premium);
+            if (!video) {
+                chosen = list = null;
+                show(reply);
+                return note("O YouTube não liberou " + pick.caption + " neste idioma para download. Estas são as opções disponíveis.", { alert: true });
             }
-        } catch { if (version === generation) message("Não foi possível consultar o RBDM. Teste a conexão na extensão."); }
+            message("Abrindo confirmação…");
+            try {
+                const sent = await api.runtime.sendMessage({ command: "video", id, video, account: reply.account === true,
+                    title: language && language !== "und" ? "[" + language + "] " + reply.title : reply.title });
+                if (version === generation) message(sent.message);
+            } catch { if (version === generation) message("Confira a conexão com o RBDM."); }
+        }
     }
     trigger.addEventListener("click", e => { if (e.isTrusted) panel.hidden ? open() : close(); });
     root.querySelector("header button").addEventListener("click", close);
@@ -221,6 +317,11 @@
     const playerMode = new MutationObserver(() => attach());
     let observedPlayer;
     function attach() {
+        if (stopped) return;
+        // A extensão foi atualizada com a página aberta: esta cópia sai de cena para a nova assumir.
+        let connected = false;
+        try { connected = Boolean(api.runtime?.id); } catch { /* Contexto encerrado. */ }
+        if (!connected) return globalThis.rbdmStop();
         const id = videoId();
         if (id !== current) { close(); current = id; }
         const player = document.querySelector("ytd-reel-video-renderer[is-active] #movie_player") ||
@@ -247,6 +348,6 @@
     document.addEventListener("yt-navigate-start", close);
     document.addEventListener("yt-navigate-finish", attach);
     window.addEventListener("popstate", attach);
-    setInterval(attach, 1200);
+    const watch = setInterval(attach, 1200);
     attach();
 })();

@@ -47,6 +47,8 @@ public partial class App : Application
                 ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RBDM")
                 : Path.GetFullPath(configured);
             UserSettings.Load(state);
+            YouTubeSession.CleanLeftovers();
+            AltClickWatcher.Start();
             SettingsDialog.AdoptStartup();
             var queue = new DownloadQueue(state);
             System.Windows.Forms.WindowsFormsSynchronizationContext.AutoInstall = false;

@@ -8,7 +8,7 @@ namespace Rbdm.Core;
 public sealed record AudioTrack(string Language, bool Original, string Id, string Ext, long? Bytes);
 
 public sealed record VideoSelection(int Height, int Width, int Fps, string Format, string Ext, long? Bytes,
-    string? Language = null, long? VideoBytes = null, string? VideoExt = null)
+    string? Language = null, long? VideoBytes = null, string? VideoExt = null, bool Premium = false)
 {
     /// <summary>Formato escolhido só na hora de baixar: o maior até a altura indicada (itens de playlist).</summary>
     public const string AutoFormat = "auto";
@@ -43,8 +43,11 @@ public sealed record PlaylistInfo(string Id, string Title, PlaylistEntry[] Entri
 
 public static class YouTube
 {
+    /// <summary>Última sessão autorizada pelo usuário. Sem ela, as consultas são anônimas.</summary>
+    public static YouTubeSession? Session { get; set; }
+
     public sealed class SignInRequiredException() : IOException(
-        "O YouTube pediu confirmação de acesso. O RBDM consulta os formatos sem o login do navegador.");
+        "O YouTube pediu confirmação de acesso. Ative sua conta do YouTube no painel da extensão do RBDM e tente de novo pelo navegador.");
 
     public static bool RequiresSignIn(string error) =>
         error.Contains("[youtube]", StringComparison.OrdinalIgnoreCase) &&
@@ -86,9 +89,15 @@ public static class YouTube
     {
         if (!Regex.IsMatch(id, @"\A[A-Za-z0-9_-]{2,64}\z")) throw new ArgumentException("Playlist do YouTube inválida.");
         string json = "";
-        await RunAsync(PlaylistUrl(id), ["--yes-playlist", "--flat-playlist", "--dump-single-json",
-            "--playlist-end", PlaylistLimit.ToString()], line => json = line, token,
-            _ => "Playlist indisponível. Confira se ela é pública ou não listada.");
+        Task QueryAsync(YouTubeSession? account) => RunAsync(PlaylistUrl(id), ["--yes-playlist", "--flat-playlist",
+            "--dump-single-json", "--playlist-end", PlaylistLimit.ToString()], line => json = line, token,
+            _ => "Playlist indisponível. Confira se ela é pública ou não listada.", account);
+        if (Session is { } session)
+        {
+            try { await QueryAsync(session); }
+            catch (IOException) { await QueryAsync(null); }
+        }
+        else await QueryAsync(null);
         using var data = JsonDocument.Parse(json);
         return ReadPlaylist(id, data.RootElement);
     }
@@ -120,9 +129,9 @@ public static class YouTube
     public static VideoSelection? PickAuto(VideoSelection[] formats, int maxHeight)
     {
         static int Short(VideoSelection f) => Math.Min(f.Width, f.Height);
-        return formats.Where(f => Short(f) <= maxHeight).OrderByDescending(Short).ThenByDescending(f => f.Ext == "mp4")
+        return formats.Where(f => Short(f) <= maxHeight).OrderByDescending(Short).ThenBy(f => f.Premium).ThenByDescending(f => f.Ext == "mp4")
                    .FirstOrDefault() ??
-               formats.OrderBy(Short).ThenByDescending(f => f.Ext == "mp4").FirstOrDefault();
+               formats.OrderBy(Short).ThenBy(f => f.Premium).ThenByDescending(f => f.Ext == "mp4").FirstOrDefault();
     }
 
     private static string? Tool(string file) =>
@@ -130,12 +139,15 @@ public static class YouTube
             .Concat((Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator))
             .Where(Path.IsPathFullyQualified).Select(dir => Path.Combine(dir, file)).FirstOrDefault(File.Exists);
 
-    private static Task RunAsync(string url, string[] options, Action<string> line, CancellationToken token) =>
-        RunAsync(Canonical(url), ["--no-playlist", .. options], line, token, null);
+    private static Task RunAsync(string url, string[] options, Action<string> line, CancellationToken token,
+        YouTubeSession? session) => RunAsync(Canonical(url), ["--no-playlist", .. options], line, token, null, session);
 
+    /// <summary>Executa o yt-dlp. A sessão só pode acompanhar endereços do YouTube montados aqui.</summary>
     internal static async Task RunAsync(string target, string[] options, Action<string> line, CancellationToken token,
-        Func<string, string>? explain)
+        Func<string, string>? explain, YouTubeSession? session = null)
     {
+        if (session != null && !target.StartsWith("https://www.youtube.com/", StringComparison.Ordinal))
+            throw new ArgumentException("A sessão vale só para o YouTube.");
         const string preparing = "O RBDM está preparando o suporte a vídeo. Tente de novo em instantes.";
         var exe = Tool("yt-dlp.exe") ?? throw new IOException(preparing);
         var ffmpeg = Tool("ffmpeg.exe") ?? throw new IOException(preparing);
@@ -148,6 +160,12 @@ public static class YouTube
             "--encoding", "utf-8", "--js-runtimes", "node:" + node, "--ffmpeg-location", ffmpeg,
             "--socket-timeout", "12", "--extractor-retries", "1", "--no-warnings" }.Concat(options))
             start.ArgumentList.Add(arg);
+        using var cookies = session?.Open();
+        if (cookies != null)
+        {
+            start.ArgumentList.Add("--cookies");
+            start.ArgumentList.Add(cookies.Path);
+        }
         start.ArgumentList.Add("--");
         start.ArgumentList.Add(target);
         using var process = Process.Start(start) ?? throw new IOException("Não foi possível iniciar o yt-dlp.");
@@ -178,16 +196,26 @@ public static class YouTube
     /// <summary>Verdadeiro quando yt-dlp, FFmpeg e Node.js podem ser usados (pasta do RBDM ou PATH).</summary>
     public static bool ToolsFound => Tool("yt-dlp.exe") != null && Tool("ffmpeg.exe") != null && Tool("node.exe") != null;
 
+    /// <summary>Com sessão, lista o que a conta oferece (inclusive Premium). Se ela falhar, consulta sem conta.</summary>
     public static async Task<BrowserReply> FormatsAsync(string url, CancellationToken token)
     {
-        string json = "";
-        try { await RunAsync(url, ["--dump-single-json", "--skip-download"], line => json = line, token); }
+        async Task<BrowserReply> QueryAsync(YouTubeSession? account)
+        {
+            string json = "";
+            await RunAsync(url, ["--dump-single-json", "--skip-download"], line => json = line, token, account);
+            using var data = JsonDocument.Parse(json);
+            return ReadFormats(data.RootElement, account != null);
+        }
+        if (Session is { } session)
+        {
+            try { return await QueryAsync(session); }
+            catch (Exception ex) when (ex is IOException or JsonException) { }
+        }
+        try { return await QueryAsync(null); }
         catch (SignInRequiredException ex) { return new(false, ex.Message, NeedsSignIn: true); }
-        using var data = JsonDocument.Parse(json);
-        return ReadFormats(data.RootElement);
     }
 
-    public static BrowserReply ReadFormats(JsonElement info)
+    public static BrowserReply ReadFormats(JsonElement info, bool account = false)
     {
         if (info.TryGetProperty("is_live", out var live) && live.ValueKind == JsonValueKind.True)
             return new(false, "Aguarde o fim da transmissão ao vivo.");
@@ -195,7 +223,8 @@ public static class YouTube
         static long Number(JsonElement e, string field) =>
             e.TryGetProperty(field, out var v) && v.ValueKind == JsonValueKind.Number ? (long)Math.Round(v.GetDouble()) : 0;
         static long Size(JsonElement e) => Number(e, "filesize") is > 0 and var size ? size : Number(e, "filesize_approx");
-        var all = info.GetProperty("formats").EnumerateArray().Where(f =>
+        static bool Premium(JsonElement f) => Regex.IsMatch(Text(f, "format_note"), @"\bpremium\b", RegexOptions.IgnoreCase);
+        var all = info.GetProperty("formats").EnumerateArray().Where(f => (account || !Premium(f)) &&
             Text(f, "has_drm") is "" or "False" && Regex.IsMatch(Text(f, "format_id"), @"^[0-9]{1,6}(-[0-9]{1,3})?$")
             && Text(f, "protocol") is "https" or "m3u8_native").ToArray();
         var audio = all.Where(f => Text(f, "vcodec") == "none" && Text(f,"acodec") is not ("" or "none")).ToArray();
@@ -216,7 +245,10 @@ public static class YouTube
                 Size(a) > 0 ? Size(a) : null)).ToArray();
         var choices = new List<VideoSelection>();
         foreach (var group in all.Where(f => Number(f, "height") > 0 && Number(f,"width") > 0 &&
-                     Text(f, "vcodec") is not ("" or "none")).GroupBy(f => Number(f, "height")).OrderByDescending(g => g.Key))
+                     Text(f, "vcodec") is not ("" or "none"))
+                     // Premium é uma opção à parte, ao lado da mesma resolução comum.
+                     .GroupBy(f => (Height: Number(f, "height"), Premium: Premium(f)))
+                     .OrderByDescending(g => g.Key.Height).ThenBy(g => g.Key.Premium))
         {
             var video = group.OrderByDescending(f => tracks.Length > 0 && Text(f,"acodec") is ("" or "none"))
                 .ThenByDescending(f => Text(f,"protocol") == "https")
@@ -238,11 +270,12 @@ public static class YouTube
                 if (track.Ext != target) ext = "mkv";
                 size += track.Bytes;
             }
-            choices.Add(new((int)group.Key, (int)Number(video,"width"), (int)Number(video,"fps"),
-                fmt, ext, size, language, videoBytes, videoExt));
+            choices.Add(new((int)group.Key.Height, (int)Number(video,"width"), (int)Number(video,"fps"),
+                fmt, ext, size, language, videoBytes, videoExt, group.Key.Premium));
         }
         return choices.Count == 0 ? new(false, "Nenhuma resolução pública disponível.") :
-            new(true, "Escolha a resolução.", choices.Take(40).ToArray(), Text(info, "title"), tracks);
+            new(true, "Escolha a resolução.", choices.Take(40).ToArray(), Text(info, "title"), tracks,
+                Account: account ? true : null);
     }
 
     private static async Task MergeAsync(string video, string audio, string output, CancellationToken token)
@@ -280,11 +313,13 @@ public static class YouTube
         var selection = request.Video!;
         selection.Validate();
         var name = request.FileName!;
+        var session = Session;
         if (selection.IsAuto)
         {
             source.State = "Consultando formatos";
             var reply = await FormatsAsync(request.Url, token);
             if (!reply.Ok || reply.Formats is not { Length: > 0 } formats) throw new IOException(reply.Message);
+            if (reply.Account != true) session = null;
             selection = PickAuto(formats, selection.Height)!;
             selection.Validate();
             // O nome da fila não traz resolução nem extensão reais: completa agora.
@@ -329,7 +364,7 @@ public static class YouTube
                         total += delta;
                         report(name, selection.Bytes, total);
                     }
-                }, ct);
+                }, ct, session);
                 status = "Concluída";
             }
             finally { source.Stop(); connection.Stop(ct.IsCancellationRequested ? "Pausada" : status); }

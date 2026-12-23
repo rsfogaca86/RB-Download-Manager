@@ -46,10 +46,16 @@ try
                 return;
             }
         }
+        YouTube.Session = YouTubeSession.From(command.Session);
         try { result = await YouTube.FormatsAsync(command.Url, deadline.Token); }
         catch (Exception ex) { result = new(false, ex is IOException or ArgumentException ? ex.Message :
             "Não foi possível consultar os formatos. Tente novamente."); }
         await BrowserWire.WriteAsync(output, result, CancellationToken.None);
+        return;
+    }
+    if (command is { Command: "add", Automatic: true } && BypassClick.AltDown)
+    {
+        await BrowserWire.WriteAsync(output, BrowserReply.Bypassed, CancellationToken.None);
         return;
     }
     using var client = new NamedPipeClientStream(".", BrowserWire.PipeName, PipeDirection.InOut,
@@ -60,7 +66,7 @@ try
         DesktopLauncher.Start(command.Command != "ping");
         await client.ConnectAsync(6500, deadline.Token);
     }
-    if (command.Command is "video" or "playlist")
+    if (command.Command is "add" or "video" or "playlist")
         DesktopLauncher.GrantForeground(client);
     await BrowserWire.WriteAsync(client, command, deadline.Token);
     var reply = await BrowserWire.ReadAsync<BrowserReply>(client, deadline.Token);

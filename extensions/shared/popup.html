@@ -16,6 +16,11 @@
     <p id="hint">A detecção precisa de acesso aos sites e aos players incorporados.</p>
     <div id="videos"></div>
   </section>
+  <section aria-labelledby="accountTitle">
+    <h2 id="accountTitle">YouTube</h2>
+    <p class="note" id="accountHint"></p>
+    <button id="account" type="button" class="secondary" disabled>Conectar conta do YouTube</button>
+  </section>
   <p id="status" role="status" aria-live="polite"></p>
   <form id="send">
     <label for="url">Link direto do arquivo</label>
@@ -23,9 +28,10 @@
     <button type="submit">Enviar ao RBDM</button>
   </form>
   <label class="setting"><input id="automatic" type="checkbox"> Capturar downloads automaticamente</label>
+  <p class="note">Para baixar pelo navegador, segure Alt ao clicar no link.</p>
   <label for="minimum">Tamanho mínimo</label>
   <select id="minimum">
-    <option value="0">Todos com tamanho conhecido</option>
+    <option value="0">Todos</option>
     <option value="1">1 MiB</option>
     <option value="8">8 MiB</option>
     <option value="50">50 MiB</option>

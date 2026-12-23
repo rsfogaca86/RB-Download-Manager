@@ -7,8 +7,9 @@ Gerenciador de downloads para Windows 10 e 11. Acelera downloads dividindo o arq
 - Até 16 conexões em paralelo por arquivo, com pausa e retomada
 - Fila com vários downloads simultâneos, limite de velocidade e horário agendado
 - Captura automática de downloads no Chrome, Edge, Firefox e Opera
+- Alt + clique num link para baixar pelo navegador, sem o RBDM
 - Detecção opcional de vídeos diretos, HLS e DASH na aba, inclusive em players incorporados
-- Download de vídeos do YouTube com escolha de resolução e idioma do áudio
+- Download de vídeos do YouTube com escolha de resolução e idioma do áudio, e formatos Premium para assinantes
 - Download de vídeos em HLS (`.m3u8`) e DASH (`.mpd`), salvos em MP4
 - Download de filmes do Cinema Livre, para contas com acesso ao filme completo
 - Organização automática em pastas (Documentos, PDFs, Músicas, Vídeos, Programas)
@@ -21,7 +22,9 @@ Gerenciador de downloads para Windows 10 e 11. Acelera downloads dividindo o arq
 
 No painel da extensão, clique em **Ativar detecção** e permita o acesso aos sites. Recarregue a página e reproduza o vídeo. Clique na seta verde do RBDM sobre o player ou escolha **Baixar** em **Vídeos desta aba**. Confirme o destino no RBDM. Se houver vários links HLS, prefira o índice principal, geralmente chamado `master.m3u8`.
 
-O YouTube pode pedir confirmação de acesso ao consultar os formatos públicos. Nesse caso, a seta permite tentar de novo e oferece MP4 quando o player fornece um arquivo completo e direto. O download off-line do YouTube Premium fica no próprio YouTube.
+## Conta do YouTube
+
+As resoluções e os idiomas aparecem sem conta. Conectar a conta é opcional: na lista, clique em **Conectar conta do YouTube** e aceite a permissão para ver também os formatos Premium da sua assinatura. Se o YouTube pedir confirmação para liberar um download, a mesma conexão resolve. Os cookies do YouTube vão só para o RBDM no mesmo computador e não ficam na fila nem no histórico. Para retirar o acesso, clique em **Desconectar conta** no painel da extensão.
 
 Use vídeos que você tem autorização para baixar. O RBDM precisa de um arquivo ou manifesto HTTP(S) acessível sem a sessão do navegador. DRM, transmissões ao vivo e players que só expõem fragmentos podem impedir o download.
 

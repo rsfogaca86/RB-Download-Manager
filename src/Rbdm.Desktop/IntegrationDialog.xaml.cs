@@ -217,8 +217,8 @@ public partial class IntegrationDialog : Window
                 ExtensionState.OtherFolder when status.Store => Ui.T("Instalada pela loja, que não recebe mais versões. Clique em Atualizar para trocar."),
                 ExtensionState.OtherFolder => Ui.T("Carregada de uma pasta antiga, que não recebe atualizações. Clique em Atualizar."),
                 ExtensionState.Outdated when target.Family == "firefox" =>
-                    string.Format(Ui.T("Extensão desatualizada ({0}). Clique em Atualizar e confirme no Firefox."), status.Version),
-                ExtensionState.Outdated => string.Format(Ui.T("Usando a versão {0}. Clique em Atualizar."), status.Version),
+                    string.Format(Ui.T("Versão {0}. O Firefox instala a nova sozinho em até um dia. Para antecipar, clique em Atualizar."), status.Version),
+                ExtensionState.Outdated => string.Format(Ui.T("Versão {0}. A nova entra sozinha em até um minuto com o navegador aberto."), status.Version),
                 ExtensionState.Unconfirmed => Ui.T("Instalada, mas ainda não falou com o RBDM. Clique em Atualizar."),
                 _ when !bridge => Ui.T("Extensão instalada. Clique em Reconectar."),
                 _ => status.Version is { } version ? string.Format(Ui.T("Versão {0} conectada ao RBDM."), version) : Ui.T("Extensão instalada e conectada ao RBDM.")

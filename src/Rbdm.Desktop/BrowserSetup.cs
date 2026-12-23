@@ -68,7 +68,20 @@ internal static class BrowserSetup
     /// O nome leva a versão porque o Firefox mantém aberto o XPI que instalou: um arquivo novo nunca
     /// precisa sobrescrever o anterior.
     /// </summary>
-    public static string SignedFirefox => Path.Combine(ExtensionsRoot, $"rbdm-firefox-{PackageVersionOrZero("firefox")}.xpi");
+    public static string SignedFirefox => Path.Combine(ExtensionsRoot, $"rbdm-firefox-{SignedVersion()}.xpi");
+
+    /// <summary>Versão do XPI assinado que veio no pacote. Um pacote local pode não trazer um novo, e aí não há o que atualizar.</summary>
+    private static string SignedVersion()
+    {
+        try
+        {
+            using var zip = System.IO.Compression.ZipFile.OpenRead(Path.Combine(PackageRoot, "extensions", "rbdm-firefox.xpi"));
+            using var stream = (zip.GetEntry("manifest.json") ?? throw new InvalidDataException()).Open();
+            using var manifest = JsonDocument.Parse(stream);
+            return manifest.RootElement.GetProperty("version").GetString() ?? "0.0.0";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or KeyNotFoundException) { return "0.0.0"; }
+    }
 
     public static bool HasSignedFirefox => File.Exists(SignedFirefox);
 
@@ -197,7 +210,7 @@ internal static class BrowserSetup
             var state = FirefoxState(target, geckoId);
             if (state != "permanent") return new(state == "temporary" ? ExtensionState.Temporary : ExtensionState.Missing);
             var versions = FirefoxVersions(target, geckoId);
-            var wantedXpi = PackageVersionOrZero("firefox");
+            var wantedXpi = SignedVersion();
             if (versions.FirstOrDefault(v => Older(v, wantedXpi)) is { } oldXpi) return new(ExtensionState.Outdated, oldXpi);
             return new(FirefoxPrivateBlocked(target, geckoId) ? ExtensionState.PrivateBlocked : ExtensionState.Ready, versions.FirstOrDefault());
         }

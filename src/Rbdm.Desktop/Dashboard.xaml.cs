@@ -59,6 +59,9 @@ public partial class Dashboard : Window
         InputBindings.Add(new System.Windows.Input.KeyBinding(
             new ActionCommand(() => AddDownload(this, new RoutedEventArgs())),
             System.Windows.Input.Key.N, System.Windows.Input.ModifierKeys.Control));
+        InputBindings.Add(new System.Windows.Input.KeyBinding(
+            new ActionCommand(() => ShowHelp(this, new RoutedEventArgs())),
+            System.Windows.Input.Key.F1, System.Windows.Input.ModifierKeys.None));
         SetFilter(Navigation.Children[0], new RoutedEventArgs());
         SetCategory(Categories.Children[0], new RoutedEventArgs());
         timer.Start();
@@ -184,6 +187,28 @@ public partial class Dashboard : Window
         System.Windows.Automation.AutomationProperties.SetName(button, $"{label} {count}");
     }
 
+    private bool checkingFiles;
+    private TimeSpan filesChecked;
+
+    /// <summary>Marca os concluídos cujo arquivo saiu da pasta. O disco é lido fora da interface: pode ser de rede.</summary>
+    private async Task MarkMissingAsync()
+    {
+        checkingFiles = true;
+        try
+        {
+            var done = rows.Values.Where(row => row.Entry is { State: TransferState.Completed, Output: not null })
+                .Select(row => (Row: row, Path: row.Entry.Output!)).ToArray();
+            var gone = await Task.Run(() => done.Where(item => TransferRow.FileGone(item.Path)).Select(item => item.Row).ToHashSet());
+            foreach (var (row, path) in done)
+                if (row.Entry.Output == path) row.Missing = gone.Contains(row);
+        }
+        finally
+        {
+            filesChecked = clock.Elapsed;
+            checkingFiles = false;
+        }
+    }
+
     private void Refresh()
     {
         var snapshot = queue.Snapshot().Where(item => !item.Pending).ToArray();
@@ -197,6 +222,8 @@ public partial class Dashboard : Window
             if (row.Entry != entry || row.Sources.Length == 0)
                 row.Update(entry, clock.Elapsed.TotalSeconds);
         }
+        if (!checkingFiles && (filesChecked == default || clock.Elapsed - filesChecked > TimeSpan.FromSeconds(2)))
+            _ = MarkMissingAsync();
         SetMetric(ActiveMetric, Ui.T("Em andamento"), snapshot.Count(entry => IsTransferring(entry.State)));
         SetMetric(DoneMetric, Ui.T("Concluídos"), snapshot.Count(entry => entry.State == TransferState.Completed));
         SetMetric(PausedMetric, Ui.T("Pausados"), snapshot.Count(entry => entry.State == TransferState.Paused));
@@ -475,7 +502,8 @@ public partial class Dashboard : Window
                 if (failures.Count == 0) break;
                 await Task.Delay(TimeSpan.FromMinutes(attempt < 5 ? 0.5 : 2), stop);
             }
-            // A extensão se recarrega sozinha em até 10 minutos; só avisa se passar disso.
+            // A versão nova entra sozinha em até um minuto (no Firefox, pelo próprio navegador). Só avisa o que
+            // depende do usuário.
             await Task.Delay(TimeSpan.FromMinutes(15), stop);
             var stale = await Task.Run(() =>
             {
@@ -485,7 +513,7 @@ public partial class Dashboard : Window
                     var gecko = BrowserSetup.GeckoId();
                     // Sem contato não é prova de problema: o navegador pode estar fechado.
                     return BrowserSetup.Detect().Where(t => BrowserSetup.Inspect(t, chromium, gecko).State is
-                        ExtensionState.OtherFolder or ExtensionState.DeveloperModeOff or ExtensionState.Outdated).Select(t => t.Name).ToList();
+                        ExtensionState.OtherFolder or ExtensionState.DeveloperModeOff).Select(t => t.Name).ToList();
                 }
                 catch (Exception) { return []; }
             }, stop);
@@ -496,6 +524,8 @@ public partial class Dashboard : Window
         }
         catch (OperationCanceledException) { }
     }
+
+    private void ShowHelp(object sender, RoutedEventArgs e) => new HelpDialog { Owner = this }.ShowDialog();
 
     private void ShowIntegration(object sender, RoutedEventArgs e)
     {
@@ -563,7 +593,7 @@ public partial class Dashboard : Window
             if (dialog.Accepted && IsVisible && !closing) SelectDownload(entry.Id);
         };
         dialog.Show();
-        dialog.Activate();
+        FrontWindow.Bring(dialog);
     }
 
     private void OpenPlaylist(string list, bool fromBrowser)
@@ -577,7 +607,7 @@ public partial class Dashboard : Window
         if (IsVisible) dialog.Owner = this;
         else dialog.WindowStartupLocation = WindowStartupLocation.CenterScreen;
         dialog.Show();
-        dialog.Activate();
+        FrontWindow.Bring(dialog);
     }
 
     private void RestoreWindow()
@@ -588,7 +618,7 @@ public partial class Dashboard : Window
         if (!IsVisible) Show();
         if (WindowState == WindowState.Minimized)
             WindowState = preferences?.VisibleState ?? WindowState.Normal;
-        Activate();
+        FrontWindow.Bring(this);
         foreach (Window dialog in OwnedWindows)
             if (dialog.IsVisible) dialog.Activate();
     }

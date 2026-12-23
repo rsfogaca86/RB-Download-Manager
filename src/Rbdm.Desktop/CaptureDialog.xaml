@@ -52,6 +52,8 @@
         <Label Content="{DynamicResource Ui.SourceUrl}" Target="{Binding ElementName=Url}" Padding="0,14,0,5" FontWeight="SemiBold"/>
         <TextBox x:Name="Url" ToolTip="{Binding RelativeSource={RelativeSource Self}, Path=Text}" IsReadOnly="True" Background="{StaticResource Canvas}" Foreground="{StaticResource Muted}"
                  FontSize="13" TextWrapping="Wrap" MaxHeight="64" VerticalScrollBarVisibility="Auto"/>
+        <TextBlock x:Name="Tip" Text="{DynamicResource Ui.AltClickTip}" TextWrapping="Wrap" FontSize="13"
+                   Foreground="{StaticResource Muted}" Margin="0,12,0,0"/>
         <TextBlock x:Name="Error" TextWrapping="Wrap" Foreground="#A02618" AutomationProperties.LiveSetting="Assertive"/>
       </StackPanel>
     </ScrollViewer>

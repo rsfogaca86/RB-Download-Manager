@@ -26,22 +26,20 @@ public partial class CaptureDialog : Window
         Folder.Text = item.Request.Folder;
         Url.Text = item.Request.Url;
         var media = item.Request.Video;
-        if (media != null)
+        if (media != null) Tip.Visibility = Visibility.Collapsed;
+        // Rendering can finish before the browser returns focus to the page.
+        // Keep the confirmation visible until the user actually interacts with it.
+        Topmost = true;
+        ShowActivated = true;
+        PreviewMouseDown += (_, _) => Topmost = false;
+        PreviewKeyDown += (_, _) => Topmost = false;
+        PreviewTouchDown += (_, _) => Topmost = false;
+        ContentRendered += (_, _) =>
         {
-            // Rendering can finish before the browser returns focus to the player.
-            // Keep the confirmation visible until the user actually interacts with it.
-            Topmost = true;
-            ShowActivated = true;
-            PreviewMouseDown += (_, _) => Topmost = false;
-            PreviewKeyDown += (_, _) => Topmost = false;
-            PreviewTouchDown += (_, _) => Topmost = false;
-            ContentRendered += (_, _) =>
-            {
-                if (!IsVisible || !Topmost) return;
-                Activate();
-                FileName.Focus();
-            };
-        }
+            if (!IsVisible || !Topmost) return;
+            FrontWindow.Bring(this);
+            FileName.Focus();
+        };
         var format = media?.IsStream == true ? media.Ext.ToUpperInvariant() : media != null ? $"{media.Width} × {media.Height}  ·  {media.Ext.ToUpperInvariant()}" :
             Path.GetExtension(item.DisplayName).TrimStart('.').ToUpperInvariant();
         var size = item.Total is long bytes ? (media != null ? "≈ " : "") + TransferRow.Bytes(bytes) : Ui.T("Tamanho desconhecido");

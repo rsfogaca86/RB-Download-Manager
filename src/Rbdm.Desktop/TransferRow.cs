@@ -16,7 +16,24 @@ public sealed class TransferRow(Transfer entry, double sampledAt) : INotifyPrope
         var ext => ext
     };
     public string ProgressText => Entry.Total is null ? "—" : $"{Percent:0.#}%";
-    public string DetailBrush => Entry.Error is null ? "#50617A" : "#AD3424";
+    public string DetailBrush => Entry.Error is null && !Missing ? "#50617A" : "#AD3424";
+    public string TitleBrush => Missing ? "#AD3424" : "#15283A";
+    public string SoftBrush => Missing ? "#AD3424" : "#536578";
+    public System.Windows.Visibility MissingVisibility => Missing ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
+    private bool missing;
+    /// <summary>Concluído, mas o arquivo já não está na pasta. Quem verifica o disco é o Dashboard, fora da interface.</summary>
+    public bool Missing
+    {
+        get => missing && Entry.State == TransferState.Completed;
+        set
+        {
+            if (missing == value) return;
+            missing = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(null));
+        }
+    }
+    /// <summary>Unidade desconectada não conta como arquivo excluído.</summary>
+    public static bool FileGone(string path) => !System.IO.File.Exists(path) && System.IO.Directory.Exists(System.IO.Path.GetPathRoot(path));
     public string Location => Entry.Error ?? Entry.Output ?? Entry.Request.Folder;
     public string SourceLabel => (Sources.Length == 1 ? Ui.T("1 fonte") : $"{Sources.Length}{Ui.T(" fontes")}") +
         (Connections.Length == 0 ? "" : Connections.Length == 1 ? Ui.T(" · 1 conexão") : $" · {Connections.Length}{Ui.T(" conexões")}");
@@ -35,9 +52,10 @@ public sealed class TransferRow(Transfer entry, double sampledAt) : INotifyPrope
     public bool Unfinished => Entry.State is TransferState.Queued or TransferState.Running or TransferState.Pausing or TransferState.Paused;
     public System.Windows.Visibility CancelVisibility => Unfinished ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
     public System.Windows.Visibility RemoveVisibility => Unfinished ? System.Windows.Visibility.Collapsed : System.Windows.Visibility.Visible;
-    public bool CanAct => Entry.State != TransferState.Pausing;
+    public bool CanAct => Entry.State != TransferState.Pausing && !Missing;
     public string StatusBrush => Entry.State switch
     {
+        TransferState.Completed when Missing => "#AD3424",
         TransferState.Failed => "#AD3424",
         TransferState.Completed => "#007457",
         TransferState.Running => "#245CB9",
@@ -54,7 +72,7 @@ public sealed class TransferRow(Transfer entry, double sampledAt) : INotifyPrope
         TransferState.Running when Entry.Total == Entry.Received => Ui.T("Finalizando"),
         TransferState.Running => Ui.T("Baixando"),
         TransferState.Paused => Ui.T("Pausado"), TransferState.Pausing => Ui.T("Pausando"),
-        TransferState.Completed => Ui.T("Concluído"), TransferState.Failed => Ui.T("Falha"), _ => ""
+        TransferState.Completed => Ui.T(Missing ? "Excluído" : "Concluído"), TransferState.Failed => Ui.T("Falha"), _ => ""
     };
     public string Amount => Entry.Total is { } total ? $"{Bytes(Entry.Received)} / {Bytes(total)}" : Bytes(Entry.Received);
     public double Percent => Entry.State == TransferState.Completed ? 100 :

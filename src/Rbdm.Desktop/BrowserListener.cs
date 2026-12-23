@@ -41,12 +41,16 @@ internal static class BrowserListener
                 var message = await BrowserWire.ReadAsync<BrowserCommand>(pipe, deadline.Token);
                 if (message.Command == "show")
                     restore(null);
+                // Só na memória. Uma escolha feita sem conta também encerra a sessão anterior.
+                if (message.Command is "video" or "playlist")
+                    YouTube.Session = YouTubeSession.From(message.Session);
                 reply = message.Command switch
                 {
                     "show" => new(true, "Janela solicitada."),
                     "ping" => new(true, $"RBDM {App.CurrentVersion} conectado."),
                     "prepare" => PrepareVideo(),
                     "video" when message is { Url: not null, Video: not null } => await AddAsync(message, queue, restore, deadline.Token),
+                    "add" when message.Automatic == true && AltClickWatcher.Take(message.Client) => BrowserReply.Bypassed,
                     "add" when message.Url is not null => await AddAsync(message, queue, restore, deadline.Token),
                     "playlist" when YouTube.PlaylistId(message.Url) is { } list => OpenPlaylist(list, playlist),
                     _ => new(false, "Comando inválido.")
@@ -83,7 +87,7 @@ internal static class BrowserListener
         {
             video.Validate();
             var title = DownloadRequest.CleanName((name ?? "Vídeo").Replace('/', '-').Replace('\\', '-'));
-            name = $"{title[..Math.Min(125, title.Length)]} - {video.Height}p.{video.Ext}";
+            name = $"{title[..Math.Min(125, title.Length)]} - {video.Height}p{(video.Premium ? " Premium" : "")}.{video.Ext}";
         }
         var id = await queue.CaptureAsync(new DownloadRequest(message.Url!, DownloadsFolder(), name,
             Connections: UserSettings.Current.Connections, ExpectedSize: video?.Bytes ?? message.Size, Video: video), token, UserSettings.Current.Categorize);

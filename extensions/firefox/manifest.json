@@ -8,10 +8,12 @@
       "id": "rbdm@rbdownloadmanager.local",
       "update_url": "https://github.com/rsfogaca86/RB-Download-Manager/releases/download/extensao-firefox/firefox-updates.json",
       "strict_min_version": "140.0",
-      "data_collection_permissions": { "required": ["none"] }
+      "data_collection_permissions": { "required": ["none"], "optional": ["authenticationInfo"] }
     }
   },
   "permissions": ["alarms", "contextMenus", "downloads", "nativeMessaging", "storage", "webRequest", "scripting"],
+  "optional_permissions": ["cookies"],
+  "host_permissions": ["https://www.youtube.com/*", "https://m.youtube.com/*"],
   "optional_host_permissions": ["http://*/*", "https://*/*"],
   "content_scripts": [{
     "matches": ["https://www.youtube.com/*", "https://m.youtube.com/*"],

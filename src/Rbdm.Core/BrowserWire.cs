@@ -7,13 +7,17 @@ using System.Text.Json;
 namespace Rbdm.Core;
 
 public sealed record BrowserCommand(string Command, string? Url = null, string? FileName = null, long? Size = null, VideoSelection? Video = null,
-    string? Client = null, string? ClientVersion = null);
+    string? Client = null, string? ClientVersion = null, BrowserCookie[]? Session = null, bool? Automatic = null);
 public sealed record BrowserReply(bool Ok, string Message, VideoSelection[]? Formats = null, string? Title = null,
-    AudioTrack[]? Tracks = null, bool? Pending = null, string? Order = null, bool? NeedsSignIn = null);
+    AudioTrack[]? Tracks = null, bool? Pending = null, string? Order = null, bool? NeedsSignIn = null, bool? Account = null, bool? Bypass = null)
+{
+    /// <summary>Alt + clique: o download é do navegador, sem aviso de erro.</summary>
+    public static readonly BrowserReply Bypassed = new(false, "Baixando pelo navegador.", Bypass: true);
+}
 
 public static class BrowserWire
 {
-    private const int MaxMessage = 32768;
+    private const int MaxMessage = 131072;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     public static string PipeName { get; } = "rbdownloadmanager.v1." + Convert.ToHexString(SHA256.HashData(
         Encoding.UTF8.GetBytes($"{Environment.UserDomainName}\\{Environment.UserName}:{Process.GetCurrentProcess().SessionId}")))[..24];

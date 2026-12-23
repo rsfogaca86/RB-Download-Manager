@@ -99,6 +99,26 @@ internal static class Program
         if (settings.ShowDialog() != true || new SettingsDialog(0).Title != "Settings")
             throw new Exception("Idioma não aplicado.");
         Console.WriteLine("Janela normal, maximizada, bandeja e troca de idioma OK.");
+        var help = new HelpDialog();
+        help.Show();
+        var topics = ((System.Windows.Controls.StackPanel)help.FindName("Topics")).Children.OfType<System.Windows.Controls.TextBlock>().ToArray();
+        if (help.Title != "Help" || topics.Length < 12 || !topics[0].Text.Contains("Alt + click") ||
+            topics.Any(topic => topic.Text.Contains("você") || topic.Text.Contains("não")))
+            throw new Exception("Ajuda incompleta ou sem tradução.");
+        if (Environment.GetEnvironmentVariable("RBDM_RENDER_HELP") is { } helpPng)
+        {
+            await Task.Delay(300);
+            var content = (System.Windows.FrameworkElement)help.Content;
+            var image = new System.Windows.Media.Imaging.RenderTargetBitmap((int)content.ActualWidth, (int)content.ActualHeight,
+                96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+            image.Render(content);
+            var helpEncoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+            helpEncoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(image));
+            using var helpFile = File.Create(helpPng);
+            helpEncoder.Save(helpFile);
+        }
+        help.Close();
+        Console.WriteLine("Ajuda com mini manual traduzido: OK.");
         window.Close();
         if (args.Length > 0)
         {
@@ -181,7 +201,7 @@ internal static class Program
         await SendAsync(server.Urls.Single() + "/hidden.bin");
         await UntilAsync(() => Capture() != null);
         var capture = Capture()!;
-        if (capture.Topmost) throw new Exception("Download comum fixado indevidamente.");
+        if (!capture.Topmost) throw new Exception("A confirmação de arquivo não ficou à frente.");
         var folders = Path.Combine(root, "downloads", "RBDM Downloads");
         var auto = Path.Combine(folders, "Programas");
         foreach (var cat in new[] { "Documentos", "PDFs", "Musicas", "Videos", "Programas" })
@@ -207,6 +227,30 @@ internal static class Program
         await UntilAsync(() => File.Exists(file));
         if (window.IsVisible || !File.ReadAllBytes(file).SequenceEqual(Payload)) throw new Exception("Segundo plano");
         Console.WriteLine("Arquivo concluído na bandeja com bytes idênticos.");
+        menu[0].PerformClick();
+        var transferList = (System.Windows.Controls.ListBox)window.FindName("TransferList");
+        TransferRow? Listed() => transferList.Items.OfType<TransferRow>().FirstOrDefault(row => row.Title == "renomeado.bin");
+        await UntilAsync(() => Listed() is { Status: "Completed", Missing: false });
+        var aside = file + ".fora";
+        File.Move(file, aside);
+        await UntilAsync(() => Listed() is { Missing: true, Status: "Deleted", TitleBrush: "#AD3424", CanAct: false });
+        if (Environment.GetEnvironmentVariable("RBDM_RENDER_LIST") is { } listPng)
+        {
+            await Task.Delay(400);
+            var board = (System.Windows.FrameworkElement)window.Content;
+            var shot = new System.Windows.Media.Imaging.RenderTargetBitmap((int)board.ActualWidth, (int)board.ActualHeight,
+                96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+            shot.Render(board);
+            var listEncoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+            listEncoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(shot));
+            using var listFile = File.Create(listPng);
+            listEncoder.Save(listFile);
+        }
+        File.Move(aside, file);
+        await UntilAsync(() => Listed() is { Missing: false, Status: "Completed" });
+        if (TransferRow.FileGone(@"\\.\sem-unidade\a.bin")) throw new Exception("Unidade ausente tratada como exclusão.");
+        window.Close();
+        Console.WriteLine("Arquivo excluído fica em vermelho com a etiqueta e volta ao normal se reaparecer: OK.");
         foreach (var (name, dir) in new[] { ("teste.pdf", "PDFs"), ("teste.mp3", "Musicas"), ("teste.docx", "Documentos"), ("teste.mp4", "Videos"),
             ("teste.zip","Programas"), ("teste.iso","Programas"), ("active.bin","Programas") })
         {

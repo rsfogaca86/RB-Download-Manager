@@ -17,7 +17,9 @@ section { border-bottom: 1px solid #cbd5e1; margin-bottom: 12px; padding-bottom:
 .heading, .video { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 h2 { margin: 0; font-size: 15px; }
 section button { padding: 5px 8px; font-size: 13px; }
-#hint { color: #41536c; font-size: 13px; margin: 7px 0 0; }
+#hint, .note { color: #41536c; font-size: 13px; margin: 7px 0 0; }
+#account { margin-top: 9px; }
+.setting + .note { margin: 0 0 12px; }
 #videos { max-height: 158px; overflow-y: auto; }
 .video { padding: 8px 0; }
 .video + .video { border-top: 1px solid #dbe3ec; }

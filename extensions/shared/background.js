@@ -4,6 +4,12 @@ const forwarding = new Set();
 const attempted = new Set();
 const defaults = { automatic: true, minimumMiB: 0 };
 const mediaSites = ["http://*/*", "https://*/*"];
+const gecko = Boolean(api.runtime.getManifest().browser_specific_settings);
+// Igual ao pedido feito em popup.js. No Firefox inclui o consentimento de dados de autenticação.
+const accountAccess = {
+    permissions: ["cookies"], origins: ["https://*.youtube.com/*"],
+    ...(gecko && { data_collection: ["authenticationInfo"] })
+};
 
 async function feedback(reply) {
     await api.action.setBadgeText({ text: reply.ok ? "OK" : "!" });
@@ -137,6 +143,80 @@ async function playerRequest(message, sender) {
     return send({ command: "add", url: item.url, fileName, size: item.size || undefined });
 }
 
+// Sessão do YouTube do próprio usuário. Só depois da autorização no painel, só cookies de youtube.com e só para a
+// ponte deste computador. Nada é guardado na extensão.
+async function youtubeAccount(tabId) {
+    if (!await api.permissions.contains(accountAccess) || !api.cookies) return { state: "off" };
+    const stores = await api.cookies.getAllCookieStores();
+    const storeId = stores.find(store => store.tabIds.includes(tabId))?.id;
+    const cookies = await api.cookies.getAll({
+        url: "https://www.youtube.com/", ...(storeId && { storeId }), ...(gecko && { firstPartyDomain: null })
+    });
+    if (!cookies.some(cookie => cookie.name === "LOGIN_INFO")) return { state: "signedOut" };
+    // Os cookies ST-… são estados curtos de navegação, sem relação com o login.
+    return { state: "on", session: cookies.filter(cookie => !cookie.name.startsWith("ST-")).map(
+        ({ name, value, domain, path, secure, expirationDate }) => ({ name, value, domain, path, secure, expires: expirationDate })) };
+}
+
+// Roda dentro da página, só quando o usuário abre a lista: lê o que o player já recebeu sobre o vídeo atual.
+function readPlayer(id) {
+    const replies = [...document.querySelectorAll("#movie_player, #shorts-player, .html5-video-player")].map(player => {
+        try { return player.getPlayerResponse?.(); } catch { return null; }
+    });
+    const info = [...replies, window.ytInitialPlayerResponse].find(reply => reply?.videoDetails?.videoId === id);
+    if (info?.playabilityStatus?.status !== "OK" || info.videoDetails.isLive) return null;
+    const data = info.streamingData ?? {};
+    return { title: info.videoDetails.title, files: [...(data.adaptiveFormats ?? []), ...(data.formats ?? [])]
+        .filter(f => !f.drmFamilies?.length && !f.drmTrackType)
+        .map(f => ({ id: f.itag, width: f.width, height: f.height, fps: f.fps, mime: f.mimeType, bytes: Number(f.contentLength),
+            rate: f.bitrate, label: f.qualityLabel, language: f.audioTrack?.id, tags: f.xtags })) };
+}
+
+// Mesmas regras de ReadFormats em YouTube.cs. Serve só para mostrar: o que é baixado vem sempre da consulta do RBDM.
+function pageList({ title, files }) {
+    const size = f => Number.isSafeInteger(f.bytes) && f.bytes > 0 ? f.bytes : null;
+    const mime = f => String(f.mime ?? "");
+    const tag = (f, text) => { try { return atob(String(f.tags ?? "").replace(/-/g, "+").replace(/_/g, "/")).includes(text); } catch { return false; } };
+    const rank = code => ({ "pt-br": 0, pt: 1 })[code.toLowerCase()] ?? (/^pt-/i.test(code) ? 2 : 3);
+    const tracks = [];
+    for (const f of files.filter(f => mime(f).startsWith("audio/")).sort((a, b) =>
+        (tag(a, "drc") || tag(a, "vb")) - (tag(b, "drc") || tag(b, "vb")) || (b.rate ?? 0) - (a.rate ?? 0))) {
+        const code = String(f.language ?? "").split(".")[0], ext = mime(f).startsWith("audio/mp4") ? "m4a" : "webm";
+        const language = /^[a-zA-Z0-9-]{1,35}$/.test(code) ? code : "und";
+        if (tracks.some(t => t.language === language && t.ext === ext)) continue;
+        tracks.push({ language, original: tag(f, "original"), id: String(f.id), ext, bytes: size(f) });
+    }
+    tracks.sort((a, b) => rank(a.language) - rank(b.language) || b.original - a.original);
+    const whole = f => /codecs="[^"]*,/.test(mime(f)), formats = [];
+    // Formatos Premium ficam para a consulta com a conta, a única que consegue baixá-los.
+    for (const f of files.filter(f => mime(f).startsWith("video/") && f.height > 0 && f.width > 0 && !/premium/i.test(f.label ?? "") &&
+        (whole(f) || tracks.length)).sort((a, b) => b.height - a.height || tracks.length && whole(a) - whole(b) ||
+            (b.fps ?? 0) - (a.fps ?? 0) || /avc1/.test(mime(b)) - /avc1/.test(mime(a)) || (b.rate ?? 0) - (a.rate ?? 0))) {
+        if (formats.some(x => x.height === f.height)) continue;
+        const ext = mime(f).startsWith("video/mp4") ? "mp4" : "webm";
+        formats.push({ height: f.height, width: f.width, fps: f.fps ?? 0, format: whole(f) ? String(f.id) : f.id + "+0", ext,
+            bytes: size(f), language: "und", videoBytes: size(f), videoExt: ext, premium: false });
+    }
+    return { ok: formats.length > 0, title, formats, tracks };
+}
+
+async function pageFormats(tabId, id) {
+    let list = { ok: false }, state = "off";
+    try {
+        const [{ result }] = await api.scripting.executeScript({ target: { tabId }, world: "MAIN", func: readPlayer, args: [id] });
+        if (result) list = pageList(result);
+    } catch { /* Página sem acesso: a lista vem só da consulta do RBDM. */ }
+    try { state = (await youtubeAccount(tabId)).state; } catch { /* Segue sem conta. */ }
+    return { ...list, accountState: state };
+}
+
+async function youtubeSend(command, tabId, useAccount = true) {
+    let account = { state: "off" };
+    try { account = await youtubeAccount(tabId); } catch { /* Sem acesso aos cookies: segue sem conta. */ }
+    const reply = await send({ ...command, session: useAccount ? account.session : undefined });
+    return { ...reply, accountState: account.state };
+}
+
 async function send(command) {
     if (command.command === "add" && !directLink(command.url)) {
         return { ok: false, message: "Informe um link direto HTTP ou HTTPS." };
@@ -160,9 +240,36 @@ function clientName() {
     return /Edge/.test(brands) ? "edge" : /Brave/.test(brands) ? "brave" : /Opera/.test(brands) ? "opera" : "chrome";
 }
 
+// O RBDM atualiza a pasta da extensão ao abrir (o manifesto por último). A cada minuto a extensão compara o disco com
+// a versão em uso e se recarrega sozinha: ninguém precisa abrir Navegadores nem clicar em Atualizar.
+async function followFolder() {
+    const current = api.runtime.getManifest().version;
+    const self = await api.management?.getSelf?.().catch(() => null);
+    if (self && self.installType !== "development") return;
+    const onDisk = await (await fetch(api.runtime.getURL("manifest.json"), { cache: "no-store" })).json();
+    if (onDisk.version === current) return;
+    // Trava contra repetição, caso o navegador insista na cópia antiga.
+    const { reloadedFor, reloadedAt = 0 } = await api.storage.local.get(["reloadedFor", "reloadedAt"]);
+    if (reloadedFor === onDisk.version && Date.now() - reloadedAt < 10 * 60 * 1000) return;
+    await api.storage.local.set({ reloadedFor: onDisk.version, reloadedAt: Date.now() });
+    api.runtime.reload();
+}
+
+// Depois de instalar ou atualizar, põe a versão nova nas abas do YouTube já abertas. O Firefox faz isso sozinho.
+const youtubePages = ["https://www.youtube.com/*", "https://m.youtube.com/*"];
+async function refreshTabs() {
+    if (gecko) return;
+    for (const tab of await api.tabs.query({ url: youtubePages })) {
+        const target = { tabId: tab.id };
+        try {
+            // Até a 0.5.21 o script antigo não saía sozinho: a seta dele fica escondida.
+            await api.scripting.insertCSS({ target, css: "#rbdm-video:not([data-rbdm]){display:none!important}" });
+            await api.scripting.executeScript({ target, files: ["player-ui.js", "youtube.js"] });
+        } catch { /* Aba suspensa ou ainda carregando: recebe a versão nova ao abrir. */ }
+    }
+}
+
 // Apresenta a extensão ao RBDM (navegador e versão em uso) e recebe de volta a versão do aplicativo.
-// Depois que o RBDM atualiza a pasta da extensão, recarrega para aplicar a nova versão. Se a pasta
-// ainda não tinha sido atualizada na hora (o RBDM copia ao abrir), o alarme confere de novo.
 async function followApp() {
     try {
         const current = api.runtime.getManifest().version;
@@ -174,14 +281,7 @@ async function followApp() {
             try { await api.runtime.requestUpdateCheck?.(); } catch { /* sem canal de atualização */ }
             return;
         }
-        // A pasta é lida do disco: só recarrega quando o RBDM já pôs a versão nova nela. Senão, o alarme tenta depois.
-        const onDisk = await (await fetch(api.runtime.getURL("manifest.json"), { cache: "no-store" })).json();
-        if (onDisk.version === current) return;
-        // Trava contra repetição: a mesma versão não recarrega de novo em menos de um minuto.
-        const { reloadedFor, reloadedAt = 0 } = await api.storage.local.get(["reloadedFor", "reloadedAt"]);
-        if (reloadedFor === onDisk.version && Date.now() - reloadedAt < 60 * 1000) return;
-        await api.storage.local.set({ reloadedFor: onDisk.version, reloadedAt: Date.now() });
-        api.runtime.reload();
+        await followFolder();
     } catch {
         // Ponte ausente: a extensão continua funcionando com a versão carregada.
     }
@@ -189,16 +289,25 @@ async function followApp() {
 
 api.runtime.onStartup.addListener(() => { void followApp(); });
 // Com o navegador parado nada acorda a extensão: o alarme garante a atualização mesmo assim.
-api.alarms.get("rbdm-versao").then(alarm => alarm ?? api.alarms.create("rbdm-versao", { periodInMinutes: 10 }));
-api.alarms.onAlarm.addListener(alarm => { if (alarm.name === "rbdm-versao") void followApp(); });
-// O service worker acorda várias vezes: consulta a ponte no máximo a cada 2 minutos (resposta local e rápida).
-api.storage.local.get("versionCheckedAt").then(({ versionCheckedAt }) => {
-    if (Date.now() - (versionCheckedAt ?? 0) < 2 * 60 * 1000) return;
-    void api.storage.local.set({ versionCheckedAt: Date.now() }).then(followApp);
+api.alarms.get("rbdm-versao").then(alarm => alarm?.periodInMinutes === 1 ? alarm :
+    api.alarms.create("rbdm-versao", { periodInMinutes: 1 }));
+api.alarms.onAlarm.addListener(alarm => {
+    if (alarm.name !== "rbdm-versao") return;
+    void followFolder().catch(() => {});
+    void greetApp();
 });
+// A ponte é um processo à parte: consulta no máximo a cada 10 minutos.
+async function greetApp() {
+    const { versionCheckedAt } = await api.storage.local.get("versionCheckedAt");
+    if (Date.now() - (versionCheckedAt ?? 0) < 10 * 60 * 1000) return;
+    await api.storage.local.set({ versionCheckedAt: Date.now() });
+    await followApp();
+}
+void greetApp();
 
 api.runtime.onInstalled.addListener(() => {
     void followApp();
+    void refreshTabs();
     api.contextMenus.create({
         id: "rbdm-download",
         title: "Baixar com RB Download Manager",
@@ -218,8 +327,14 @@ api.runtime.onMessage.addListener((message, sender, respond) => {
         playerRequest(message, sender).then(respond, () => respond({ ok: false, message: "Recarregue a página." }));
         return true;
     }
+    if (sender.tab && sender.frameId === 0 && message?.command === "youtubeAccount") {
+        // O navegador só aceita o pedido de permissão numa página da própria extensão.
+        api.tabs.create({ url: api.runtime.getURL("popup.html"), openerTabId: sender.tab.id })
+            .then(() => respond({ ok: true }), () => respond({ ok: false }));
+        return true;
+    }
     if (sender.tab && sender.frameId === 0 &&
-        ["formats", "video", "youtubeFile"].includes(message?.command)) {
+        ["pageFormats", "formats", "video", "youtubeFile"].includes(message?.command)) {
         const page = new URL(sender.url);
         if (!["https://www.youtube.com", "https://m.youtube.com"].includes(page.origin)) return false;
         // YouTube replaces the visible URL without replacing the sender document.
@@ -228,6 +343,10 @@ api.runtime.onMessage.addListener((message, sender, respond) => {
         if (typeof id !== "string" || !/^[A-Za-z0-9_-]{11}$/.test(id)) {
             respond({ ok: false, message: "Abra a página de um vídeo do YouTube." });
             return false;
+        }
+        if (message.command === "pageFormats") {
+            pageFormats(sender.tab.id, id).then(respond);
+            return true;
         }
         if (message.command === "youtubeFile") {
             const { url, title, height } = message;
@@ -242,8 +361,10 @@ api.runtime.onMessage.addListener((message, sender, respond) => {
             send({ command: "add", url, fileName: `${name} - ${height}p.mp4` }).then(respond);
             return true;
         }
-        send({ command: message.command, url: "https://www.youtube.com/watch?v=" + id,
-            fileName: message.title, video: message.video }).then(respond);
+        // O formato escolhido precisa da mesma consulta, com ou sem conta, que o listou.
+        youtubeSend({ command: message.command, url: "https://www.youtube.com/watch?v=" + id,
+            fileName: message.title, video: message.video }, sender.tab.id,
+            message.command === "formats" || message.account === true).then(respond);
         return true;
     }
     if (sender.tab && sender.frameId === 0 && message?.command === "playlist") {
@@ -255,7 +376,7 @@ api.runtime.onMessage.addListener((message, sender, respond) => {
             respond({ ok: false, message: "Abra um vídeo de uma playlist do YouTube." });
             return false;
         }
-        send({ command: "playlist", url: "https://www.youtube.com/playlist?list=" + list }).then(respond);
+        youtubeSend({ command: "playlist", url: "https://www.youtube.com/playlist?list=" + list }, sender.tab.id).then(respond);
         return true;
     }
     if (sender.tab && sender.frameId === 0 && message?.command === "movie") {
@@ -282,11 +403,44 @@ function eligible(item) {
         directLink(item.finalUrl || item.url);
 }
 
+// Tamanho conhecido respeita o mínimo; desconhecido só passa sem mínimo escolhido.
+function largeEnough(size, minimumMiB) {
+    return size ? size >= minimumMiB * 1024 * 1024 : !(minimumMiB > 0);
+}
+
+function knownSize(item) {
+    return Number.isSafeInteger(item.totalBytes) && item.totalBytes > 0 ? item.totalBytes : undefined;
+}
+
+function handOff(item, size, fileName) {
+    return send({ command: "add", url: item.finalUrl || item.url, size, fileName, automatic: true, client: clientName() });
+}
+
+// Chrome, Edge, Brave e Opera esperam esta decisão antes de mostrar "Salvar como". Se o RBDM aceita, o download
+// é cancelado aqui e a janela nem aparece. Se não aceita, suggest() devolve tudo ao navegador.
+async function takeOver(item) {
+    let reply;
+    try {
+        const { automatic, minimumMiB } = await api.storage.local.get(defaults);
+        const size = knownSize(item);
+        if (!automatic || !eligible(item) || !largeEnough(size, minimumMiB)) return false;
+        reply = await handOff(item, size, item.filename?.split(/[\\/]/).pop() || undefined);
+        if (!reply.ok) return false;
+        await api.downloads.cancel(item.id);
+        return true;
+    } catch {
+        reply = { ok: false, message: "O navegador não concluiu a transferência para o RBDM. Confira as duas filas." };
+        return false;
+    } finally {
+        if (reply && !reply.bypass) await feedback(reply);
+    }
+}
+
+// Firefox não avisa antes de começar: o download segue até o RBDM aceitar. Pausar antes perderia o arquivo quando
+// o servidor não permite retomar.
 async function consider(id) {
     if (forwarding.has(id) || attempted.has(id)) return;
     forwarding.add(id);
-    let paused = false;
-    let handedOff = false;
     let reply;
     try {
         const { automatic, minimumMiB } = await api.storage.local.get(defaults);
@@ -296,41 +450,39 @@ async function consider(id) {
             if (delay) await new Promise(resolve => setTimeout(resolve, delay));
             const [item] = await api.downloads.search({ id });
             if (!item || item.paused || item.state !== "in_progress") return;
-            if (!eligible(item) || !Number.isSafeInteger(item.totalBytes) || item.totalBytes <= 0) continue;
-            if (item.totalBytes < minimumMiB * 1024 * 1024) return;
+            const size = knownSize(item);
+            if (!eligible(item) || !size && delay !== 900) continue;
+            if (!largeEnough(size, minimumMiB)) return;
 
             attempted.add(id);
             if (attempted.size > 512) attempted.delete(attempted.values().next().value);
-            await api.downloads.pause(id);
-            paused = true;
-            const [held] = await api.downloads.search({ id });
-            if (!eligible(held) || !held.paused) return;
-            const name = (held.filename || item.filename || "").split(/[\\/]/).pop();
+            const name = (item.filename || "").split(/[\\/]/).pop();
             const temporary = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(name) ||
                 /\.(crdownload|part|tmp)$/i.test(name);
-            reply = await send({
-                command: "add", url: held.finalUrl || held.url, size: item.totalBytes,
-                fileName: name && !temporary ? name : undefined
-            });
-            if (reply.ok) {
-                await api.downloads.cancel(id);
-                handedOff = true;
-            }
+            reply = await handOff(item, size, name && !temporary ? name : undefined);
+            if (!reply.ok) return;
+            const [now] = await api.downloads.search({ id });
+            // Arquivo pequeno pode terminar antes da resposta: sai a cópia que o navegador acabou de gravar.
+            if (now?.state === "complete") await api.downloads.removeFile(id);
+            else if (now?.state === "in_progress") await api.downloads.cancel(id);
             return;
         }
     } catch {
         reply = { ok: false, message: "O navegador não concluiu a transferência para o RBDM. Confira as duas filas." };
     } finally {
-        if (paused && !handedOff) {
-            try { await api.downloads.resume(id); }
-            catch { reply = { ok: false, message: "Confira o download no navegador. A retomada automática falhou." }; }
-        }
         forwarding.delete(id);
-        if (reply) await feedback(reply);
+        if (reply && !reply.bypass) await feedback(reply);
     }
 }
 
-api.downloads.onCreated.addListener(item => { void consider(item.id); });
-api.downloads.onChanged.addListener(change => {
-    if (change.totalBytes || change.filename || change.danger) void consider(change.id);
-});
+if (api.downloads.onDeterminingFilename) {
+    api.downloads.onDeterminingFilename.addListener((item, suggest) => {
+        void takeOver(item).then(taken => { if (!taken) suggest(); });
+        return true;
+    });
+} else {
+    api.downloads.onCreated.addListener(item => { void consider(item.id); });
+    api.downloads.onChanged.addListener(change => {
+        if (change.totalBytes || change.filename || change.danger) void consider(change.id);
+    });
+}

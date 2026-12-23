@@ -10,6 +10,49 @@ const hint = document.querySelector("#hint");
 const videos = document.querySelector("#videos");
 const sites = { origins: ["http://*/*", "https://*/*"] };
 let mediaKey, tabTitle;
+const account = document.querySelector("#account");
+const accountHint = document.querySelector("#accountHint");
+const gecko = Boolean(api.runtime.getManifest().browser_specific_settings);
+// Igual ao que background.js confere antes de ler os cookies do YouTube.
+const accountAccess = {
+    permissions: ["cookies"], origins: ["https://*.youtube.com/*"],
+    ...(gecko && { data_collection: ["authenticationInfo"] })
+};
+
+async function loadAccount(message) {
+    const enabled = await api.permissions.contains(accountAccess);
+    account.textContent = enabled ? "Desconectar conta" : "Conectar conta do YouTube";
+    account.setAttribute("aria-pressed", String(enabled));
+    account.disabled = false;
+    accountHint.textContent = message || (enabled
+        ? "Conta conectada. Com assinatura Premium, os formatos Premium também aparecem."
+        : "Opcional. Mostra os formatos da sua assinatura Premium e libera o download quando o YouTube pede confirmação. " +
+          "Os cookies do YouTube vão só para o RBDM neste computador.");
+}
+// Aberto pela seta do YouTube: depois de conectar, volta ao vídeo e continua de onde parou.
+async function backToVideo() {
+    const tab = await api.tabs.getCurrent();
+    if (!tab?.openerTabId) return false;
+    try { await api.tabs.sendMessage(tab.openerTabId, { command: "youtubeConnected" }); } catch { return false; }
+    await api.tabs.update(tab.openerTabId, { active: true });
+    await api.tabs.remove(tab.id);
+    return true;
+}
+account.addEventListener("click", async () => {
+    account.disabled = true;
+    try {
+        if (account.getAttribute("aria-pressed") === "true") {
+            // O acesso ao site também serve à detecção de vídeos: só a leitura da conta é retirada.
+            const { origins, ...access } = accountAccess;
+            await api.permissions.remove(access);
+            await loadAccount();
+        } else {
+            const granted = await api.permissions.request(accountAccess);
+            if (granted && await backToVideo()) return;
+            await loadAccount(granted ? "Pronto. Volte ao vídeo e clique na seta do RBDM." : "");
+        }
+    } catch { await loadAccount("Confira as permissões da extensão no navegador."); }
+});
 
 function renderVideos(list = []) {
     videos.replaceChildren();
@@ -124,3 +167,4 @@ form.addEventListener("submit", event => {
 });
 void init();
 void loadVideos();
+void loadAccount();

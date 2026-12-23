@@ -31,6 +31,7 @@
             <Trigger Property="Tag" Value="completed"><Setter TargetName="Mark" Property="Data" Value="M2,8 L6,12 14,4"/></Trigger>
             <Trigger Property="Tag" Value="settings"><Setter TargetName="Mark" Property="Data" Value="M2,5 H5 M9,5 H14 M2,11 H8 M12,11 H14 M5,5 A2,2 0 1 1 5,5.01 M8,11 A2,2 0 1 1 8,11.01"/></Trigger>
             <Trigger Property="Tag" Value="browsers"><Setter TargetName="Mark" Property="Data" Value="M2,2 H14 V14 H2 Z M2,6 H14"/></Trigger>
+            <Trigger Property="Tag" Value="help"><Setter TargetName="Mark" Property="Data" Value="M8,2 A6,6 0 1 1 7.99,2 M6.2,6.3 A1.9,1.9 0 1 1 8,8.6 V9.4 M8,11.3 V11.5"/></Trigger>
             <Trigger SourceName="Mark" Property="Data" Value="{x:Null}"><Setter TargetName="Mark" Property="Visibility" Value="Collapsed"/></Trigger>
             <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Surface" Property="Background" Value="#E7EFF2"/></Trigger>
             <Trigger Property="IsPressed" Value="True"><Setter TargetName="Surface" Property="Background" Value="#CFEBE3"/></Trigger>
@@ -105,6 +106,7 @@
           <Separator Margin="12,9"/>
           <Button Content="{DynamicResource Ui.Settings}" Tag="settings" Click="ShowSettings" Style="{StaticResource Tab}"/>
           <Button Content="{DynamicResource Ui.Browsers}" Tag="browsers" Click="ShowIntegration" Style="{StaticResource Tab}"/>
+          <Button Content="{DynamicResource Ui.Help}" Tag="help" Click="ShowHelp" ToolTip="F1" Style="{StaticResource Tab}"/>
           <TextBlock x:Name="VersionLabel" FontSize="13" Foreground="{StaticResource Muted}"
                      Margin="12,6,0,0" ToolTip="{DynamicResource Ui.RunningAppVersion}"/>
           <Button x:Name="CheckUpdatesButton" Click="CheckUpdates" HorizontalAlignment="Left" Margin="4,0,0,0"
@@ -236,16 +238,22 @@
                     <Viewbox StretchDirection="DownOnly" Margin="3,13,3,0"><TextBlock Text="{Binding Format}" Foreground="{StaticResource Accent}" FontSize="11" FontWeight="SemiBold"/></Viewbox>
                   </Grid>
                   <StackPanel Grid.Column="1" Margin="0,0,22,0" VerticalAlignment="Center">
-                    <TextBlock Text="{Binding Title}" ToolTip="{Binding Title}" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" FontSize="15"/>
-                    <TextBlock Text="{Binding Origin}" ToolTip="{Binding Origin}" TextTrimming="CharacterEllipsis" Foreground="{StaticResource Muted}" Margin="0,4,0,0" FontSize="13"/>
+                    <DockPanel LastChildFill="False">
+                      <Border DockPanel.Dock="Right" Visibility="{Binding MissingVisibility}" Background="#FBE9E6" CornerRadius="4" Padding="6,1" Margin="8,0,0,0"
+                              VerticalAlignment="Center" ToolTip="{DynamicResource Ui.FileGone}">
+                        <TextBlock Text="{DynamicResource Ui.Deleted}" Foreground="#AD3424" FontSize="11" FontWeight="SemiBold"/>
+                      </Border>
+                      <TextBlock Text="{Binding Title}" ToolTip="{Binding Title}" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" FontSize="15" Foreground="{Binding TitleBrush}"/>
+                    </DockPanel>
+                    <TextBlock Text="{Binding Origin}" ToolTip="{Binding Origin}" TextTrimming="CharacterEllipsis" Foreground="{Binding SoftBrush}" Margin="0,4,0,0" FontSize="13"/>
                   </StackPanel>
                   <StackPanel Grid.Column="2" Margin="0,0,18,0" VerticalAlignment="Center" ToolTip="{Binding DateTip}">
-                    <TextBlock Text="{Binding Day}" FontSize="13" Foreground="{StaticResource Ink}"/>
-                    <TextBlock Text="{Binding Time}" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,3,0,0"/>
+                    <TextBlock Text="{Binding Day}" FontSize="13" Foreground="{Binding TitleBrush}"/>
+                    <TextBlock Text="{Binding Time}" FontSize="12" Foreground="{Binding SoftBrush}" Margin="0,3,0,0"/>
                   </StackPanel>
                   <StackPanel Grid.Column="3" Margin="0,0,24,0" VerticalAlignment="Center">
                     <DockPanel>
-                      <TextBlock DockPanel.Dock="Right" Text="{Binding ProgressText}" FontWeight="SemiBold"/>
+                      <TextBlock DockPanel.Dock="Right" Text="{Binding ProgressText}" FontWeight="SemiBold" Foreground="{Binding TitleBrush}"/>
                       <TextBlock Text="{Binding Status}" ToolTip="{Binding Status}" TextTrimming="CharacterEllipsis" FontSize="13" Foreground="{Binding StatusBrush}" FontWeight="SemiBold"/>
                     </DockPanel>
                     <ProgressBar Value="{Binding Percent,Mode=OneWay}" Height="4" Margin="0,8,0,6" Foreground="{Binding StatusBrush}">
@@ -258,7 +266,7 @@
                         </ControlTemplate>
                       </ProgressBar.Template>
                     </ProgressBar>
-                    <DockPanel TextElement.FontSize="12" TextElement.Foreground="{StaticResource Muted}">
+                    <DockPanel TextElement.FontSize="12" TextElement.Foreground="{Binding SoftBrush}">
                       <TextBlock DockPanel.Dock="Right" Text="{Binding Rate}"/>
                       <TextBlock Text="{Binding Amount}" TextTrimming="CharacterEllipsis"/>
                     </DockPanel>
