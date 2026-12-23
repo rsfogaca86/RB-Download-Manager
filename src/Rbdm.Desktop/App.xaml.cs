@@ -61,6 +61,7 @@ public partial class App : Application
                 : Path.GetFullPath(configured);
             UserSettings.Load(state);
             YouTubeSession.CleanLeftovers();
+            PlayerCapture.CleanLeftovers();
             AltClickWatcher.Start();
             SettingsDialog.AdoptStartup();
             TorrentHandler.Adopt();

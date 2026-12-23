@@ -222,6 +222,8 @@ internal static class Program
         await UntilAsync(() => Capture() == null);
         other.Close();
         Console.WriteLine("Confirmação do vídeo acima da janela concorrente até o primeiro clique: OK.");
+        if (YouTube.ToolsFound) await CapturedAsync(root, Capture, dialog => Click(dialog, "Confirm"));
+        else Console.WriteLine("Vídeo salvo pelo player até o arquivo: PULADO (FFmpeg ausente).");
 
         var builder = WebApplication.CreateBuilder();
         builder.Logging.ClearProviders();
@@ -321,6 +323,7 @@ internal static class Program
         await TorrentsAsync(window, root, folders);
         await LookAsync(window, root);
         await PrivacyAsync(window, root);
+        await OrderAsync(window, root);
         await PhoneAsync(root);
         await PlayerAsync(root);
         window.Close();
@@ -400,7 +403,7 @@ internal static class Program
         Console.WriteLine("Torrent: janela, escolha de arquivos, etiqueta, magnet, categoria, repetido, cancelamento e ajustes: OK.");
     }
 
-    /// <summary>Ocultar tira o item de tudo o que aparece, sem parar o download, e continua valendo depois de reabrir.</summary>
+    /// <summary>Ocultar borra o item, que continua na lista e nas contagens, e continua valendo depois de reabrir.</summary>
     private static async Task PrivacyAsync(Dashboard window, string root)
     {
         var hidden = BindingFlags.Instance | BindingFlags.NonPublic;
@@ -413,24 +416,122 @@ internal static class Program
         var total = list.Items.Count;
         if (total == 0 || (string)button.Content != "Hide all" || !button.IsEnabled) throw new Exception("Ocultar: lista com " + total);
         var one = (TransferRow)list.Items[0]!;
-        System.Windows.Controls.MenuItem? Hide(bool right) => window.MenuFor(one, right).Items.OfType<System.Windows.Controls.MenuItem>().SingleOrDefault(item => item.Header is "Hide from list");
-        if (Hide(false) is not null || Hide(true) is not { } entry) throw new Exception("Ocultar da lista deve estar só no clique direito.");
-        entry.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.MenuItem.ClickEvent));
-        if (list.Items.Count != total - 1 || Count() != (total - 1).ToString() || (string)button.Content != "Show all") throw new Exception("Ocultar um item: " + list.Items.Count);
-        ((System.Windows.Controls.TextBox)window.FindName("Search")).Text = one.Title;
-        if (list.Items.OfType<TransferRow>().Any(row => row.Entry.Id == one.Entry.Id)) throw new Exception("A busca revelou um item oculto.");
-        ((System.Windows.Controls.TextBox)window.FindName("Search")).Clear();
+        System.Windows.Controls.MenuItem? Option(string text, bool right = true) => window.MenuFor(one, right).Items.OfType<System.Windows.Controls.MenuItem>().SingleOrDefault(item => item.Header is string header && header == text);
+        static void Choose(System.Windows.Controls.MenuItem item) => item.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.MenuItem.ClickEvent));
+        // Partes borradas do cartão, e se o nome está dentro de uma delas.
+        (int Parts, bool Title) Blurred(TransferRow row)
+        {
+            list.ScrollIntoView(row);
+            list.UpdateLayout();
+            var (parts, title) = (0, false);
+            void Walk(System.Windows.DependencyObject from, bool inside)
+            {
+                for (var i = 0; i < System.Windows.Media.VisualTreeHelper.GetChildrenCount(from); i++)
+                {
+                    var child = System.Windows.Media.VisualTreeHelper.GetChild(from, i);
+                    var blur = child is System.Windows.UIElement { Effect: System.Windows.Media.Effects.BlurEffect };
+                    if (blur) parts++;
+                    if (child is System.Windows.Controls.Button && (inside || blur)) throw new Exception("Botão borrado.");
+                    if (child is System.Windows.Controls.TextBlock text && text.Text == row.Title && (inside || blur)) title = true;
+                    Walk(child, inside || blur);
+                }
+            }
+            Walk(list.ItemContainerGenerator.ContainerFromItem(row), false);
+            return (parts, title);
+        }
+        if (Option("Hide item", false) is not null || Option("Show item") is not null || Option("Hide item") is not { } hide) throw new Exception("Ocultar item deve estar só no clique direito.");
+        if (Blurred(one) != (0, false)) throw new Exception("Item à mostra borrado.");
+        Choose(hide);
+        if (list.Items.Count != total || Count() != total.ToString() || (string)button.Content != "Show all") throw new Exception("O item oculto saiu da lista: " + list.Items.Count);
+        if (Blurred(one) is not { Parts: > 0, Title: true } || one.SpokenTitle != "Hidden item") throw new Exception("Item oculto sem desfoque.");
+        if (total > 1 && Blurred((TransferRow)list.Items[1]!) != (0, false)) throw new Exception("O desfoque alcançou outro item.");
         var saved = JsonSerializer.Deserialize<Transfer[]>(File.ReadAllText(Path.Combine(root, "state", "queue.json")))!;
         if (!saved.Single(item => item.Id == one.Entry.Id).Hidden) throw new Exception("Ocultar não ficou guardado.");
+        Choose(Option("Show item")!);
+        if (one.Veiled || Blurred(one) != (0, false) || (string)button.Content != "Hide all") throw new Exception("Mostrar item.");
         Press(button);
-        if (list.Items.Count != total || (string)button.Content != "Hide all") throw new Exception("Mostrar todos.");
+        if (list.Items.Count != total || !list.Items.OfType<TransferRow>().All(row => Blurred(row).Title) || !queue.Snapshot().Where(item => !item.Pending).All(item => item.Hidden)) throw new Exception("Ocultar todos.");
         Press(button);
-        if (list.Items.Count != 0 || Count() != "0" || !queue.Snapshot().Where(item => !item.Pending).All(item => item.Hidden)) throw new Exception("Ocultar todos.");
-        // Limpar todos só alcança o que está à mostra.
-        if (await queue.ClearAsync() != 0 || queue.Snapshot().Count(item => !item.Pending) != total) throw new Exception("Limpar alcançou itens ocultos.");
-        Press(button);
-        if (list.Items.Count != total) throw new Exception("Voltar da lista oculta.");
-        Console.WriteLine("Ocultar um item, ocultar todos, mostrar todos, busca, contagem e limpar: OK.");
+        if (list.Items.Count != total || list.Items.OfType<TransferRow>().Any(row => Blurred(row) != (0, false))) throw new Exception("Mostrar todos.");
+        Console.WriteLine("Ocultar com desfoque um item e todos, mostrar de novo, contagem e gravação: OK.");
+    }
+
+    /// <summary>YouTube sem conta: as faixas já entregues pela extensão, o pedido final pela ponte, a confirmação e o arquivo pronto.</summary>
+    private static async Task CapturedAsync(string root, Func<CaptureDialog?> shown, Action<CaptureDialog> confirm)
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(root, "player")).FullName;
+        foreach (var (name, args) in new[] { ("v.mp4", "-f lavfi -i testsrc2=s=640x360:r=24:d=3 -c:v libaom-av1 -cpu-used 8 -movflags frag_keyframe+empty_moov+default_base_moof"), ("a.webm", "-f lavfi -i sine=440:d=3 -c:a libopus") })
+        {
+            using var make = Process.Start(new ProcessStartInfo(YouTube.Tool("ffmpeg.exe")!, $"-nostdin -v error {args} {name}") { WorkingDirectory = folder, CreateNoWindow = true })!;
+            await make.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(30));
+        }
+        byte[] picture = File.ReadAllBytes(Path.Combine(folder, "v.mp4")), sound = File.ReadAllBytes(Path.Combine(folder, "a.webm"));
+        var id = Guid.NewGuid().ToString("N");
+        PlayerCapture.Append(id, "video", 0, picture);
+        PlayerCapture.Append(id, "audio", 0, sound);
+        await SendAsync("https://www.youtube.com/watch?v=AAAAAAAAAAA", new VideoSelection(360, 640, 24, VideoSelection.CaptureFormat, "webm",
+            picture.Length + sound.Length, "pt", picture.Length, Capture: id));
+        await UntilAsync(() => shown() != null);
+        var dialog = shown()!;
+        await UntilAsync(() => ((System.Windows.Controls.ProgressBar)dialog.FindName("Bar")).Value == 100);
+        var output = Path.Combine(((System.Windows.Controls.TextBox)dialog.FindName("Folder")).Text, ((System.Windows.Controls.TextBox)dialog.FindName("FileName")).Text);
+        confirm(dialog);
+        await UntilAsync(() => File.Exists(output) && !Directory.Exists(Path.Combine(PlayerCapture.Folder, id)));
+        if (!output.EndsWith(" - 360p.webm") || new FileInfo(output).Length < (picture.Length + sound.Length) * .9) throw new Exception("Vídeo do player: " + output);
+        Console.WriteLine("Vídeo do YouTube salvo pelo player, da entrega ao arquivo confirmado: OK.");
+    }
+
+    /// <summary>Arrastar cartões: troca com os vizinhos, gravação só ao soltar, desistência e a fila mudando no meio.</summary>
+    private static async Task OrderAsync(Dashboard window, string root)
+    {
+        var hidden = BindingFlags.Instance | BindingFlags.NonPublic;
+        var queue = (DownloadQueue)typeof(Dashboard).GetField("queue", hidden)!.GetValue(window)!;
+        var drag = (CardDrag)typeof(Dashboard).GetField("drag", hidden)!.GetValue(window)!;
+        void Refresh() => typeof(Dashboard).GetMethod("Refresh", hidden)!.Invoke(window, null);
+        var list = (System.Windows.Controls.ListBox)window.FindName("TransferList");
+        // Torrents parados: não usam rede e chegam para a lista precisar rolar.
+        queue.Configure(3, false);
+        var added = queue.AddBatch(Enumerable.Range(1, 9).Select(i => $"magnet:?xt=urn:btih:{i:x40}&dn=ordem{i}"), Path.Combine(root, "ordem"), 1);
+        Refresh();
+        Guid[] Shown() => list.Items.OfType<TransferRow>().Select(row => row.Entry.Id).ToArray();
+        Guid[] Saved() => JsonSerializer.Deserialize<Transfer[]>(File.ReadAllText(Path.Combine(root, "state", "queue.json")))!.Where(item => !item.Pending).Select(item => item.Id).ToArray();
+        var before = Shown();
+        list.ScrollIntoView(list.Items[0]);
+        list.UpdateLayout();
+        System.Windows.Controls.ListBoxItem Item(int at) => (System.Windows.Controls.ListBoxItem)list.ItemContainerGenerator.ContainerFromIndex(at);
+        double Y(int at) { list.UpdateLayout(); return Item(at).TranslatePoint(default, list).Y; }
+        var first = (TransferRow)list.Items[0]!;
+        double top = Y(0), second = Item(1).ActualHeight;
+        if (!drag.Begin(first, 60)) throw new Exception("Arrastar não começou.");
+        drag.Follow(60 + second / 2 - 4);
+        if (list.Items.IndexOf(first) != 0) throw new Exception("Trocou de lugar cedo demais.");
+        drag.Follow(60 + second * .75);
+        if (list.Items.IndexOf(first) != 1 || Math.Abs(Y(1) - top - second * .75) > 1.5) throw new Exception($"O cartão não acompanhou o mouse: {list.Items.IndexOf(first)} {Y(1)}");
+        Refresh();
+        if (list.Items.IndexOf(first) != 1 || !Saved().SequenceEqual(before)) throw new Exception("A ordem mudou antes de soltar.");
+        drag.End(false);
+        if (!Shown().SequenceEqual(before) || !Saved().SequenceEqual(before)) throw new Exception("Desistir não devolveu a ordem.");
+        drag.Begin(first, 60);
+        drag.Follow(60 + second * .75);
+        drag.End(true);
+        var swapped = before.ToArray();
+        (swapped[0], swapped[1]) = (swapped[1], swapped[0]);
+        if (!Shown().SequenceEqual(swapped) || !Saved().SequenceEqual(swapped)) throw new Exception("A nova ordem não ficou guardada.");
+        // Segurar perto da borda rola a lista até o fim; o cartão vai junto.
+        drag.Begin(first, Y(1) + 30);
+        for (var i = 0; i < 400 && list.Items.IndexOf(first) != before.Length - 1; i++) drag.Follow(list.ActualHeight - 4);
+        queue.Remove(added[3]);
+        drag.End(true);
+        if (Shown()[^1] != before[0] || Shown().Length != before.Length - 1 || !Saved().SequenceEqual(Shown())) throw new Exception("Arrastar até o fim da lista.");
+        // Alt + seta para cima, com a lista filtrada: a posição é relativa ao vizinho que aparece.
+        typeof(Dashboard).GetMethod("MoveByKeyboard", hidden)!.Invoke(window, [Item(before.Length - 2), first, -1]);
+        if (Shown()[^2] != before[0] || !Saved().SequenceEqual(Shown())) throw new Exception("Mover pelo teclado.");
+        foreach (var id in added.Where(id => id != added[3])) queue.Remove(id);
+        queue.Move(before[0], before[1], false);
+        queue.Configure(3, true);
+        Refresh();
+        if (!Shown().SequenceEqual(before[..^9])) throw new Exception("Ordem original.");
+        Console.WriteLine("Arrastar cartões: vizinhos, rolagem na borda, desistência, item removido no meio, teclado e gravação: OK.");
     }
 
     /// <summary>Envio ao celular: endereço sorteado, só o arquivo escolhido, retomada e fim do acesso ao fechar. Só 127.0.0.1.</summary>
@@ -659,6 +760,11 @@ internal static class Program
                     Console.WriteLine($"Efeitos na lista ({theme}): {(me.TotalProcessorTime - spent).TotalMilliseconds / 30:0.0}% de um núcleo.");
                 }
                 rows[3].Playable = MediaKind.None;
+                foreach (var row in new[] { rows[0], rows[2], rows[6] }) row.Update(row.Entry with { Hidden = true }, 3);
+                rows[0].Expanded = true;
+                await Board("ocultos");
+                rows[0].Expanded = false;
+                foreach (var row in rows) row.Update(row.Entry with { Hidden = false }, 3);
                 rows[1].Expanded = true;
                 await Board("conexoes");
                 rows[1].Expanded = false;

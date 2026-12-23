@@ -61,6 +61,13 @@ public sealed class TransferEngine : IDisposable
         var assembled = Path.Combine(work, Assembled);
         if (request.Video?.IsStream == true)
             return await StreamAsync();
+        if (request.Video?.IsCaptured == true)
+        {
+            var delivered = await FinishAsync(await PlayerCapture.AssembleAsync(request, assembled, meters[0], connections[0], report, token));
+            try { PlayerCapture.Discard(request.Video.Capture!); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } // CleanLeftovers apaga depois.
+            return delivered;
+        }
         if (request.Video is not null)
         {
             var video = await YouTube.DownloadAsync(request, assembled, meters[0], connections, report, token, notify);

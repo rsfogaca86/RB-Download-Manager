@@ -8,7 +8,7 @@ namespace Rbdm.Core;
 
 public sealed record BrowserCommand(string Command, string? Url = null, string? FileName = null, long? Size = null, VideoSelection? Video = null,
     string? Client = null, string? ClientVersion = null, BrowserCookie[]? Session = null, bool? Automatic = null,
-    byte[]? Torrent = null, string? Audio = null);
+    byte[]? Torrent = null, string? Audio = null, string? Capture = null, string? Track = null, long? Offset = null, byte[]? Data = null);
 public sealed record BrowserReply(bool Ok, string Message, VideoSelection[]? Formats = null, string? Title = null,
     AudioTrack[]? Tracks = null, bool? Pending = null, string? Order = null, bool? NeedsSignIn = null, bool? Account = null, bool? Bypass = null)
 {

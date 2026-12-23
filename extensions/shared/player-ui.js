@@ -21,6 +21,8 @@ globalThis.rbdmSkin = `
   #choices span { font-size:12px; font-weight:400; color:var(--muted); text-align:right }
   p { margin:9px 11px; color:var(--muted); white-space:normal }
   @media (prefers-reduced-motion:reduce) { *,section:not([hidden]) { animation:none!important; transition:none!important } }`;
+// Tela cheia pedida nesta página ou na página que contém este quadro (player incorporado), e também o F11.
+globalThis.rbdmFullscreen = () => Boolean(document.fullscreenElement || document.webkitFullscreenElement || matchMedia("(display-mode: fullscreen)").matches);
 globalThis.rbdmButton = root => {
     const template = document.createElement("template");
     template.innerHTML = `<style>

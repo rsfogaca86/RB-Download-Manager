@@ -13,13 +13,14 @@ O RBDM não coleta, não vende e não compartilha dados pessoais. Não há conta
 - **Downloads iniciados no navegador:** endereço (URL), nome do arquivo e tamanho. Servem para entregar o download ao aplicativo RBDM, se a captura automática estiver ligada. Downloads menores que o mínimo escolhido ficam no navegador.
 - **Link clicado com o botão direito** ("Baixar com RB Download Manager"): o endereço do link vai para o aplicativo.
 - **Páginas de vídeo do YouTube:** o identificador e o título do vídeo aberto vão para o aplicativo, para mostrar os formatos disponíveis e baixar o que você escolher. A extensão não lê histórico, senhas nem o conteúdo de outras páginas.
+- **Vídeo do YouTube salvo pelo player:** quando você escolhe uma resolução e o YouTube recusa o download fora do navegador, a extensão copia a imagem e o som que o player da página recebe e os entrega ao aplicativo. As partes ficam em `%LOCALAPPDATA%\RBDM\captura` até o vídeo ficar pronto. Nenhum cookie é usado nesse caminho.
 - **Vídeos dos sites que você abre:** para mostrar a seta nos players, a extensão verifica o endereço e o tipo dos arquivos que as páginas carregam e guarda só os de vídeo, na memória do navegador, até a página mudar. Ao abrir a lista, ela lê o começo desses vídeos, no próprio site e sem os seus cookies, para mostrar a resolução. Nada disso vai para o aplicativo antes de você clicar em baixar. A detecção vem ligada; para desligar, clique em "Desativar" no painel da extensão.
 - **Vídeos do Facebook e do Instagram:** ao abrir a lista, a extensão também procura no código da página aberta os endereços do mesmo vídeo em outras qualidades. Nada mais da página é guardado.
 - **Links magnet e arquivos `.torrent`:** com a captura automática ligada, a extensão percebe o clique num link magnet e entrega o link ao aplicativo. Para um `.torrent`, ela baixa o arquivo do próprio site, com a sessão que você já tem nele, e entrega só o arquivo. Os cookies não saem do navegador.
 - **Sua conta do YouTube, só se você autorizar:** ao clicar em "Conectar conta do YouTube", a extensão passa a ler os cookies do YouTube e a enviá-los ao aplicativo RBDM neste computador, para consultar e baixar os formatos da sua conta. Eles ficam na memória e, durante cada consulta ou download, em um arquivo temporário da sua conta do Windows, apagado ao final. Não entram na fila nem no histórico. "Desconectar conta" retira a permissão.
 - **Alt + clique:** o aplicativo verifica se a tecla Alt e o botão do mouse foram pressionados num navegador, para deixar aquele download nele. Nenhuma outra tecla é lida.
 - **Páginas de filme do Cinema Livre:** o endereço do vídeo, o título e a resolução escolhida vão para o aplicativo quando você clica em baixar. A extensão também lê na página se a sua conta pode ver o filme completo; essa informação não sai da página.
-- **Extensão da Chrome Web Store:** não funciona nas páginas do YouTube nem do Cinema Livre e recusa links do YouTube. Os dois itens acima não se aplicam a ela.
+- **Extensão da Chrome Web Store:** não funciona nas páginas do YouTube nem do Cinema Livre e recusa links do YouTube. Os itens sobre esses sites não se aplicam a ela.
 - **Janelas anônimas e privativas:** a extensão só funciona nelas se você liberar no navegador. Os downloads feitos ali entram na lista do RBDM como os outros, com nome e endereço, e ficam até você removê-los. A conta do YouTube usada é a dessa janela. Se ela estiver sem login, você pode escolher usar a conta já conectada na janela normal; nesse caso o YouTube associa a consulta e o download a essa conta. A escolha vale até fechar o navegador ou clicar em "Parar de usar a conta".
 - **Preferências** (captura automática e tamanho mínimo) e a última mensagem de status ficam guardadas no armazenamento local do navegador.
 
@@ -40,7 +41,7 @@ Nenhuma dessas conexões envia dados pessoais ao desenvolvedor. Os serviços ace
 
 ## Dados no computador
 
-A fila de downloads, as preferências e os registros de atualização ficam em `%LOCALAPPDATA%\RBDM`, na sua conta do Windows. O player guarda ali a posição em que você parou em cada mídia, sem o nome do arquivo. Ocultar um item só o tira da vista: ele continua na fila e o arquivo, na pasta. Ao desinstalar, essas pastas podem ser apagadas.
+A fila de downloads, as preferências e os registros de atualização ficam em `%LOCALAPPDATA%\RBDM`, na sua conta do Windows. O player guarda ali a posição em que você parou em cada mídia, sem o nome do arquivo. Ocultar um item só o borra na lista: ele continua na fila e o arquivo, na pasta. Ao desinstalar, essas pastas podem ser apagadas.
 
 ## Contato
 

@@ -66,6 +66,8 @@ static class StreamChecks
         var root = Path.Combine(Path.GetTempPath(), "rbdm-stream-" + Guid.NewGuid().ToString("N"));
         var site = Directory.CreateDirectory(Path.Combine(root, "site")).FullName;
         var output = Path.Combine(root, "out");
+        var link = BrowserLink.Folder;
+        BrowserLink.Folder = Path.Combine(root, "data", "integration");
         try
         {
             Run("ffmpeg.exe", site, "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=s=640x360:r=15:d=12", "-f", "lavfi", "-i", "sine=440:d=12",
@@ -134,6 +136,34 @@ static class StreamChecks
                 var item = await EndAsync(await queue.AddAsync(new(address + path, output)));
                 Check(item.State == TransferState.Failed && item.Error!.Contains(message), path + ": " + item.State + " " + item.Error);
             }
+            // Faixas salvas pelo player do navegador: chegam em trechos e viram um arquivo só, sem consultar o YouTube.
+            foreach (var (map, track) in new[] { ("0:v", "player-imagem.mp4"), ("0:a", "player-som.webm") })
+                Run("ffmpeg.exe", site, ["-loglevel", "error", "-i", "src.mp4", "-map", map, .. track == "player-som.webm" ? new[] { "-c:a", "libopus" } : ["-c", "copy", "-movflags", "frag_keyframe+empty_moov+default_base_moof"], track]);
+            async Task<Guid> PlayerAsync(string name, int lost = 0)
+            {
+                var id = Guid.NewGuid().ToString("N");
+                long[] sizes = new long[2];
+                foreach (var (index, track, file) in new[] { (0, "video", "player-imagem.mp4"), (1, "audio", "player-som.webm") })
+                {
+                    foreach (var part in File.ReadAllBytes(Path.Combine(site, file)).Chunk(50_000))
+                    {
+                        PlayerCapture.Append(id, track, sizes[index], part);
+                        sizes[index] += part.Length;
+                    }
+                }
+                try { PlayerCapture.Append(id, "audio", sizes[1] + 1, [1]); Check(false, "trecho fora de ordem aceito"); }
+                catch (IOException) { }
+                return await queue.AddAsync(new("https://www.youtube.com/watch?v=AAAAAAAAAAA", output, name, Video: new(360, 640, 15, VideoSelection.CaptureFormat, "mkv",
+                    sizes[0] + sizes[1] + lost, "pt", sizes[0], "mp4", Capture: id)));
+            }
+            await GoodAsync(PlayerAsync("player.mkv"), "player.mkv", "360");
+            Check(Directory.GetDirectories(PlayerCapture.Folder).Length == 0, "partes do player apagadas depois da entrega");
+            var partial = await EndAsync(await PlayerAsync("player incompleto.mkv", 10));
+            Check(partial.State == TransferState.Failed && partial.Error!.Contains("incompleto"), "captura incompleta: " + partial.Error);
+            foreach (var bad in new Action[] { () => PlayerCapture.Append("../../x", "video", 0, [1]), () => PlayerCapture.Append(new string('a', 32), "..", 0, [1]),
+                () => (VideoSelection.Stream() with { Format = VideoSelection.CaptureFormat }).Validate(), () => (VideoSelection.Stream() with { Capture = new string('a', 32) }).Validate() })
+                try { bad(); Check(false, "captura inválida aceita"); } catch (ArgumentException) { }
+            Console.WriteLine("Vídeo salvo pelo player: trechos em ordem, junção, falta de dados e caminhos: OK.");
             // Mesmo caminho da confirmação da extensão, inclusive quando a URL não tem sufixo.
             async Task<Guid> CaptureAsync(string path, string name, long? size = null)
             {
@@ -192,7 +222,7 @@ static class StreamChecks
             Check(segments < 10, $"retomada pediu {segments} de 12 partes");
             Console.WriteLine($"HLS, DASH, AES-128, idioma, resolução, recusas e retomada ({segments} partes restantes): OK.");
         }
-        finally { Directory.Delete(root, true); }
+        finally { BrowserLink.Folder = link; Directory.Delete(root, true); }
     }
 
     /// <summary>Uso: Rbdm.Checks --par IMAGEM SOM. Junta de verdade duas faixas públicas (Facebook, Instagram).</summary>

@@ -314,8 +314,24 @@ public sealed class DownloadQueue : IAsyncDisposable
         Torrents.SetLimit(share);
     }
 
+    /// <summary>Muda o item de lugar, para logo antes ou logo depois de outro. A ordem da lista é a ordem em que a fila começa.</summary>
+    public void Move(Guid id, Guid neighbor, bool after)
+    {
+        lock (gate)
+        {
+            var from = Find(id);
+            if (from < 0 || id == neighbor || Find(neighbor) < 0) return;
+            var previous = transfers.ToArray();
+            var entry = transfers[from];
+            transfers.RemoveAt(from);
+            transfers.Insert(Find(neighbor) + (after ? 1 : 0), entry);
+            try { Save(); }
+            catch { transfers.Clear(); transfers.AddRange(previous); throw; }
+        }
+    }
+
     /// <summary>
-    /// Oculta um item, ou todos sem id, sem parar o download nem mexer no arquivo. Fica guardado: ao reabrir o RBDM, continua oculto.
+    /// Oculta (borra na lista) um item, ou todos sem id, sem parar o download nem mexer no arquivo. Fica guardado: ao reabrir o RBDM, continua oculto.
     /// "Todos" não inclui a captura que ainda espera confirmação.
     /// </summary>
     public void SetHidden(bool hidden, Guid? id = null)
@@ -330,14 +346,13 @@ public sealed class DownloadQueue : IAsyncDisposable
         }
     }
 
-    /// <summary>Pausa o que está à mostra. O que foi ocultado segue como estava, aqui e em <see cref="ResumeAll"/>.</summary>
     public void PauseAll()
     {
         lock (gate)
         {
-            foreach (var entry in transfers.Where(t => !t.Pending && !t.Hidden && t.State == TransferState.Queued).ToArray())
+            foreach (var entry in transfers.Where(t => !t.Pending && t.State == TransferState.Queued).ToArray())
                 Pause(entry.Id);
-            foreach (var id in active.Keys.Where(id => !decisions.ContainsKey(id) && !transfers[Find(id)].Hidden).ToArray())
+            foreach (var id in active.Keys.Where(id => !decisions.ContainsKey(id)).ToArray())
                 Pause(id);
         }
     }
@@ -346,7 +361,7 @@ public sealed class DownloadQueue : IAsyncDisposable
     {
         lock (gate)
         {
-            foreach (var entry in transfers.Where(t => !t.Pending && !t.Hidden && t.State == TransferState.Paused).ToArray())
+            foreach (var entry in transfers.Where(t => !t.Pending && t.State == TransferState.Paused).ToArray())
                 Resume(entry.Id);
         }
     }
@@ -418,7 +433,7 @@ public sealed class DownloadQueue : IAsyncDisposable
     }
 
     /// <summary>
-    /// Tira todos os downloads da lista, menos os ocultos e as capturas que aguardam confirmação. Os que estão baixando param
+    /// Tira todos os downloads da lista, menos as capturas que aguardam confirmação. Os que estão baixando param
     /// e têm os temporários descartados; os arquivos já concluídos continuam na pasta. Devolve quantos saíram.
     /// </summary>
     public async Task<int> ClearAsync()
@@ -427,7 +442,7 @@ public sealed class DownloadQueue : IAsyncDisposable
         Task[] running;
         lock (gate)
         {
-            ids = transfers.Where(t => !t.Pending && !t.Hidden && !decisions.ContainsKey(t.Id)).Select(t => t.Id).ToArray();
+            ids = transfers.Where(t => !t.Pending && !decisions.ContainsKey(t.Id)).Select(t => t.Id).ToArray();
             foreach (var id in ids) Pause(id);
             running = ids.Where(active.ContainsKey).Select(id => active[id].Task).ToArray();
         }

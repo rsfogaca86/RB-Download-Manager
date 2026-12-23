@@ -9,7 +9,7 @@ public sealed record AudioTrack(string Language, bool Original, string Id, strin
 
 public sealed record VideoSelection(int Height, int Width, int Fps, string Format, string Ext, long? Bytes,
     string? Language = null, long? VideoBytes = null, string? VideoExt = null, bool Premium = false,
-    string? Audio = null)
+    string? Audio = null, string? Capture = null)
 {
     /// <summary>Formato escolhido só na hora de baixar: o maior até a altura indicada (itens de playlist).</summary>
     public const string AutoFormat = "auto";
@@ -24,6 +24,10 @@ public sealed record VideoSelection(int Height, int Width, int Fps, string Forma
     /// <summary>Imagem e som em endereços separados (Facebook, Instagram): o RBDM baixa os dois e entrega um MP4.</summary>
     public static VideoSelection Pair(string audio) => Stream() with { Audio = DownloadRequest.ValidateUrl(audio) };
 
+    /// <summary>Faixas já entregues pelo player do navegador (<see cref="PlayerCapture"/>): falta só juntar.</summary>
+    public const string CaptureFormat = "captured";
+
+    [System.Text.Json.Serialization.JsonIgnore] public bool IsCaptured => Format == CaptureFormat;
     [System.Text.Json.Serialization.JsonIgnore] public bool IsAuto => Format == AutoFormat;
     [System.Text.Json.Serialization.JsonIgnore] public bool IsStream => Format == StreamFormat;
 
@@ -33,9 +37,11 @@ public sealed record VideoSelection(int Height, int Width, int Fps, string Forma
             throw new ArgumentException("Idioma de áudio inválido.");
         if (Audio != null && (!IsStream || DownloadRequest.ValidateUrl(Audio) != Audio))
             throw new ArgumentException("Faixa de áudio inválida.");
+        if (IsCaptured != (Capture != null) || IsCaptured && (!PlayerCapture.IsId(Capture) || VideoBytes is not > 0 || !(Bytes > VideoBytes)))
+            throw new ArgumentException("Captura de vídeo inválida.");
         if (Height is < 1 or > 16384 || Width is < 1 or > 16384 || Fps is < 0 or > 1000 ||
             Ext is not ("mp4" or "webm" or "mkv") || Format is null ||
-            Format is not (AutoFormat or StreamFormat) && !Regex.IsMatch(Format, @"\A[0-9]{1,6}(?:-[0-9]{1,3})?(?:\+[0-9]{1,6}(?:-[0-9]{1,3})?)?\z"))
+            Format is not (AutoFormat or StreamFormat or CaptureFormat) && !Regex.IsMatch(Format, @"\A[0-9]{1,6}(?:-[0-9]{1,3})?(?:\+[0-9]{1,6}(?:-[0-9]{1,3})?)?\z"))
             throw new ArgumentException("Formato de vídeo inválido.");
     }
 }
@@ -59,6 +65,24 @@ public static class YouTube
         error.Contains("[youtube]", StringComparison.OrdinalIgnoreCase) &&
         (error.Contains("sign in to confirm", StringComparison.OrdinalIgnoreCase) ||
          error.Contains("login required", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Explica a falha com o motivo informado pelo yt-dlp, sem endereços nem caminhos (links assinados, sessão).</summary>
+    public static string Explain(string error)
+    {
+        var reason = error.Split('\n').Select(line => line.Trim())
+            .LastOrDefault(line => line.StartsWith("ERROR:", StringComparison.Ordinal))?[6..] ?? "";
+        reason = Regex.Replace(reason, @"https?://\S+", "[link]", RegexOptions.IgnoreCase);
+        // Caminhos têm espaços ("RBDM Downloads"): corta dali em diante.
+        reason = Regex.Replace(reason, @"['""]?[a-z]:[\\/].*", "[arquivo]", RegexOptions.IgnoreCase);
+        reason = new string(reason.Where(c => !char.IsControl(c)).ToArray()).Trim();
+        if (reason.Length > 200) reason = reason[..200].TrimEnd() + "…";
+        var lead = reason.Contains("HTTP Error 403", StringComparison.OrdinalIgnoreCase)
+            ? "O YouTube mostrou o vídeo, mas recusou a entrega do arquivo."
+            : reason.Contains("HTTP Error 429", StringComparison.OrdinalIgnoreCase)
+            ? "O YouTube limitou os pedidos desta rede. Aguarde e tente de novo."
+            : "O YouTube não entregou o vídeo.";
+        return reason.Length == 0 ? lead + " Verifique a conexão e tente de novo." : lead + " Motivo: " + reason;
+    }
 
     public static string Canonical(string value)
     {
@@ -159,7 +183,7 @@ public static class YouTube
         return process.ExitCode == 0 && png.Length > 0 ? png.ToArray() : null;
     }
 
-    private static string? Tool(string file) =>
+    internal static string? Tool(string file) =>
         new[] { VideoTools.Folder }
             .Concat((Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator))
             .Where(Path.IsPathFullyQualified).Select(dir => Path.Combine(dir, file)).FirstOrDefault(File.Exists);
@@ -205,7 +229,7 @@ public static class YouTube
             if (process.ExitCode != 0)
                 throw new IOException(detail.Contains("format is not available", StringComparison.OrdinalIgnoreCase)
                     ? "A resolução expirou. Consulte os formatos novamente."
-                    : explain?.Invoke(detail) ?? "Vídeo indisponível. Verifique a conexão ou tente outro vídeo público.");
+                    : explain?.Invoke(detail) ?? Explain(detail));
         }
         finally
         {
@@ -303,7 +327,7 @@ public static class YouTube
                 Account: account ? true : null);
     }
 
-    private static async Task MergeAsync(string video, string audio, string output, CancellationToken token)
+    internal static async Task MergeAsync(string video, string audio, string output, CancellationToken token)
     {
         var start = new ProcessStartInfo(Tool("ffmpeg.exe") ?? throw new IOException("FFmpeg indisponível."))
         {

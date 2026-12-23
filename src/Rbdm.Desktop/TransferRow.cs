@@ -167,6 +167,10 @@ public sealed class TransferRow(Transfer entry, double sampledAt) : INotifyPrope
     public Transfer Entry { get; private set; } = entry;
     public double BytesPerSecond { get; private set; }
     public event PropertyChangedEventHandler? PropertyChanged;
+    /// <summary>Item oculto: continua na lista, com o conteúdo borrado.</summary>
+    public bool Veiled => Entry.Hidden;
+    /// <summary>Nome da linha para leitores de tela, sem revelar um item oculto.</summary>
+    public string SpokenTitle => Veiled ? Ui.T("Item oculto") : Title;
     public string Title => Entry.Output is { } output ? System.IO.Path.GetFileName(output) : Entry.DisplayName;
     public string Origin => IsTorrent ? SwarmText : new Uri(Entry.Request.Url).Host;
     public string Status => Entry.State switch

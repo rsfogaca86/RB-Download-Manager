@@ -103,10 +103,14 @@
         document.addEventListener("pointerdown", event => {
             if (!panel.hidden && !event.composedPath().includes(host)) close();
         }, true);
-        document.addEventListener("fullscreenchange", () => {
+        const cover = () => {
+            const full = globalThis.rbdmFullscreen();
+            if (full === (host.style.display === "none")) return;
             close();
-            host.style.display = document.fullscreenElement ? "none" : "";
-        });
+            host.style.display = full ? "none" : "";
+        };
+        document.addEventListener("fullscreenchange", cover);
+        window.addEventListener("resize", cover);
         container.append(host);
     }
 })();

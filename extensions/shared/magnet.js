@@ -7,6 +7,14 @@
     api.storage.onChanged.addListener((changes, area) => {
         if (area === "local" && changes.automatic) automatic = changes.automatic.newValue !== false;
     });
+    // Página que põe em tela cheia um player de outro endereço: o quadro do vídeo não é avisado pelo navegador, e a seta ficaria à vista.
+    let covering = false;
+    document.addEventListener("fullscreenchange", () => {
+        const full = document.fullscreenElement, now = Boolean(full && (full.matches("iframe") || full.querySelector("iframe")));
+        if (now === covering || !api.runtime?.id) return;
+        covering = now;
+        api.runtime.sendMessage({ command: "fullscreen" }).catch(() => {});
+    });
     window.addEventListener("click", event => {
         if (!event.isTrusted || event.button || event.altKey || !automatic || !api.runtime?.id) return;
         const link = event.composedPath().find(node => node instanceof Element && node.matches("a[href], area[href]"));

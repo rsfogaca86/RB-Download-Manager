@@ -8,7 +8,7 @@ Gerenciador de downloads para Windows 10 e 11. Acelera downloads dividindo o arq
 - Torrents por link magnet ou arquivo `.torrent`, com escolha dos arquivos, opção de assistir enquanto baixa e sem anúncios
 - Player próprio para vídeo, áudio e imagem, direto da lista, com os codecs incluídos
 - Envio do arquivo pronto para o celular por QR Code, pelo Wi-Fi, sem passar pela internet
-- Ocultar um item ou a lista inteira
+- Ocultar com desfoque um item ou a lista inteira
 - Tema claro, escuro ou igual ao Windows
 - Fila com vários downloads simultâneos, limite de velocidade e horário agendado
 - Captura automática de downloads no Chrome, Edge, Firefox e Opera
@@ -39,7 +39,7 @@ Para abrir magnets de qualquer programa com o RBDM, clique em **Usar o RBDM** na
 
 ## Conta do YouTube
 
-As resoluções e os idiomas aparecem sem conta. Conectar a conta é opcional: na lista, clique em **Conectar conta do YouTube** e aceite a permissão para ver também os formatos Premium da sua assinatura. A conta só é necessária para Premium. Às vezes o próprio YouTube recusa downloads sem conta; nesse caso, tente mais tarde ou, se quiser, use a conta. Os cookies do YouTube vão só para o RBDM no mesmo computador e não ficam na fila nem no histórico. Para retirar o acesso, clique em **Desconectar conta** no painel da extensão.
+As resoluções e os idiomas aparecem sem conta. Conectar a conta é opcional: na lista, clique em **Conectar conta do YouTube** e aceite a permissão para ver também os formatos Premium da sua assinatura. A conta só é necessária para Premium. Quando o YouTube recusa o download fora do navegador, a extensão salva o vídeo pelo player da própria página, sem conta: ele toca sem som e acelerado, e a aba precisa ficar aberta até terminar. Vídeos longos demoram mais por esse caminho. Os cookies do YouTube vão só para o RBDM no mesmo computador e não ficam na fila nem no histórico. Para retirar o acesso, clique em **Desconectar conta** no painel da extensão.
 
 Use vídeos que você tem autorização para baixar. O RBDM precisa de um arquivo ou manifesto HTTP(S) acessível sem a sessão do navegador. DRM, transmissões ao vivo e players que só expõem fragmentos podem impedir o download.
 
@@ -47,7 +47,9 @@ Use vídeos que você tem autorização para baixar. O RBDM precisa de um arquiv
 
 Dê dois cliques num vídeo, áudio ou imagem da lista para abrir. Para mandar ao celular, clique com o botão direito, escolha **Enviar para o celular…** e aponte a câmera para o código. Os dois aparelhos precisam estar no mesmo Wi-Fi.
 
-**Ocultar todos** (Ctrl + H) tira os itens da vista. Não é uma senha: os arquivos continuam na pasta e quem usa o computador pode mostrá-los de novo.
+Arraste um download com o mouse para mudar a ordem da lista (ou Alt + seta para cima ou para baixo). A fila começa por quem está mais acima.
+
+**Ocultar todos** (Ctrl + H) borra os itens, que continuam na lista. Para um só, clique nele com o botão direito e escolha **Ocultar item**. Não é uma senha: os arquivos continuam na pasta e quem usa o computador pode mostrá-los de novo.
 
 ## Baixar
 

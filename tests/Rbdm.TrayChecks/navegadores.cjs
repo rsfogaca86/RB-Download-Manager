@@ -126,7 +126,7 @@ async function withoutAccount(driver) {
     await immediate(driver);
     await until(driver, `/^Opcional: conecte sua conta/.test(${footer})`, "Convite opcional");
     if (shots) await driver.shot(path.join(shots, name + "-sem-conta.png"));
-    await until(driver, `/recusando downloads sem conta/.test(${footer}) && ${labels}.includes("720p")`, "Aviso junto da lista");
+    await until(driver, `/baixa pelo player desta página, sem conta/.test(${footer}) && ${labels}.includes("720p")`, "Aviso junto da lista");
     await press(driver, button("720p"));
     await press(driver, button("conectar conta do YouTube"));
     await driver.popup();
@@ -141,7 +141,7 @@ async function listing(driver) {
     if (shots) await driver.shot(path.join(shots, name + "-lista.png"));
     await driver.eval(`(() => { const s = ${panel}.querySelector("select"); s.value = "en"; s.dispatchEvent(new Event("change")); })()`);
     await press(driver, button("1080p Premium"));
-    const reply = `(t => t.startsWith("{") && t)(${panel}.querySelector("#choices").innerText)`;
+    const reply = `(t => t.startsWith("{") && t)(${panel}.querySelector("#choices p").textContent)`;
     const sent = JSON.parse(await until(driver, reply, "Envio"));
     check(sent.video.format === "356+251-2" && sent.video.premium && sent.video.language === "en" && sent.video.ext === "webm" &&
         sent.session === "LOGIN_INFO@.youtube.com,SAPISID@.youtube.com", "Pedido: " + JSON.stringify(sent));
@@ -197,7 +197,7 @@ async function chromium(family) {
                     if (shots) await opened.screenshot({ path: path.join(shots, name + "-painel.png") });
                     // A permissão real exige uma pessoa: daqui em diante é o que o painel faz depois do aceite.
                     await Promise.all([opened.waitForEvent("close"), opened.evaluate(() => { void backToVideo(); })]);
-                    await until(driver, `/recusando downloads sem conta/.test(${panel}.querySelector("#choices").innerText)`, "Volta ao vídeo");
+                    await until(driver, `/não está tocando nesta página/.test(${panel}.querySelector("#choices").innerText)`, "Volta ao vídeo");
                 }
             };
             const find = async file => (await worker.evaluate(() => chrome.downloads.search({}))).find(d => d.url.endsWith("/" + file));
@@ -255,7 +255,7 @@ async function chromium(family) {
                 await opened.getByRole("button", { name: "Conectar conta do YouTube" }).waitFor({ timeout: 4000 });
                 check(await opened.locator("#private").isHidden(), "Painel ainda pede liberação");
                 await Promise.all([opened.waitForEvent("close"), opened.evaluate(() => { void backToVideo(); })]);
-                await until(driver, `/recusando downloads sem conta/.test(${panel}.querySelector("#choices").innerText)`, "Volta ao vídeo");
+                await until(driver, `/não está tocando nesta página/.test(${panel}.querySelector("#choices").innerText)`, "Volta ao vídeo");
             }
         };
         // Caso relatado pelo usuário: a janela anônima já está no vídeo quando a extensão é liberada.
@@ -310,19 +310,19 @@ async function chromium(family) {
             // Janela anônima sem login e conta só na janela normal: nada é enviado antes da escolha.
             await context.addCookies(cookies.map(name => ({ name, value: "falso", domain: ".youtube.com", path: "/", secure: true })));
             await immediate(driver);
-            await until(driver, `/recusando downloads sem conta/.test(${footer}) && !${labels}.includes("Premium")`, "Aviso antes da escolha");
+            await until(driver, `/baixa pelo player desta página, sem conta/.test(${footer}) && !${labels}.includes("Premium")`, "Aviso antes da escolha");
             await press(driver, button("720p"));
             if (shots) await driver.shot(path.join(shots, name + "-conta-normal.png"));
             check(await driver.eval(`${panel}.querySelector("#choices button").textContent`) === "Tentar de novo sem conta", "Tentar sem conta não é a primeira opção");
             await press(driver, button("Tentar de novo sem conta"));
-            await until(driver, `/recusando downloads sem conta/.test(${panel}.querySelector("#choices").innerText) && Boolean(${button("Tentar de novo sem conta")})`, "Nova tentativa sem conta");
+            await until(driver, `/não está tocando nesta página/.test(${panel}.querySelector("#choices").innerText) && Boolean(${button("Tentar de novo sem conta")})`, "Nova tentativa sem conta");
             await press(driver, button("baixar 720p com a conta da janela normal"));
-            const borrowed = JSON.parse(await until(driver, `(t => t.startsWith("{") && t)(${panel}.querySelector("#choices").innerText)`, "Envio com a conta normal"));
+            const borrowed = JSON.parse(await until(driver, `(t => t.startsWith("{") && t)(${panel}.querySelector("#choices p").textContent)`, "Envio com a conta normal"));
             check(borrowed.video.format === "136+140-1" && borrowed.session === "LOGIN_INFO@.youtube.com,SAPISID@.youtube.com", "Conta normal: " + JSON.stringify(borrowed));
             await immediate(driver);
             await until(driver, `/Formatos Premium incluídos/.test(${footer})`, "Premium com a conta normal");
             await press(driver, `${panel}.querySelector("#extra button")`);
-            await until(driver, `/recusando downloads sem conta/.test(${footer})`, "Parar de usar");
+            await until(driver, `/baixa pelo player desta página, sem conta/.test(${footer})`, "Parar de usar");
             console.log(name, "janela anônima: usa a conta da janela normal só depois da escolha e para quando pedido: OK");
             await listing(driver);
             await driver.goto(site);

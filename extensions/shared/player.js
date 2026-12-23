@@ -22,7 +22,7 @@
     const trigger = root.querySelector("#trigger");
     const panel = root.querySelector("#panel");
     const choices = root.querySelector("#choices");
-    let player, src, generation = 0;
+    let player, src, generation = 0, covered = false;
     function close() {
         generation++;
         trigger.setAttribute("aria-expanded", "false");
@@ -35,7 +35,7 @@
     }
     function position() {
         let next, bounds, best = 0;
-        if (!document.fullscreenElement) {
+        if (!covered && !globalThis.rbdmFullscreen()) {
             for (const video of document.querySelectorAll("video")) {
                 const rect = video.getBoundingClientRect();
                 if (rect.width < 160 || rect.height < 100 || rect.bottom < 60 || rect.top > innerHeight - 60 ||
@@ -92,6 +92,7 @@
     const events = ["scroll", "resize", "play", "loadedmetadata", "fullscreenchange", "visibilitychange"];
     for (const event of events) window.addEventListener(event, position, true);
     function stop(message) {
+        if (message?.command === "fullscreenNow") { covered = message.on === true; return position(); }
         if (message && message.command !== "stopPlayer") return;
         close();
         clearInterval(timer);
@@ -104,4 +105,6 @@
     api.runtime.onMessage.addListener(stop);
     const timer = setInterval(() => api.runtime?.id ? position() : stop(), 1200);
     position();
+    // O site pode trocar o quadro do player com a tela cheia já aberta.
+    api.runtime.sendMessage({ command: "fullscreen" }).catch(() => {});
 })();

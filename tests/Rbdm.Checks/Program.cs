@@ -83,6 +83,14 @@ Check(YouTube.RequiresSignIn("ERROR: [youtube] abc: Sign in to confirm you’re 
     YouTube.RequiresSignIn("ERROR: [youtube] abc: Sign in to confirm your age") &&
     !YouTube.RequiresSignIn("ERROR: [youtube] HTTP Error 403: Forbidden") &&
     !YouTube.RequiresSignIn("[generic] Sign in to confirm"), "distinguir pedido de login do YouTube");
+Check(YouTube.Explain("WARNING: x\r\nERROR: unable to download video data: HTTP Error 403: Forbidden\r\n") ==
+    "O YouTube mostrou o vídeo, mas recusou a entrega do arquivo. Motivo: unable to download video data: HTTP Error 403: Forbidden" &&
+    YouTube.Explain("ERROR: HTTP Error 429: Too Many Requests").StartsWith("O YouTube limitou os pedidos") &&
+    YouTube.Explain("") == "O YouTube não entregou o vídeo. Verifique a conexão e tente de novo.", "motivo real da falha do YouTube");
+Check(YouTube.Explain("ERROR: failed https://rr1.googlevideo.com/videoplayback?sig=segredo now") ==
+    "O YouTube não entregou o vídeo. Motivo: failed [link] now" &&
+    YouTube.Explain(@"ERROR: unable to open 'C:\Users\Nome Sobrenome\AppData\Local\RBDM\sessao\a.txt'") ==
+    "O YouTube não entregou o vídeo. Motivo: unable to open [arquivo]", "motivo sem links nem caminhos");
 using (var pipe = new MemoryStream())
 {
     await BrowserWire.WriteAsync(pipe, new BrowserReply(false, "Acesso", NeedsSignIn: true), CancellationToken.None);

@@ -15,6 +15,7 @@ public partial class Dashboard : Window
 {
     private readonly DownloadQueue queue;
     private readonly ObservableCollection<TransferRow> visible = [];
+    private readonly CardDrag drag;
     private readonly Dictionary<Guid, TransferRow> rows = [];
     private readonly CancellationTokenSource listenerStop = new();
     private readonly Task listener;
@@ -45,6 +46,17 @@ public partial class Dashboard : Window
         VersionLabel.Text = $"{Ui.T("Versão")} {App.CurrentVersion}";
         CheckUpdatesButton.Content = Ui.T("Verificar atualizações");
         TransferList.ItemsSource = visible;
+        drag = new CardDrag(TransferList, visible, card =>
+        {
+            if (card != null) SaveOrder(card);
+            Refresh();
+        });
+        PreviewKeyDown += (_, e) =>
+        {
+            if (drag.Card == null || e.Key != System.Windows.Input.Key.Escape) return;
+            e.Handled = true;
+            drag.End(false);
+        };
         // Mostra o menu lateral inteiro quando a tela permite.
         Height = Math.Min(Height, SystemParameters.WorkArea.Height - 40);
         ShowTheme();
@@ -242,12 +254,11 @@ public partial class Dashboard : Window
 
     private void Refresh()
     {
-        var all = queue.Snapshot().Where(item => !item.Pending).ToArray();
-        // Oculto não aparece em nada: lista, busca, contagens, velocidade nem resumo.
-        var snapshot = all.Where(item => !item.Hidden).ToArray();
-        anyHidden = snapshot.Length < all.Length;
+        // O oculto continua na lista e nas contagens: só o conteúdo do cartão fica borrado.
+        var snapshot = queue.Snapshot().Where(item => !item.Pending).ToArray();
+        anyHidden = snapshot.Any(item => item.Hidden);
         HideAll.Content = Ui.T(anyHidden ? "Mostrar todos" : "Ocultar todos");
-        HideAll.IsEnabled = all.Length > 0;
+        HideAll.IsEnabled = snapshot.Length > 0;
         var ids = snapshot.Select(entry => entry.Id).ToHashSet();
         foreach (var id in rows.Keys.Where(id => !ids.Contains(id)).ToArray())
             rows.Remove(id);
@@ -279,31 +290,12 @@ public partial class Dashboard : Window
             : string.Format(Ui.T("{0} em andamento, restam {1}"), running.Length, TransferRow.Duration(left / speed));
 
         var search = Search.Text.Trim();
-        // Ordem de chegada: o download mais novo fica sempre embaixo.
+        // Ordem de chegada, ou a que a pessoa escolheu arrastando: o download mais novo entra sempre embaixo.
         var target = snapshot.Select(entry => rows[entry.Id]).Where(row =>
             FilterMatches(row.Entry.State) && (category == "any" || (row.IsTorrent ? "torrent" : CategoryOf(row.Title)) == category) && (row.Title.Contains(search, StringComparison.CurrentCultureIgnoreCase) ||
                                                row.Origin.Contains(search, StringComparison.CurrentCultureIgnoreCase))).ToArray();
-        var shown = target.ToHashSet();
-        var before = visible.ToHashSet();
-        for (var i = visible.Count - 1; i >= 0; i--)
-            if (!shown.Contains(visible[i]))
-                visible.RemoveAt(i);
-        for (var i = 0; i < target.Length; i++)
-        {
-            if (i < visible.Count && visible[i] == target[i]) continue;
-            var at = visible.IndexOf(target[i]);
-            if (at >= 0) visible.Move(at, i);
-            else visible.Insert(i, target[i]);
-        }
-        // Chegou download novo no fim da lista: rola até ele.
-        if (before.Count > 0 && target.Length > 0 && !before.Contains(target[^1]))
-        {
-            TransferList.ScrollIntoView(target[^1]);
-            Dispatcher.InvokeAsync(() =>
-            {
-                if (IsVisible && TransferList.ItemContainerGenerator.ContainerFromItem(target[^1]) is UIElement line) Motion.Arrive(line, 16, 320);
-            }, DispatcherPriority.Loaded);
-        }
+        // Com um cartão na mão, a lista espera ele ser solto.
+        if (drag.Card == null) ShowRows(target);
         MoveLogo(running.Length > 0 && speed > 0);
 
         Empty.Visibility = target.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -414,20 +406,20 @@ public partial class Dashboard : Window
     private void PauseGroupClick(object sender, RoutedEventArgs e) => RunAction(queue.PauseAll);
     private void ResumeGroupClick(object sender, RoutedEventArgs e) => RunAction(queue.ResumeAll);
 
-    /// <summary>Oculta tudo ou, se algo já estiver oculto, traz tudo de volta.</summary>
+    /// <summary>Borra todos os itens ou, se algum já estiver borrado, mostra todos.</summary>
     private void HideAllClick(object sender, RoutedEventArgs e)
     {
         var show = anyHidden;
         RunAction(() => queue.SetHidden(!show));
-        if (!show && anyHidden) Tell(Ui.T("Lista oculta. Os downloads continuam e os arquivos não mudam."));
+        if (!show && anyHidden) Tell(Ui.T("Itens ocultos com desfoque. Os downloads continuam e os arquivos não mudam."));
     }
 
-    /// <summary>Ctrl+H: some com o que estiver na tela, mesmo que já haja itens ocultos.</summary>
+    /// <summary>Ctrl+H: borra tudo na hora, mesmo que já haja itens ocultos.</summary>
     private void HideNow() => RunAction(() => queue.SetHidden(true));
 
     private async void ClearAllClick(object sender, RoutedEventArgs e)
     {
-        var items = queue.Snapshot().Where(item => !item.Pending && !item.Hidden).ToArray();
+        var items = queue.Snapshot().Where(item => !item.Pending).ToArray();
         if (items.Length == 0) return;
         if (new ClearDialog(items) { Owner = this }.ShowDialog() != true) return;
         ClearAll.IsEnabled = false;
@@ -583,7 +575,7 @@ public partial class Dashboard : Window
         return player;
     }
 
-    /// <summary>Reproduz direto da lista. Anterior e Próximo seguem a pasta do torrent ou os outros itens do mesmo tipo à mostra.</summary>
+    /// <summary>Reproduz direto da lista. Anterior e Próximo seguem a pasta do torrent ou os outros itens do mesmo tipo, sem passar de um à mostra para um oculto.</summary>
     private async Task PlayAsync(TransferRow row)
     {
         if (row.Entry.State != TransferState.Completed)
@@ -593,7 +585,7 @@ public partial class Dashboard : Window
         }
         var path = row.Entry.Output!;
         var kind = row.Playable;
-        var others = visible.Where(other => other.CanPlay && other.Playable == kind && other.Entry.State == TransferState.Completed).Select(other => (other.Entry.Output!, other.Entry.Hidden)).ToArray();
+        var others = visible.Where(other => other.CanPlay && other.Veiled == row.Veiled && other.Playable == kind && other.Entry.State == TransferState.Completed).Select(other => (other.Entry.Output!, other.Entry.Hidden)).ToArray();
         try
         {
             var (items, start) = await Task.Run(() =>
@@ -610,6 +602,56 @@ public partial class Dashboard : Window
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Problem = Ui.T(ex.Message); }
     }
 
+    private void ShowRows(TransferRow[] target)
+    {
+        var shown = target.ToHashSet();
+        var before = visible.ToHashSet();
+        for (var i = visible.Count - 1; i >= 0; i--)
+            if (!shown.Contains(visible[i]))
+                visible.RemoveAt(i);
+        for (var i = 0; i < target.Length; i++)
+        {
+            if (i < visible.Count && visible[i] == target[i]) continue;
+            var at = visible.IndexOf(target[i]);
+            if (at >= 0) visible.Move(at, i);
+            else visible.Insert(i, target[i]);
+        }
+        // Chegou download novo no fim da lista: rola até ele.
+        if (before.Count > 0 && target.Length > 0 && !before.Contains(target[^1]))
+        {
+            TransferList.ScrollIntoView(target[^1]);
+            Dispatcher.InvokeAsync(() =>
+            {
+                if (IsVisible && TransferList.ItemContainerGenerator.ContainerFromItem(target[^1]) is UIElement line) Motion.Arrive(line, 16, 320);
+            }, DispatcherPriority.Loaded);
+        }
+    }
+
+    /// <summary>Grava o lugar do cartão em relação ao vizinho visível. Itens fora do filtro atual não mudam entre si.</summary>
+    private void SaveOrder(TransferRow card)
+    {
+        var at = visible.IndexOf(card);
+        if (at < 0 || visible.Count < 2) return;
+        var old = queue.Snapshot().Select(entry => entry.Id).ToList();
+        var after = at > 0 && old.IndexOf(visible[at - 1].Entry.Id) > old.IndexOf(card.Entry.Id);
+        if (!after && at + 1 == visible.Count) return;
+        if (!after && old.IndexOf(visible[at + 1].Entry.Id) > old.IndexOf(card.Entry.Id)) return; // Voltou ao mesmo lugar.
+        try { queue.Move(card.Entry.Id, visible[after ? at - 1 : at + 1].Entry.Id, after); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Problem = ex.Message; }
+    }
+
+    private void MoveByKeyboard(ListBoxItem item, TransferRow row, int step)
+    {
+        int at = visible.IndexOf(row), to = at + step;
+        if (at < 0 || to < 0 || to >= visible.Count) return;
+        visible.Move(at, to);
+        SaveOrder(row);
+        Refresh();
+        TransferList.ScrollIntoView(row);
+        TransferList.UpdateLayout();
+        (TransferList.ItemContainerGenerator.ContainerFromItem(row) as ListBoxItem ?? item).Focus();
+    }
+
     private async void PlayFromCard(object sender, System.Windows.Input.MouseButtonEventArgs e)
     {
         if (e.ChangedButton == System.Windows.Input.MouseButton.Left && (sender as FrameworkElement)?.DataContext is TransferRow { CanPlay: true } row && !OnControl(e.OriginalSource)) await PlayAsync(row);
@@ -617,13 +659,19 @@ public partial class Dashboard : Window
 
     private async void PlayFromKeyboard(object sender, System.Windows.Input.KeyEventArgs e)
     {
+        if (e is { Key: System.Windows.Input.Key.System, SystemKey: System.Windows.Input.Key.Up or System.Windows.Input.Key.Down, OriginalSource: ListBoxItem { DataContext: TransferRow moved } item })
+        {
+            e.Handled = true;
+            MoveByKeyboard(item, moved, e.SystemKey == System.Windows.Input.Key.Up ? -1 : 1);
+            return;
+        }
         if (e.Key != System.Windows.Input.Key.Enter || e.OriginalSource is not ListBoxItem { DataContext: TransferRow { CanPlay: true } row }) return;
         e.Handled = true;
         await PlayAsync(row);
     }
 
     /// <summary>Duplo clique em um botão da linha é só um clique apressado nele.</summary>
-    private static bool OnControl(object source)
+    internal static bool OnControl(object source)
     {
         for (var part = source as DependencyObject; part is Visual and not ListBoxItem; part = VisualTreeHelper.GetParent(part))
             if (part is System.Windows.Controls.Primitives.ButtonBase or ListBox) return true;
@@ -693,7 +741,7 @@ public partial class Dashboard : Window
     private const string PauseIcon = "M5,3 V13 M11,3 V13", PlayIcon = "M5,3 L12.5,8 5,13 Z", FolderIcon = "M2,4 H6.5 L8,6 H14 V13 H2 Z",
         SearchIcon = "M11,6.5 A4.5,4.5 0 1 1 2,6.5 A4.5,4.5 0 1 1 11,6.5 M9.8,9.8 L14,14 M6.5,4.5 V8.5 M4.5,6.5 H8.5",
         ShareIcon = "M8,10 V2 M5,5 L8,2 11,5 M3,9 V13.5 H13 V9", LinkIcon = "M6.5,9.5 L9.5,6.5 M7,5 L9,3 A2.8,2.8 0 0 1 13,7 L11,9 M9,11 L7,13 A2.8,2.8 0 0 1 3,9 L5,7",
-        CloseIcon = "M4,4 L12,12 M12,4 L4,12", PhoneIcon = "M4.5,1.5 H11.5 V14.5 H4.5 Z M7.3,12.3 H8.7", HideIcon = "M2,8 C4,4.8 6,3.6 8,3.6 C10,3.6 12,4.8 14,8 C12,11.2 10,12.4 8,12.4 C6,12.4 4,11.2 2,8 M3,13.5 L13,2.5", TrashIcon = "M3,4.5 H13 M6,4.5 V3 H10 V4.5 M4.2,4.5 L5,13.5 H11 L11.8,4.5";
+        CloseIcon = "M4,4 L12,12 M12,4 L4,12", PhoneIcon = "M4.5,1.5 H11.5 V14.5 H4.5 Z M7.3,12.3 H8.7", ShowIcon = "M2,8 C4,4.8 6,3.6 8,3.6 C10,3.6 12,4.8 14,8 C12,11.2 10,12.4 8,12.4 C6,12.4 4,11.2 2,8 M10,8 A2,2 0 1 1 6,8 A2,2 0 1 1 10,8", HideIcon = "M2,8 C4,4.8 6,3.6 8,3.6 C10,3.6 12,4.8 14,8 C12,11.2 10,12.4 8,12.4 C6,12.4 4,11.2 2,8 M3,13.5 L13,2.5", TrashIcon = "M3,4.5 H13 M6,4.5 V3 H10 V4.5 M4.2,4.5 L5,13.5 H11 L11.8,4.5";
 
     /// <summary>Menu do botão direito, da tecla de menu e do botão de mais opções. Ocultar só existe no clique direito.</summary>
     internal ContextMenu MenuFor(TransferRow row, bool rightClick = false)
@@ -732,11 +780,7 @@ public partial class Dashboard : Window
             });
         }
         menu.Items.Add(new Separator());
-        if (rightClick) Add("Ocultar da lista", HideIcon, () =>
-        {
-            RunAction(() => queue.SetHidden(true, row.Entry.Id));
-            if (anyHidden) Tell(Ui.T("Item oculto. Para ver de novo, clique em Mostrar todos."));
-        });
+        if (rightClick) Add(row.Veiled ? "Mostrar item" : "Ocultar item", row.Veiled ? ShowIcon : HideIcon, () => RunAction(() => queue.SetHidden(!row.Veiled, row.Entry.Id)));
         if (row.Unfinished) Add("Cancelar download…", CloseIcon, () => CancelTransfer(proxy, none), row.CanAct);
         else Add("Remover da lista…", TrashIcon, () => Remove(proxy, none));
         ((MenuItem)menu.Items[^1]!).SetResourceReference(ForegroundProperty, "Bad");

@@ -4,6 +4,11 @@
         Style="{StaticResource {x:Type Window}}" WindowStartupLocation="CenterScreen"
         Closing="OnClosing" AllowDrop="True" DragOver="DragOverWindow" Drop="DropOnWindow" UseLayoutRounding="True" Typography.NumeralAlignment="Tabular">
   <Window.Resources>
+    <!-- Item oculto: conteúdo borrado e sem dicas; o clique direito continua valendo pelo cartão -->
+    <BlurEffect x:Key="VeilBlur" Radius="16" RenderingBias="Performance"/>
+    <Style x:Key="Veil" TargetType="FrameworkElement"><Style.Triggers><DataTrigger Binding="{Binding Veiled}" Value="True">
+      <Setter Property="Effect" Value="{StaticResource VeilBlur}"/><Setter Property="IsHitTestVisible" Value="False"/>
+    </DataTrigger></Style.Triggers></Style>
     <Style x:Key="RailFocus"><Setter Property="Control.Template"><Setter.Value><ControlTemplate>
       <Rectangle RadiusX="8" RadiusY="8" Stroke="{DynamicResource Logo}" StrokeThickness="2"/>
     </ControlTemplate></Setter.Value></Setter></Style>
@@ -270,7 +275,7 @@
           <ListBox.ItemContainerStyle>
             <Style TargetType="ListBoxItem">
               <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
-              <Setter Property="AutomationProperties.Name" Value="{Binding Title}"/>
+              <Setter Property="AutomationProperties.Name" Value="{Binding SpokenTitle}"/>
               <EventSetter Event="MouseDoubleClick" Handler="PlayFromCard"/>
               <Setter Property="Template"><Setter.Value>
                 <ControlTemplate TargetType="ListBoxItem">
@@ -302,11 +307,11 @@
                   <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="76"/><ColumnDefinition Width="1.05*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/>
                   </Grid.ColumnDefinitions>
-                  <TextBlock HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,18,0" FontFamily="{StaticResource Display}" FontSize="28" FontWeight="SemiBold">
+                  <Grid Style="{StaticResource Veil}"><TextBlock HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,18,0" FontFamily="{StaticResource Display}" FontSize="28" FontWeight="SemiBold">
                     <TextBlock.Style><Style TargetType="TextBlock"><Style.Triggers><DataTrigger Binding="{Binding HasError}" Value="True"><Setter Property="Foreground" Value="{DynamicResource Bad}"/></DataTrigger></Style.Triggers></Style></TextBlock.Style>
                     <Run Text="{Binding BigPercent,Mode=OneWay}"/><InlineUIContainer BaselineAlignment="Baseline"><TextBlock Text="%" FontSize="14" Foreground="{DynamicResource Muted}" Margin="1,0,0,0" Visibility="{Binding PercentVisibility}"/></InlineUIContainer>
-                  </TextBlock>
-                  <StackPanel Grid.Column="1" Margin="0,0,24,0" VerticalAlignment="Center">
+                  </TextBlock></Grid>
+                  <StackPanel Grid.Column="1" Margin="0,0,24,0" VerticalAlignment="Center" Style="{StaticResource Veil}">
                     <DockPanel HorizontalAlignment="Left">
                       <Border Style="{StaticResource Chip}" Visibility="{Binding MissingVisibility}" Background="{DynamicResource BadSoft}" ToolTip="{DynamicResource Ui.FileGone}">
                         <TextBlock Text="{DynamicResource Ui.Deleted}" Foreground="{DynamicResource Bad}" FontSize="11.5" FontWeight="SemiBold"/>
@@ -326,7 +331,7 @@
                       <TextBlock Text="{Binding Origin}" ToolTip="{Binding Origin}" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource Muted}" FontSize="13"/>
                     </DockPanel>
                   </StackPanel>
-                  <StackPanel Grid.Column="2" Margin="0,2,20,0" VerticalAlignment="Center">
+                  <StackPanel Grid.Column="2" Margin="0,2,20,0" VerticalAlignment="Center" Style="{StaticResource Veil}">
                     <local:DialBar Percent="{Binding Percent}" Active="{Binding Moving}" Height="18" Style="{StaticResource RowDial}"/>
                     <Grid Margin="0,6,0,0" TextElement.FontSize="13" TextElement.Foreground="{DynamicResource Muted}">
                       <TextBlock Text="{Binding Amount}" ToolTip="{Binding ProgressText}" TextTrimming="CharacterEllipsis" HorizontalAlignment="Left"/>
@@ -352,6 +357,7 @@
                     <local:SwitchButton Style="{StaticResource Switch}" IsChecked="{Binding Sharing,Mode=OneWay}" Content="{Binding ShareText}" Click="ToggleShare" ToolTip="{Binding ShareTip}"
                                         Visibility="{Binding ShareVisibility}" AutomationProperties.Name="{Binding ShareText}" Margin="6,0,8,0"/>
                   </StackPanel>
+                  <DockPanel Style="{StaticResource Veil}">
                   <TextBlock DockPanel.Dock="Right" Text="{Binding Remaining}" Style="{StaticResource Cell}" FontWeight="SemiBold"/>
                   <TextBlock DockPanel.Dock="Left" Text="{Binding Moment}" ToolTip="{Binding DateTip}" Foreground="{DynamicResource Muted}" FontSize="12.5" VerticalAlignment="Center" Margin="0,4,12,4"/>
                   <TextBlock Text="{Binding Location}" ToolTip="{Binding Location}" FontSize="12.5" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,4,12,4">
@@ -362,8 +368,9 @@
                       </Style.Triggers>
                     </Style></TextBlock.Style>
                   </TextBlock>
+                  </DockPanel>
                 </DockPanel>
-                <Border Visibility="{Binding NoticeVisibility}" Background="{DynamicResource WarnSoft}" CornerRadius="7" Padding="11,6" Margin="92,0,16,12" HorizontalAlignment="Left">
+                <Border Style="{StaticResource Veil}" Visibility="{Binding NoticeVisibility}" Background="{DynamicResource WarnSoft}" CornerRadius="7" Padding="11,6" Margin="92,0,16,12" HorizontalAlignment="Left">
                   <TextBlock Text="{Binding NoticeText}" Foreground="{DynamicResource Warn}" FontSize="12.5" TextWrapping="Wrap"/>
                 </Border>
                 <Border Background="{DynamicResource Canvas}" CornerRadius="9" Padding="16,10,4,12" Margin="16,0,16,16">
@@ -388,6 +395,7 @@
                       <TextBlock DockPanel.Dock="Right" Width="138" Text="{DynamicResource Ui.PeerClient}" Style="{StaticResource Cell}"/>
                       <TextBlock Text="{DynamicResource Ui.Connection}" Style="{StaticResource Cell}"/>
                     </DockPanel>
+                    <Grid Style="{StaticResource Veil}">
                     <ListBox ItemsSource="{Binding Peers}" Visibility="{Binding PeersVisibility}" MaxHeight="264" Focusable="False" PreviewMouseWheel="PassWheel"
                              ScrollViewer.HorizontalScrollBarVisibility="Disabled" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling" VirtualizingPanel.ScrollUnit="Pixel">
                       <ListBox.ItemContainerStyle><Style TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}"><Setter Property="Padding" Value="0"/><Setter Property="Focusable" Value="False"/></Style></ListBox.ItemContainerStyle>
@@ -408,8 +416,9 @@
                         </DockPanel>
                       </DataTemplate></ListBox.ItemTemplate>
                     </ListBox>
+                    </Grid>
                   </DockPanel>
-                  <StackPanel Visibility="{Binding HttpVisibility}">
+                  <StackPanel Visibility="{Binding HttpVisibility}" Style="{StaticResource Veil}">
                     <DockPanel TextElement.Foreground="{DynamicResource Muted}" TextElement.FontWeight="SemiBold">
                       <TextBlock DockPanel.Dock="Right" Width="108" Text="{DynamicResource Ui.Traffic}" Style="{StaticResource Cell}" ToolTip="Bytes recebidos nesta execução, incluindo novas tentativas"/>
                       <TextBlock DockPanel.Dock="Right" Width="112" Text="{DynamicResource Ui.Average}" Style="{StaticResource Cell}"/>
