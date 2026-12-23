@@ -55,6 +55,17 @@ if (args is ["--url", var link, ..])
     Console.WriteLine("Navegadores: extensão removida, desativada, contato e pedido: OK.");
 }
 StreamChecks.Offline();
+Check(YouTube.RequiresSignIn("ERROR: [youtube] abc: Sign in to confirm you’re not a bot.") &&
+    YouTube.RequiresSignIn("ERROR: [youtube] abc: Sign in to confirm your age") &&
+    !YouTube.RequiresSignIn("ERROR: [youtube] HTTP Error 403: Forbidden") &&
+    !YouTube.RequiresSignIn("[generic] Sign in to confirm"), "distinguir pedido de login do YouTube");
+using (var pipe = new MemoryStream())
+{
+    await BrowserWire.WriteAsync(pipe, new BrowserReply(false, "Acesso", NeedsSignIn: true), CancellationToken.None);
+    pipe.Position = 0;
+    Check(await BrowserWire.ReadAsync<BrowserReply>(pipe, CancellationToken.None) is { Ok: false, NeedsSignIn: true },
+        "pedido de login preservado na ponte");
+}
 await StreamChecks.LocalAsync();
 
 using (var sample = System.Text.Json.JsonDocument.Parse("""

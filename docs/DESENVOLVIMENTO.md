@@ -32,6 +32,8 @@ Em Downloads, o aplicativo cria **RBDM Downloads**. PDFs vão para **PDFs**, áu
 
 ## Detecção de vídeos na aba
 
+O botão comum vem de `player-ui.js`. Após detectar uma fonte, o worker injeta `player.js` no frame correspondente. O menu só pode escolher IDs observados naquela aba e naquele frame. As integrações específicas continuam independentes. No YouTube, a ponte sinaliza `needsSignIn` quando a consulta pública exige confirmação. A extensão só oferece MP4 direto se os dados do player corresponderem ao vídeo atual e trouxerem áudio e URL completa. O menu off-line do YouTube é separado da fila do RBDM.
+
 Em **Vídeos desta aba**, **Ativar detecção** solicita acesso opcional aos sites HTTP e HTTPS, incluindo a página, o player incorporado e o servidor da mídia. Recarregue a página e reproduza o vídeo. A opção é independente da captura de downloads do navegador. YouTube e Cinema Livre mantêm seus controles próprios.
 
 Em `extensions/shared/background.js`, `webRequest.onResponseStarted` observa respostas GET 200/206. O detector usa o tipo MIME, o caminho e o nome do arquivo. Filtra fragmentos comuns e mantém até 24 fontes distintas por aba em `storage.session`. Navegar, fechar a aba ou revogar o acesso remove a lista. O painel omite a consulta da URL na tela. **Baixar** envia à ponte o endereço completo, o nome e, para arquivos diretos, o tamanho total quando conhecido. O RBDM usa a fila e o histórico habituais, sem receber cookies ou cabeçalhos do navegador.

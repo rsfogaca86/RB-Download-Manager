@@ -88,6 +88,15 @@ const server = http.createServer((req, res) => {
         });
         await page.evaluate(() => fetch("/movie.webm"));
         await rows.nth(3).waitFor();
+        const player = page.frames()[1].locator("#rbdm-video");
+        await player.locator("#trigger").click();
+        assert.equal(await player.locator("#trigger svg").count(), 1);
+        await player.getByText("Baixar HLS · Principal").waitFor();
+        assert.equal(await player.locator("#choices button").count(), 3);
+        assert.ok(!(await player.locator("#choices").innerText()).includes("WEBM"));
+        await player.getByText("Baixar MP4").click();
+        await player.getByText("enviado 3").waitFor();
+        assert.deepEqual(await worker.evaluate(() => sent[2]), await worker.evaluate(() => sent[1]));
         const other = await browser.newPage();
         await other.goto(origin + "/other");
         await popup.reload();

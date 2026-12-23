@@ -9,7 +9,7 @@ namespace Rbdm.Core;
 public sealed record BrowserCommand(string Command, string? Url = null, string? FileName = null, long? Size = null, VideoSelection? Video = null,
     string? Client = null, string? ClientVersion = null);
 public sealed record BrowserReply(bool Ok, string Message, VideoSelection[]? Formats = null, string? Title = null,
-    AudioTrack[]? Tracks = null, bool? Pending = null, string? Order = null);
+    AudioTrack[]? Tracks = null, bool? Pending = null, string? Order = null, bool? NeedsSignIn = null);
 
 public static class BrowserWire
 {

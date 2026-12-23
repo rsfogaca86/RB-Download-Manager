@@ -44,9 +44,6 @@
             font:14px/1.4 "Segoe UI",sans-serif; color:#13243d; color-scheme:light; }
           button { font:inherit; cursor:pointer; border:0; }
           button:focus-visible {outline:3px solid #609bfa;outline-offset:2px}
-          #trigger { display:flex;align-items:center;justify-content:center; width:39px;height:39px;
-            border-radius:11px;background:#103930;color:#adf3d9;box-shadow:0 3px 12px #0005; margin-left:auto; }
-          #trigger:hover,#trigger[aria-expanded=true] {background:#006b54}
           section { margin-top:8px; width:min(310px,80vw); background:white; border-radius:12px;
             box-shadow:0 8px 30px #06192e40; overflow:hidden }
           header {background:#13243d;color:white; padding:12px 15px;font-weight:600;display:flex;justify-content:space-between}
@@ -58,15 +55,11 @@
           #choices span {font-size:12px;color:#50617a;font-weight:400}
           p {margin:9px 10px;color:#50617a}
         </style>
-        <button id="trigger" type="button" title="Baixar com RBDM" aria-label="Baixar com RBDM" aria-expanded="false" aria-controls="panel">
-          <svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M12 3v13m-6-6 6 6 6-6M4 21h16"/>
-          </svg>
-        </button>
         <section id="panel" hidden aria-label="Resoluções do filme">
           <header>Baixar com RBDM<button type="button" aria-label="Fechar"><svg width="16" height="16" viewBox="0 0 16 16" stroke="currentColor" stroke-width="1.6"><path d="M3 3l10 10M13 3L3 13"/></svg></button></header>
           <div id="choices" aria-live="polite"></div>
         </section>`;
+        globalThis.rbdmButton(root);
         const trigger = root.querySelector("#trigger");
         const panel = root.querySelector("#panel");
         const choices = root.querySelector("#choices");

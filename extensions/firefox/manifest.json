@@ -11,15 +11,15 @@
       "data_collection_permissions": { "required": ["none"] }
     }
   },
-  "permissions": ["alarms", "contextMenus", "downloads", "nativeMessaging", "storage", "webRequest"],
+  "permissions": ["alarms", "contextMenus", "downloads", "nativeMessaging", "storage", "webRequest", "scripting"],
   "optional_host_permissions": ["http://*/*", "https://*/*"],
   "content_scripts": [{
     "matches": ["https://www.youtube.com/*", "https://m.youtube.com/*"],
-    "js": ["youtube.js"],
+    "js": ["player-ui.js", "youtube.js"],
     "run_at": "document_idle"
   }, {
     "matches": ["https://cinemalivre.com.br/filmes/*"],
-    "js": ["cinemalivre.js"],
+    "js": ["player-ui.js", "cinemalivre.js"],
     "run_at": "document_start"
   }],
   "background": { "scripts": ["background.js"] },

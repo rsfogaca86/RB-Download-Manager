@@ -11,9 +11,6 @@
         font:14px/1.4 "Segoe UI",sans-serif; color:#13243d; color-scheme:light; }
       button { font:inherit; cursor:pointer; border:0; }
       button:focus-visible {outline:3px solid #609bfa;outline-offset:2px}
-      #trigger { display:flex;align-items:center;justify-content:center; width:39px;height:39px;
-        border-radius:11px;background:#103930;color:#adf3d9;box-shadow:0 3px 12px #0005; margin-left:auto; }
-      #trigger:hover,#trigger[aria-expanded=true] {background:#006b54}
       section { margin-top:8px; width:min(310px,80vw); background:white; border-radius:12px;
         box-shadow:0 8px 30px #06192e40; overflow:hidden }
       header {background:#13243d;color:white; padding:12px 15px;font-weight:600;display:flex;justify-content:space-between}
@@ -33,16 +30,12 @@
       #playlist:hover {background:#bdeedd}
       #playlist[hidden] {display:none}
     </style>
-    <button id="trigger" type="button" title="Baixar com RBDM" aria-label="Baixar com RBDM" aria-expanded="false" aria-controls="panel">
-      <svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M12 3v13m-6-6 6 6 6-6M4 21h16"/>
-      </svg>
-    </button>
     <section id="panel" hidden aria-label="Resoluções do vídeo">
       <header>Baixar com RBDM<button type="button" aria-label="Fechar"><svg width="16" height="16" viewBox="0 0 16 16" stroke="currentColor" stroke-width="1.6"><path d="M3 3l10 10M13 3L3 13"/></svg></button></header>
       <button id="playlist" type="button" hidden>Baixar a playlist inteira</button>
       <div id="choices" aria-live="polite"></div>
     </section>`;
+    globalThis.rbdmButton(root);
     const trigger = root.querySelector("#trigger");
     const panel = root.querySelector("#panel");
     const choices = root.querySelector("#choices");
@@ -79,6 +72,64 @@
         p.textContent = text;
         choices.replaceChildren(p);
     }
+    // Somente arquivos completos já publicados pelo player para o vídeo atual.
+    // Não remontar URLs, decifrar assinaturas ou misturar faixas adaptativas.
+    function availableFiles(id) {
+        if (document.querySelector("#movie_player video")?.mediaKeys) return [];
+        for (const script of document.querySelectorAll("script:not([src])")) {
+            const data = script.textContent.trim().match(/^(?:var\s+)?ytInitialPlayerResponse\s*=\s*(\{.*\});?$/s);
+            if (!data) continue;
+            let info;
+            try { info = JSON.parse(data[1]); } catch { continue; }
+            if (info.videoDetails?.videoId !== id || info.videoDetails.isLive ||
+                info.playabilityStatus?.status !== "OK" || info.streamingData?.drmFamilies?.length) continue;
+            const files = info.streamingData?.formats;
+            if (!Array.isArray(files)) continue;
+            return files.filter(f => f?.url && !f.cipher && !f.signatureCipher && !f.drmFamilies?.length &&
+                !f.drmTrackType && f.audioQuality && Number.isInteger(f.height) && f.height > 0 &&
+                /^video\/mp4\b/.test(f.mimeType) && /^https:\/\/[\w.-]+\.googlevideo\.com\/videoplayback\?/.test(f.url));
+        }
+        return [];
+    }
+    function accessOptions(id, version, explanation) {
+        message(explanation);
+        function action(text, run) {
+            const button = document.createElement("button");
+            button.type = "button";
+            button.textContent = text;
+            button.addEventListener("click", event => {
+                if (event.isTrusted && version === generation && id === videoId()) run();
+            });
+            choices.append(button);
+        }
+        for (const file of availableFiles(id)) {
+            action(file.height + "p · MP4 do player", async () => {
+                message("Verificando arquivo…");
+                try {
+                    const reply = await api.runtime.sendMessage({ command: "youtubeFile", id, url: file.url,
+                        title: document.title.replace(/ - YouTube$/, ""), height: file.height });
+                    if (version === generation) {
+                        if (reply?.ok) message(reply.message);
+                        else accessOptions(id, version, reply?.message || "O link expirou.");
+                    }
+                } catch { if (version === generation) message("Teste a conexão com o RBDM."); }
+            });
+        }
+        action("Consultar resoluções novamente", open);
+        const menu = document.querySelector("ytd-watch-metadata #actions button[aria-label='Mais ações'], " +
+            "ytd-watch-metadata #actions button[aria-label='More actions'], " +
+            "ytd-watch-metadata #actions button[aria-label='Más acciones']");
+        if (!menu) return;
+        const tip = document.createElement("p");
+        tip.textContent = "Com Premium, use Download no YouTube para ver off-line. Essa opção fica no YouTube.";
+        choices.append(tip);
+        action("Abrir Mais ações do YouTube", () => {
+            if (!menu.isConnected) return;
+            close();
+            menu.scrollIntoView({ block: "center" });
+            menu.click();
+        });
+    }
     async function open() {
         const id = videoId(), version = ++generation;
         current = id;
@@ -97,6 +148,7 @@
                 result = await api.runtime.sendMessage({ command: "formats", id });
             }
             if (version !== generation || id !== videoId()) return;
+            if (result?.needsSignIn) return accessOptions(id, version, result.message);
             if (!result?.ok || !result.formats?.length) return message(result?.message || "Nenhuma resolução disponível.");
             choices.replaceChildren();
             const tracks = result.tracks || [];

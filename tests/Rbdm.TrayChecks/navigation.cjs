@@ -47,5 +47,33 @@ const path = require("path");
       await icon.waitFor({state:enabled ? "detached" : "visible", timeout:1000});
     }
     console.log("Tela cheia nativa e do player ocultam o RBDM e restauram apenas a seta.");
+    await worker.evaluate(() => {
+      chrome.runtime.sendNativeMessage = async (_, command) => {
+        requests.push([command.command, command.url]);
+        return command.command === "formats"
+          ? {ok:false,needsSignIn:true,message:"Confirme o acesso."}
+          : {ok:true,message:"Confirme no RBDM."};
+      };
+    });
+    await p.evaluate(() => {
+      const script = document.createElement("script");
+      script.type = "text/plain";
+      const file = {height:360, mimeType:"video/mp4", audioQuality:"AUDIO_QUALITY_MEDIUM",
+        url:"https://example.googlevideo.com/videoplayback?test=1"};
+      script.textContent = "var ytInitialPlayerResponse = " + JSON.stringify({
+        videoDetails:{videoId:"DDDDDDDDDDD"},playabilityStatus:{status:"OK"},
+        streamingData:{formats:[file,{...file,signatureCipher:"ignored"},{...file,url:"https://invalid.example/file"}]}
+      }) + ";";
+      document.body.append(script);
+    });
+    await icon.click();
+    const choices = p.locator("#rbdm-video #choices");
+    await choices.getByText("Consultar resoluções novamente").waitFor({timeout:2500});
+    if (await choices.getByText(/MP4 do player/).count() !== 1) throw Error("Fonte inválida ou ausente");
+    await choices.getByText(/MP4 do player/).click();
+    await choices.getByText("Confirme no RBDM.").waitFor({timeout:2500});
+    const [cmd, link] = await worker.evaluate(() => requests.at(-1));
+    if (cmd !== "add" || link !== "https://example.googlevideo.com/videoplayback?test=1") throw Error("URL divergente");
+    console.log("YouTube: pedido de login, nova consulta e MP4 direto sem assinatura cifrada OK.");
   } finally { await browser.close(); }
 })().catch(e=>{console.error(e.message);process.exitCode=1});

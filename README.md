@@ -19,7 +19,9 @@ Gerenciador de downloads para Windows 10 e 11. Acelera downloads dividindo o arq
 
 ## Vídeos desta aba
 
-No painel da extensão, clique em **Ativar detecção** e permita o acesso aos sites. Recarregue a página, reproduza o vídeo e abra o painel novamente. Em **Vídeos desta aba**, escolha **Baixar** e confirme o destino no RBDM. Se houver vários links HLS, prefira o índice principal, geralmente chamado `master.m3u8`.
+No painel da extensão, clique em **Ativar detecção** e permita o acesso aos sites. Recarregue a página e reproduza o vídeo. Clique na seta verde do RBDM sobre o player ou escolha **Baixar** em **Vídeos desta aba**. Confirme o destino no RBDM. Se houver vários links HLS, prefira o índice principal, geralmente chamado `master.m3u8`.
+
+O YouTube pode pedir confirmação de acesso ao consultar os formatos públicos. Nesse caso, a seta permite tentar de novo e oferece MP4 quando o player fornece um arquivo completo e direto. O download off-line do YouTube Premium fica no próprio YouTube.
 
 Use vídeos que você tem autorização para baixar. O RBDM precisa de um arquivo ou manifesto HTTP(S) acessível sem a sessão do navegador. DRM, transmissões ao vivo e players que só expõem fragmentos podem impedir o download.
 

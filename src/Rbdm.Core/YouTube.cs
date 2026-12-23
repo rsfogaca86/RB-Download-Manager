@@ -43,6 +43,14 @@ public sealed record PlaylistInfo(string Id, string Title, PlaylistEntry[] Entri
 
 public static class YouTube
 {
+    public sealed class SignInRequiredException() : IOException(
+        "O YouTube pediu confirmação de acesso. O RBDM consulta os formatos sem o login do navegador.");
+
+    public static bool RequiresSignIn(string error) =>
+        error.Contains("[youtube]", StringComparison.OrdinalIgnoreCase) &&
+        (error.Contains("sign in to confirm", StringComparison.OrdinalIgnoreCase) ||
+         error.Contains("login required", StringComparison.OrdinalIgnoreCase));
+
     public static string Canonical(string value)
     {
         var uri = new Uri(DownloadRequest.ValidateUrl(value));
@@ -149,6 +157,8 @@ public static class YouTube
             while (await process.StandardOutput.ReadLineAsync(token) is { } text) line(text);
             await process.WaitForExitAsync(token);
             var detail = await errors;
+            if (process.ExitCode != 0 && explain == null && RequiresSignIn(detail))
+                throw new SignInRequiredException();
             if (process.ExitCode != 0)
                 throw new IOException(detail.Contains("format is not available", StringComparison.OrdinalIgnoreCase)
                     ? "A resolução expirou. Consulte os formatos novamente."
@@ -171,7 +181,8 @@ public static class YouTube
     public static async Task<BrowserReply> FormatsAsync(string url, CancellationToken token)
     {
         string json = "";
-        await RunAsync(url, ["--dump-single-json", "--skip-download"], line => json = line, token);
+        try { await RunAsync(url, ["--dump-single-json", "--skip-download"], line => json = line, token); }
+        catch (SignInRequiredException ex) { return new(false, ex.Message, NeedsSignIn: true); }
         using var data = JsonDocument.Parse(json);
         return ReadFormats(data.RootElement);
     }
@@ -359,7 +370,7 @@ public static class YouTube
                     await AccelerateAsync();
                     if (!File.Exists(path) || new FileInfo(path).Length == 0) throw new IOException("Vídeo incompleto.");
                 }
-                catch (Exception ex) when (!token.IsCancellationRequested &&
+                catch (Exception ex) when (!token.IsCancellationRequested && ex is not SignInRequiredException &&
                     ex is IOException or OperationCanceledException or System.ComponentModel.Win32Exception)
                 {
                     parallel = false;

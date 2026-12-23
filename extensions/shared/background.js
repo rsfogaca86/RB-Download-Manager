@@ -57,19 +57,26 @@ function detectVideo({ url, method, statusCode, responseHeaders = [] }) {
 // Uma alteração por vez em cada aba: o player pode pedir várias faixas no mesmo instante.
 // storage.session sobrevive à suspensão do worker, sem gravar os links no disco.
 const pendingMedia = new Map();
-function updateMedia(tabId, video) {
+function updateMedia(tabId, video, frameId = 0) {
     const key = "media:" + tabId;
     const task = (pendingMedia.get(tabId) ?? Promise.resolve()).then(async () => {
-        if (!video) return api.storage.session.remove(key);
+        if (!video && !frameId) return api.storage.session.remove(key);
         if (!await api.permissions.contains({ origins: mediaSites })) return;
         const list = (await api.storage.session.get(key))[key] ?? [];
-        if (list.some(item => item.url === video.url)) return;
-        list.push(video);
+        if (!video) {
+            if (list.some(item => item.frameId === frameId))
+                await api.storage.session.set({ [key]: list.filter(item => item.frameId !== frameId) });
+            return;
+        }
+        if (list.some(item => item.url === video.url && item.frameId === frameId)) return;
+        const first = !list.some(item => item.frameId === frameId);
+        list.push({ ...video, frameId, id: crypto.randomUUID() });
         if (list.length > 24) {
             const direct = list.findIndex(item => item.format !== "hls" && item.format !== "dash");
             list.splice(Math.max(0, direct), 1);
         }
         await api.storage.session.set({ [key]: list });
+        if (first) await showPlayer(tabId, frameId);
     }).catch(() => console.warn("RBDM: não foi possível atualizar os vídeos da aba.")).finally(() => {
         if (pendingMedia.get(tabId) === task) pendingMedia.delete(tabId);
     });
@@ -78,8 +85,9 @@ function updateMedia(tabId, video) {
 
 api.webRequest.onResponseStarted.addListener(details => {
     if (details.tabId < 0) return;
+    if (details.type === "sub_frame" && details.frameId > 0) updateMedia(details.tabId, null, details.frameId);
     const video = detectVideo(details);
-    if (video) updateMedia(details.tabId, video);
+    if (video) updateMedia(details.tabId, video, details.frameId);
 }, { urls: mediaSites, types: ["media", "xmlhttprequest", "object", "other", "sub_frame", "main_frame"] },
 ["responseHeaders"]);
 api.tabs.onUpdated.addListener((tabId, change) => {
@@ -91,7 +99,43 @@ api.permissions.onRemoved.addListener(async permissions => {
     await Promise.all([...pendingMedia.values()]);
     const keys = Object.keys(await api.storage.session.get(null)).filter(key => key.startsWith("media:"));
     await api.storage.session.remove(keys);
+    await Promise.allSettled(keys.map(key => api.tabs.sendMessage(Number(key.slice(6)), { command: "stopPlayer" })));
 });
+
+function ownPlayer(url) {
+    return /^https?:\/\/(?:(?:www\.|m\.)?youtube\.com\/|cinemalivre\.com\.br\/filmes\/)/i.test(url);
+}
+
+async function showPlayer(tabId, frameId) {
+    try {
+        const tab = await api.tabs.get(tabId);
+        if (ownPlayer(tab.url)) return;
+        await api.scripting.executeScript({
+            target: { tabId, frameIds: [frameId] }, files: ["player-ui.js", "player.js"]
+        });
+    } catch { /* Leitor interno ou frame já encerrado. A lista do painel continua disponível. */ }
+}
+
+// Um frame só pode selecionar uma resposta já observada nele. O endereço fica no worker.
+async function playerRequest(message, sender) {
+    const tab = sender.tab;
+    if (ownPlayer(tab.url) || ownPlayer(sender.url) || !await api.permissions.contains({ origins: mediaSites }))
+        return { ok: false, message: "Ative a detecção no painel do RBDM." };
+    await pendingMedia.get(tab.id);
+    const key = "media:" + tab.id;
+    const list = ((await api.storage.session.get(key))[key] || []).filter(item => item.frameId === sender.frameId);
+    if (message.command === "playerSources") {
+        const current = list.find(item => item.url === message.src);
+        return { ok: true, items: (current ? [current] : list).map(({ id, format, size, url }) =>
+            ({ id, format, size, master: /\/master\.m3u8$/i.test(new URL(url).pathname) })) };
+    }
+    const item = list.find(entry => entry.id && entry.id === message.id);
+    if (!item) return { ok: false, message: "A página mudou. Abra a lista novamente." };
+    const ext = ["hls", "dash"].includes(item.format) ? "mp4" : item.format;
+    const title = (/^https?:\/\//i.test(tab.title) ? "" : tab.title || "").replace(/[\\/]/g, "-").slice(0, 125).trim() || "Vídeo";
+    const fileName = title.toLowerCase().endsWith("." + ext) ? title : title + "." + ext;
+    return send({ command: "add", url: item.url, fileName, size: item.size || undefined });
+}
 
 async function send(command) {
     if (command.command === "add" && !directLink(command.url)) {
@@ -170,8 +214,12 @@ api.contextMenus.onClicked.addListener(async (info, tab) => {
 });
 
 api.runtime.onMessage.addListener((message, sender, respond) => {
+    if (sender.tab && ["playerSources", "playerCapture"].includes(message?.command)) {
+        playerRequest(message, sender).then(respond, () => respond({ ok: false, message: "Recarregue a página." }));
+        return true;
+    }
     if (sender.tab && sender.frameId === 0 &&
-        ["formats", "video"].includes(message?.command)) {
+        ["formats", "video", "youtubeFile"].includes(message?.command)) {
         const page = new URL(sender.url);
         if (!["https://www.youtube.com", "https://m.youtube.com"].includes(page.origin)) return false;
         // YouTube replaces the visible URL without replacing the sender document.
@@ -180,6 +228,19 @@ api.runtime.onMessage.addListener((message, sender, respond) => {
         if (typeof id !== "string" || !/^[A-Za-z0-9_-]{11}$/.test(id)) {
             respond({ ok: false, message: "Abra a página de um vídeo do YouTube." });
             return false;
+        }
+        if (message.command === "youtubeFile") {
+            const { url, title, height } = message;
+            const file = directLink(url) && typeof url === "string" && url.length <= 8192 && new URL(url);
+            if (!file || file.protocol !== "https:" || file.port || !file.hostname.endsWith(".googlevideo.com") ||
+                file.pathname !== "/videoplayback" || file.searchParams.has("range") || file.searchParams.has("sq") ||
+                typeof title !== "string" || !Number.isInteger(height) || height < 1 || height > 16384) {
+                respond({ ok: false, message: "O player não forneceu um arquivo completo." });
+                return false;
+            }
+            const name = title.replace(/[\\/]/g, "-").slice(0, 125).trim() || "Vídeo";
+            send({ command: "add", url, fileName: `${name} - ${height}p.mp4` }).then(respond);
+            return true;
         }
         send({ command: message.command, url: "https://www.youtube.com/watch?v=" + id,
             fileName: message.title, video: message.video }).then(respond);
