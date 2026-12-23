@@ -1,4 +1,4 @@
-// Página aberta pelo RBDM em Navegadores. Confere a versão, recarrega a extensão ou a remove, a pedido do
+// Página aberta pelo RBDM em Navegadores. Confere a versão, recarrega a extensão, a remove ou leva à liberação de janelas anônimas, a pedido do
 // aplicativo. Não depende do service worker: funciona mesmo com uma versão anterior ainda na memória.
 (async () => {
     const api = globalThis.browser ?? chrome;
@@ -25,6 +25,13 @@
             try { await native("checkin"); } catch { /* sem ponte */ }
             show("O navegador não deixou remover a extensão. Remova-a na página de extensões.");
         }
+        return;
+    }
+    if (reply.order === "private") {
+        // Só a pessoa pode ligar a opção. O RBDM não consegue abrir esta página do navegador; a extensão consegue.
+        const own = await api.tabs.getCurrent();
+        await api.tabs.create({ url: "chrome://extensions/?id=" + api.runtime.id });
+        if (own) await api.tabs.remove(own.id);
         return;
     }
     const self = await api.management.getSelf();

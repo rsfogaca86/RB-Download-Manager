@@ -55,6 +55,8 @@ ${[480, 1080, 240, 720].map(s => `<source src="${host}${s}.mp4?expires=${expires
     const [add, ...rest] = await sent();
     check(!rest.length && add.url === film + "480.mp4?expires=4102444800&signature=x%3D", "URL assinada intacta");
     check(add.fileName === "Filme: A-B (1946) - 480p.mp4", "nome do arquivo");
+    // A extensão abre a página de liberação de janelas anônimas à frente; tela cheia exige a aba ativa.
+    await p.bringToFront();
     await p.evaluate(() => document.querySelector(".plyr-container").requestFullscreen());
     await p.locator("#rbdm-video #trigger").waitFor({ state: "hidden" });
     await p.evaluate(() => document.exitFullscreen());

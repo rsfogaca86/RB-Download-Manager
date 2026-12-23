@@ -1,7 +1,7 @@
 name: Release
 
 # Publica uma versão ao enviar uma tag vX.Y.Z (use scripts/nova-versao.ps1).
-# A release da versão traz só o instalador e o ZIP portátil (o atualizador confere o SHA-256 pelo
+# A release da versão traz só o instalador (o atualizador confere o SHA-256 pelo
 # digest que o GitHub calcula). A extensão assinada do Firefox e o firefox-updates.json ficam na
 # release fixa "extensao-firefox", que o Firefox consulta para se atualizar sozinho.
 on:
@@ -112,9 +112,9 @@ jobs:
               Where-Object { $_ -like 'RBDM-Firefox-*.xpi*' -and $_ -ne $xpiName } |
               ForEach-Object { gh release delete-asset $env:CANAL_FIREFOX $_ --repo $repo --yes }
           }
-          $assets = @("dist/Entrega/RBDM-Setup-$version.exe", "dist/Entrega/RBDM-$version-win-x86-x64-autonomo.zip")
+          $assets = @("dist/Entrega/RBDM-Setup-$version.exe")
           if ($legado) {
-            $assets += "dist/Entrega/RBDM-Setup-$version.exe.sha256", "dist/Entrega/RBDM-$version-win-x86-x64-autonomo.zip.sha256"
+            $assets += "dist/Entrega/RBDM-Setup-$version.exe.sha256"
             if (Test-Path "$canal/firefox-updates.json") { $assets += "$canal/firefox-updates.json" }
           }
           foreach ($asset in $assets) { if (-not (Test-Path $asset)) { throw "Arquivo da release ausente: $asset" } }
@@ -122,8 +122,7 @@ jobs:
           @(
             "## Baixar"
             ""
-            "- **RBDM-Setup-$version.exe**: instalador para Windows 10 e 11 (recomendado)."
-            "- **RBDM-$version-win-x86-x64-autonomo.zip**: versão portátil, sem instalação."
+            "- **RBDM-Setup-$version.exe**: instalador para Windows 10 e 11."
             ""
             "As extensões dos navegadores vêm dentro do RBDM e se atualizam junto com ele. Quem já usa o RBDM recebe o aviso no aplicativo e atualiza com um clique."
             "Os arquivos Source code são gerados pelo GitHub automaticamente e não são necessários para usar o RBDM."

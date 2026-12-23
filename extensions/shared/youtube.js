@@ -1,6 +1,6 @@
 (() => {
     const api = globalThis.browser ?? chrome;
-    // Em janelas privativas só roda se o usuário permitir no navegador (no Chromium o manifesto proíbe).
+    // Em janelas privativas só roda se o usuário permitir no navegador (Permitir na navegação anônima).
     if (window !== window.top) return;
     // Uma cópia por página: a extensão pode se atualizar com a página aberta ou abrindo.
     try { globalThis.rbdmStop?.(); } catch { /* Cópia de uma versão já encerrada. */ }
@@ -31,7 +31,7 @@
       select {display:block; margin-top:5px; width:100%; padding:8px; color:#13243d; background:white;
         border:1px solid #9cacbf; border-radius:6px; font: 600 14px "Segoe UI",sans-serif; }
       select:focus-visible {outline:2px solid #006b54}
-      #choices button {background:white;display:flex;width:100%;align-items:center;justify-content:space-between;
+      #choices button {background:white;display:flex;width:100%;text-align:left;align-items:center;justify-content:space-between;
         border-radius:7px; padding:10px; color:#006b54; font-weight:600;font-variant-numeric:tabular-nums;}
       #choices button:hover { background:#d9f7ed }
       #choices span {font-size:12px;color:#50617a;font-weight:400}
@@ -110,11 +110,16 @@
         }
         return [];
     }
-    function note(text, { connect = false, alert = false } = {}) {
+    const connected = state => state === "on" || state === "borrowed";
+    // O botão do rodapé depende da conta: conectar, usar a da janela normal ou parar de usá-la.
+    const offers = { off: "Conectar conta do YouTube", available: "Usar a conta da janela normal", borrowed: "Parar de usar a conta" };
+    let offered = "off";
+    function note(text, { offer = null, alert = false } = {}) {
         extra.hidden = !text;
         extra.dataset.alert = String(alert);
         extra.querySelector("p").textContent = text || "";
-        connectButton.hidden = !connect;
+        connectButton.hidden = !offers[offer];
+        if (offers[offer]) connectButton.textContent = offers[offered = offer];
     }
     // Abre o painel da extensão, o único lugar em que o navegador aceita o pedido. Ao voltar, continua de onde parou.
     function connect(wanted = null) {
@@ -122,7 +127,15 @@
         close();
         void api.runtime.sendMessage({ command: "youtubeAccount" }).catch(() => {});
     }
-    connectButton.addEventListener("click", event => { if (event.isTrusted) connect(); });
+    // Só em janela anônima: a pessoa escolhe usar a conta que já conectou na janela normal, sem entrar nesta.
+    async function normalAccount(use, wanted = null) {
+        const version = generation;
+        await api.runtime.sendMessage({ command: "normalAccount", use }).catch(() => null);
+        if (version === generation) void open(wanted);
+    }
+    connectButton.addEventListener("click", event => {
+        if (event.isTrusted) offered === "off" ? connect() : void normalAccount(offered === "available");
+    });
     api.runtime.onMessage.addListener(message => {
         if (stopped || message?.command !== "youtubeConnected") return;
         const wanted = resume?.id === videoId() ? resume.wanted : null;
@@ -141,7 +154,7 @@
             });
             choices.append(button);
         }
-        if (state === "off") action("Conectar conta do YouTube", () => connect(wanted));
+        action(["off", "available", "signedOut"].includes(state) ? "Tentar de novo sem conta" : "Tentar de novo", () => open(wanted));
         for (const file of availableFiles(id)) {
             action(file.height + "p · MP4 do player", async () => {
                 message("Verificando arquivo…");
@@ -155,12 +168,15 @@
                 } catch { if (version === generation) message("Teste a conexão com o RBDM."); }
             });
         }
-        action(wanted ? "Voltar às resoluções" : "Consultar resoluções novamente", () => open());
+        // A conta só é necessária para Premium: numa recusa ela vem por último, como opção.
+        if (state === "off") action("Opcional: conectar conta do YouTube", () => connect(wanted));
+        if (state === "available") action("Opcional: " + (wanted ? "baixar " + wanted.caption + " com" : "usar") + " a conta da janela normal", () => normalAccount(true, wanted));
+        if (wanted) action("Voltar às resoluções", () => open());
     }
     function signInHelp(state) {
-        return state === "on" ? "O YouTube recusou o download com a sua conta. Recarregue a página, confira o login e tente de novo." :
-            state === "signedOut" ? "O YouTube pediu confirmação para liberar o download. Entre na sua conta neste navegador e tente de novo." :
-            "O YouTube pediu confirmação para liberar o download. Conecte a sua conta do YouTube para continuar.";
+        return connected(state) ? "O YouTube recusou o download com a sua conta. Recarregue a página, confira o login e tente de novo." :
+            "O YouTube está recusando downloads sem conta nesta rede, em qualquer resolução. " +
+            (state === "signedOut" ? "Tente mais tarde." : "Tente mais tarde ou, se quiser, use a opção com conta.");
     }
     const short = video => Math.min(video.width, video.height);
     const caption = video => short(video) + "p" + (video.premium ? " Premium" : "");
@@ -226,9 +242,10 @@
         state = known?.accountState ?? state;
         if (known?.ok) show(known);
         if (wanted && list) void choose(wanted);
-        else if (list) note(state === "on" ? "Conta conectada. Procurando formatos Premium…" :
-            state === "signedOut" ? "Entre no YouTube neste navegador para ver também os formatos Premium." :
-            "Opcional: conecte sua conta para ver também os formatos Premium.", { connect: state === "off" });
+        else if (list) note(connected(state) ? "Conta conectada. Procurando formatos Premium…" :
+            state === "available" ? "Opcional: use a conta da janela normal para ver também os formatos Premium." :
+            state === "signedOut" ? "Opcional: entre no YouTube nesta janela para ver também os formatos Premium." :
+            "Opcional: conecte sua conta para ver também os formatos Premium.", { offer: state });
         const result = await query;
         if (!alive()) return;
         state = result?.accountState ?? state;
@@ -236,14 +253,14 @@
         if (result?.ok && result.formats?.length) {
             show(result);
             if (wanted) return void choose(wanted);
-            if (state === "on") note(!result.account ? "O YouTube não aceitou a sua conta agora. Recarregue a página para tentar de novo." :
+            if (connected(state)) note(!result.account ? "O YouTube não aceitou a sua conta agora. Recarregue a página para tentar de novo." :
                 result.formats.some(f => f.premium) ? "Conta conectada. Formatos Premium incluídos." :
-                "Conta conectada. Este vídeo não tem formatos Premium para ela.");
+                "Conta conectada. Este vídeo não tem formatos Premium para ela.", { offer: state });
         } else if (!list) {
             if (result?.needsSignIn) accessOptions(id, version, signInHelp(state), state);
             else message(result?.message || "Nenhuma resolução disponível.");
         } else note(result?.needsSignIn ? signInHelp(state) : result?.message || "O RBDM não conseguiu consultar este vídeo.",
-            { connect: Boolean(result?.needsSignIn) && state === "off", alert: true });
+            { offer: result?.needsSignIn && state !== "borrowed" ? state : null, alert: true });
 
         function show(next) {
             const codes = languagesOf(next);

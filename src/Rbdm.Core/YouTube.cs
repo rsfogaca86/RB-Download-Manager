@@ -47,7 +47,7 @@ public static class YouTube
     public static YouTubeSession? Session { get; set; }
 
     public sealed class SignInRequiredException() : IOException(
-        "O YouTube pediu confirmação de acesso. Ative sua conta do YouTube no painel da extensão do RBDM e tente de novo pelo navegador.");
+        "O YouTube está recusando downloads sem conta nesta rede, em qualquer resolução. Tente mais tarde.");
 
     public static bool RequiresSignIn(string error) =>
         error.Contains("[youtube]", StringComparison.OrdinalIgnoreCase) &&

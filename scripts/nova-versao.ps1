@@ -3,7 +3,7 @@
     Publica uma nova versão do RBDM no GitHub.
 .DESCRIPTION
     Atualiza a versão em Directory.Build.props e nas extensões, compila, roda os testes, cria o commit
-    e a tag vX.Y.Z e envia ao GitHub. O workflow Release gera o ZIP universal e o .sha256 e publica a
+    e a tag vX.Y.Z e envia ao GitHub. O workflow Release gera o instalador e publica a
     release. Os aplicativos instalados detectam a nova versão e oferecem "Atualizar agora".
 .EXAMPLE
     .\scripts\nova-versao.ps1 -Versao 0.5.1 -Notas "Correção na retomada de downloads."

@@ -31,6 +31,8 @@ if (args is ["--url", var link, ..])
     Check(Entry("""{"path":"C:\\x","location":4,"disable_reasons":[]}""") is { Folder: "C:\\x", Disabled: false }, "extensão ativa");
     Check(Entry("""{"path":"C:\\x","disable_reasons":[16777216]}""") is { DeveloperModeOff: true } &&
           Entry("""{"path":"C:\\x","disable_reasons":1}""") is { Disabled: true, DeveloperModeOff: false }, "extensão desativada");
+    Check(Entry("""{"path":"C:\\x","incognito":true}""") is { Private: true } && Entry("""{"path":"C:\\x"}""") is { Private: false },
+        "liberação em janelas anônimas");
     var saved = DateTimeOffset.Now;
     ExtensionContact Seen(int seconds, bool left) => new("abc", "0.5.18", saved.AddSeconds(seconds), left);
     Check(BrowserLink.IsPresent(false, saved, Seen(1, false)) && !BrowserLink.IsPresent(true, saved, Seen(1, true)) &&
@@ -45,6 +47,8 @@ if (args is ["--url", var link, ..])
         Check(BrowserLink.Contact("chrome") is { Version: "0.5.18", Left: false } && BrowserLink.Contact("edge") is null, "contato gravado");
         BrowserLink.RequestRemoval("chrome");
         Check(BrowserLink.Pending("chrome") == "remove" && BrowserLink.Pending("edge") is null, "pedido só para o navegador certo");
+        BrowserLink.RequestPrivate("edge");
+        Check(BrowserLink.Pending("edge") == "private" && BrowserLink.Pending("chrome") == "remove", "pedido de liberação");
         BrowserLink.ClearRequest("chrome");
         Check(BrowserLink.Pending("chrome") is null, "pedido recolhido");
         var refused = false;
@@ -192,6 +196,13 @@ Check(DownloadQueue.InSchedule(22,22,6) && DownloadQueue.InSchedule(2,22,6) &&
         """);
     var setupRelease = AppUpdates.Parse(withSetup.RootElement);
     Check(setupRelease?.Setup?.Name == "RBDM-Setup-0.5.1.exe", "instalador da release");
+    // Release sem o ZIP portátil: vale para a cópia instalada; a portátil só abre a página da versão.
+    using var onlySetup = System.Text.Json.JsonDocument.Parse($$"""
+        {"tag_name":"v0.5.1","assets":[{"name":"RBDM-Setup-0.5.1.exe","digest":"sha256:{{new string('a', 64)}}",
+          "browser_download_url":"https://github.com/o/r/releases/download/v0.5.1/RBDM-Setup-0.5.1.exe"}]}
+        """);
+    var setupOnly = AppUpdates.Parse(onlySetup.RootElement);
+    Check(setupOnly is { Package: null, Setup.Checksum: not null }, "release só com o instalador");
     Check(AppUpdates.ReadChecksum("ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789  x.zip") ==
         "ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789", "leitura do checksum");
 
@@ -253,6 +264,8 @@ Check(DownloadQueue.InSchedule(22,22,6) && DownloadQueue.InSchedule(2,22,6) &&
     }
     File.WriteAllText(Path.Combine(package, "unins000.exe"), "");
     Check(AppUpdates.IsInstalled(package), "detecção da instalação");
+    Check(AppUpdates.CanApply(setupOnly!, package) && !AppUpdates.CanApply(setupOnly!, work) && !AppUpdates.CanApply(setupOnly!, null) &&
+        AppUpdates.CanApply(parsed, work), "atualização automática sem o ZIP");
     Directory.Delete(work, true);
     Console.WriteLine("Atualizador: versões, release, instalador, SHA-256 e extração: OK.");
 }

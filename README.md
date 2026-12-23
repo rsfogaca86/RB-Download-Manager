@@ -7,6 +7,7 @@ Gerenciador de downloads para Windows 10 e 11. Acelera downloads dividindo o arq
 - Até 32 conexões em paralelo por arquivo, com pausa, retomada e aviso do motivo quando o servidor aceita menos
 - Fila com vários downloads simultâneos, limite de velocidade e horário agendado
 - Captura automática de downloads no Chrome, Edge, Firefox e Opera
+- Funciona também em janelas anônimas e privativas, depois que você libera a extensão nelas
 - Alt + clique num link para baixar pelo navegador, sem o RBDM
 - Detecção opcional de vídeos diretos, HLS e DASH na aba, inclusive em players incorporados
 - Download de vídeos do YouTube com escolha de resolução e idioma do áudio, e formatos Premium para assinantes
@@ -24,7 +25,7 @@ No painel da extensão, clique em **Ativar detecção** e permita o acesso aos s
 
 ## Conta do YouTube
 
-As resoluções e os idiomas aparecem sem conta. Conectar a conta é opcional: na lista, clique em **Conectar conta do YouTube** e aceite a permissão para ver também os formatos Premium da sua assinatura. Se o YouTube pedir confirmação para liberar um download, a mesma conexão resolve. Os cookies do YouTube vão só para o RBDM no mesmo computador e não ficam na fila nem no histórico. Para retirar o acesso, clique em **Desconectar conta** no painel da extensão.
+As resoluções e os idiomas aparecem sem conta. Conectar a conta é opcional: na lista, clique em **Conectar conta do YouTube** e aceite a permissão para ver também os formatos Premium da sua assinatura. A conta só é necessária para Premium. Às vezes o próprio YouTube recusa downloads sem conta; nesse caso, tente mais tarde ou, se quiser, use a conta. Os cookies do YouTube vão só para o RBDM no mesmo computador e não ficam na fila nem no histórico. Para retirar o acesso, clique em **Desconectar conta** no painel da extensão.
 
 Use vídeos que você tem autorização para baixar. O RBDM precisa de um arquivo ou manifesto HTTP(S) acessível sem a sessão do navegador. DRM, transmissões ao vivo e players que só expõem fragmentos podem impedir o download.
 
@@ -32,8 +33,7 @@ Use vídeos que você tem autorização para baixar. O RBDM precisa de um arquiv
 
 Acesse [Releases](https://github.com/rsfogaca86/RB-Download-Manager/releases/latest) e baixe:
 
-- **RBDM-Setup-X.Y.Z.exe**: instalador (recomendado)
-- **RBDM-X.Y.Z-win-x86-x64-autonomo.zip**: versão portátil
+- **RBDM-Setup-X.Y.Z.exe**: instalador para Windows 10 e 11
 
 Quando sair uma versão nova, o RBDM avisa e basta clicar em **Atualizar agora**.
 

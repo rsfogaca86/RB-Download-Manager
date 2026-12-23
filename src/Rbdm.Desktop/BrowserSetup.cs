@@ -15,6 +15,11 @@ internal sealed record BrowserTarget(string Name, string Executable, string Exte
     public string Client => Name switch
         { "Microsoft Edge" => "edge", "Brave" => "brave", "Opera" => "opera", "Mozilla Firefox" => "firefox", _ => "chrome" };
 
+    /// <summary>Como o navegador chama as janelas anônimas e a opção que libera a extensão nelas.</summary>
+    public string PrivateWindows => Client switch { "edge" => "Janelas InPrivate", "chrome" => "Janelas anônimas", _ => "Janelas privativas" };
+    public string PrivateOption => Client switch
+        { "edge" => "Permitir no modo InPrivate", "chrome" => "Permitir na navegação anônima", _ => "a permissão para janelas privativas" };
+
     /// <summary>Argumentos fixos ao abrir o navegador (usado nos testes, com perfil temporário).</summary>
     public string[] Launch { get; init; } = [];
 }
@@ -24,8 +29,12 @@ internal enum ExtensionState
     Missing, Temporary, PrivateBlocked, DeveloperModeOff, Disabled, OtherFolder, Outdated, Unconfirmed, Ready
 }
 
-/// <summary>Situação da extensão num navegador. Profiles: pastas de perfil em que ela está ("" quando não se sabe).</summary>
-internal sealed record ExtensionStatus(ExtensionState State, string? Version = null, string[]? Profiles = null, bool Store = false)
+/// <summary>
+/// Situação da extensão num navegador. Profiles: pastas de perfil em que ela está ("" quando não se sabe).
+/// Private: liberada em janelas anônimas em todos eles (null quando não se sabe).
+/// </summary>
+internal sealed record ExtensionStatus(ExtensionState State, string? Version = null, string[]? Profiles = null, bool Store = false,
+    bool? Private = null)
 {
     public bool Installed => State is not (ExtensionState.Missing or ExtensionState.Temporary);
     /// <summary>A página de controle responde: dá para atualizar e remover sem o usuário mexer no navegador.</summary>
@@ -212,7 +221,8 @@ internal static class BrowserSetup
             var versions = FirefoxVersions(target, geckoId);
             var wantedXpi = SignedVersion();
             if (versions.FirstOrDefault(v => Older(v, wantedXpi)) is { } oldXpi) return new(ExtensionState.Outdated, oldXpi);
-            return new(FirefoxPrivateBlocked(target, geckoId) ? ExtensionState.PrivateBlocked : ExtensionState.Ready, versions.FirstOrDefault());
+            return new(FirefoxPrivateBlocked(target, geckoId) ? ExtensionState.PrivateBlocked : ExtensionState.Ready, versions.FirstOrDefault(),
+                Private: FirefoxPrivateAllowed(target, geckoId));
         }
 
         var storeId = target.Client switch { "edge" => EdgeStoreId, "chrome" => ChromeStoreId, _ => null };
@@ -246,7 +256,8 @@ internal static class BrowserSetup
         if (own.Any(o => o.Entry.DeveloperModeOff)) return new(ExtensionState.DeveloperModeOff, null, profiles);
         if (own.All(o => o.Entry.Disabled)) return new(ExtensionState.Disabled, null, profiles);
         if (contact is null || contact.Left || fromStore) return new(ExtensionState.Unconfirmed, null, profiles);
-        return new(contact.Version != PackageVersionOrZero("chromium") ? ExtensionState.Outdated : ExtensionState.Ready, contact.Version, profiles);
+        return new(contact.Version != PackageVersionOrZero("chromium") ? ExtensionState.Outdated : ExtensionState.Ready, contact.Version, profiles,
+            Private: own.Any(o => o.Entry.Private == false) ? false : own.All(o => o.Entry.Private == true) ? true : null);
     }
 
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string,
@@ -419,19 +430,26 @@ internal static class BrowserSetup
         {
             if (ReadShared(Path.Combine(profile, "prefs.js"))?.Contains("\"browser.privatebrowsing.autostart\", true", StringComparison.Ordinal) != true)
                 continue;
-            var granted = ReadShared(Path.Combine(profile, "extension-preferences.json"));
-            if (granted is null) return true;
-            try
-            {
-                using var json = JsonDocument.Parse(granted);
-                if (!json.RootElement.TryGetProperty(geckoId, out var entry) ||
-                    !entry.TryGetProperty("permissions", out var permissions) ||
-                    !permissions.EnumerateArray().Any(p => p.GetString() == "internal:privateBrowsingAllowed"))
-                    return true;
-            }
-            catch (JsonException) { return true; }
+            if (!PrivateGranted(profile, geckoId)) return true;
         }
         return false;
+    }
+
+    /// <summary>A extensão está liberada em janelas privativas em todos os perfis do Firefox que a têm.</summary>
+    private static bool FirefoxPrivateAllowed(BrowserTarget target, string geckoId) => target.ProfileRoots.SelectMany(Profiles)
+        .Where(profile => ReadShared(Path.Combine(profile, "extensions.json"))?.Contains('"' + geckoId + '"', StringComparison.Ordinal) == true)
+        .All(profile => PrivateGranted(profile, geckoId));
+
+    private static bool PrivateGranted(string profile, string geckoId)
+    {
+        if (ReadShared(Path.Combine(profile, "extension-preferences.json")) is not { } granted) return false;
+        try
+        {
+            using var json = JsonDocument.Parse(granted);
+            return json.RootElement.TryGetProperty(geckoId, out var entry) && entry.TryGetProperty("permissions", out var permissions) &&
+                permissions.EnumerateArray().Any(p => p.GetString() == "internal:privateBrowsingAllowed");
+        }
+        catch (JsonException) { return false; }
     }
 
     /// <summary>Abre o gerenciador de complementos do Firefox (o endereço também vai para a área de transferência).</summary>
@@ -544,6 +562,7 @@ internal static class BrowserSetup
                         ? H(Ui.T("No cartão RB Download Manager, clique em Remover: é uma cópia antiga, que não recebe atualizações."))
                         : H(Ui.T("Ligue o Modo do desenvolvedor e deixe ligado: sem ele o navegador desativa a extensão.")),
                     Ui.T("Clique em Carregar sem compactação, cole o caminho abaixo no campo Pasta, pressione Enter e depois Selecionar pasta:") + Copy(PathToPaste(target)),
+                    H(Ui.T("Opcional: para usar o RBDM em janelas anônimas, clique em Detalhes no cartão RB Download Manager e ligue a permissão para modo anônimo.")),
                     H(Ui.T("Pronto. O RBDM percebe a instalação sozinho e a extensão passa a se atualizar junto com o aplicativo."))
                 }
             };

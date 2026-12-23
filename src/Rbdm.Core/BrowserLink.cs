@@ -6,12 +6,12 @@ namespace Rbdm.Core;
 /// <summary>Último contato da extensão com a ponte: a prova de que ela está ativa e a versão que está rodando.</summary>
 public sealed record ExtensionContact(string Id, string Version, DateTimeOffset At, bool Left = false);
 
-/// <summary>Registro da extensão num perfil do Chromium.</summary>
-public sealed record ExtensionEntry(string? Folder, bool Disabled, bool DeveloperModeOff);
+/// <summary>Registro da extensão num perfil do Chromium. Private: liberada em janelas anônimas (null quando não se sabe).</summary>
+public sealed record ExtensionEntry(string? Folder, bool Disabled, bool DeveloperModeOff, bool? Private = null);
 
 /// <summary>
 /// Conversa entre o aplicativo e a extensão, por arquivos da conta: a ponte grava quem se apresentou, e o
-/// aplicativo deixa um pedido (remover) que a página de controle da extensão recolhe.
+/// aplicativo deixa um pedido (remover ou abrir a liberação de janelas anônimas) que a página de controle da extensão recolhe.
 /// </summary>
 public static class BrowserLink
 {
@@ -41,6 +41,9 @@ public static class BrowserLink
     private sealed record Order(string Action, DateTimeOffset At);
 
     public static void RequestRemoval(string client) => Write(PathOf("pedido", client), new Order("remove", DateTimeOffset.Now));
+
+    /// <summary>Pede à extensão que abra a página do navegador com a opção de janelas anônimas.</summary>
+    public static void RequestPrivate(string client) => Write(PathOf("pedido", client), new Order("private", DateTimeOffset.Now));
 
     public static void ClearRequest(string client)
     {
@@ -73,7 +76,7 @@ public static class BrowserLink
                 ? value.EnumerateArray().Where(v => v.ValueKind == JsonValueKind.Number).Select(v => v.GetInt64()).ToArray()
                 : value.ValueKind == JsonValueKind.Number && value.GetInt64() != 0 ? [value.GetInt64()] : [];
         var off = reasons.Any(r => (r & developerMode) != 0);
-        return new(folder, reasons.Length > 0, off);
+        return new(folder, reasons.Length > 0, off, entry.TryGetProperty("incognito", out var allowed) && allowed.ValueKind == JsonValueKind.True);
     }
 
     /// <summary>

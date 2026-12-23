@@ -119,7 +119,7 @@ public partial class Dashboard : Window
         if (closing) return;
         UpdateBanner.Visibility = Visibility.Visible;
         UpdateTitle.Text = $"{Ui.T("Nova versão disponível")} · v{release.Version.ToString(3)}";
-        var automatic = Updater.PackageRoot != null;
+        var automatic = AppUpdates.CanApply(release, Updater.PackageRoot);
         UpdateStatus.Text = Ui.T(!automatic ? "Abra a página da versão para baixar." :
             updater?.IsReady(release) == true ? "Já baixada e conferida. Instala e reabre o RBDM em segundos." :
             "Baixa, instala e reabre o RBDM.");
@@ -132,7 +132,7 @@ public partial class Dashboard : Window
     private async void ApplyUpdate(object sender, RoutedEventArgs e)
     {
         if (updater?.Available is not { } release || closing) return;
-        if (Updater.PackageRoot is null)
+        if (!AppUpdates.CanApply(release, Updater.PackageRoot))
         {
             Process.Start(new ProcessStartInfo(release.PageUrl) { UseShellExecute = true });
             return;

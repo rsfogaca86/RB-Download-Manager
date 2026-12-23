@@ -119,6 +119,45 @@ internal static class Program
         }
         help.Close();
         Console.WriteLine("Ajuda com mini manual traduzido: OK.");
+        // Navegadores com um perfil falso do Chrome. O link Liberar não é clicado: abriria um navegador de verdade.
+        var fakeProfile = Directory.CreateDirectory(Path.Combine(root, "perfil", "Default")).FullName;
+        void Allow(bool allowed) => File.WriteAllText(Path.Combine(fakeProfile, "Secure Preferences"), JsonSerializer.Serialize(new
+        {
+            extensions = new { settings = new Dictionary<string, object> { [BrowserSetup.ChromiumId()] =
+                new { path = BrowserSetup.FolderFor("chromium"), location = 4, incognito = allowed } } }
+        }));
+        Allow(false);
+        BrowserLink.Record("chrome", BrowserSetup.ChromiumId(), BrowserSetup.PackageVersion("chromium"));
+        var browsers = new IntegrationDialog([new("Google Chrome", "nenhum.exe", "chrome://extensions/", "chromium", [Path.Combine(root, "perfil")])]);
+        browsers.Show();
+        string Lines() => string.Join("|", Texts((System.Windows.DependencyObject)browsers.FindName("Browsers")));
+        IEnumerable<string> Texts(System.Windows.DependencyObject item) => item is System.Windows.Controls.TextBlock text
+            ? [string.Concat(text.Inlines.Select(Words))]
+            : Enumerable.Range(0, System.Windows.Media.VisualTreeHelper.GetChildrenCount(item))
+                .SelectMany(index => Texts(System.Windows.Media.VisualTreeHelper.GetChild(item, index)));
+        static string Words(System.Windows.Documents.Inline part) => part switch
+        {
+            System.Windows.Documents.Run run => run.Text,
+            System.Windows.Documents.Span span => string.Concat(span.Inlines.Select(Words)),
+            _ => ""
+        };
+        if (!Lines().Contains("Incognito windows: blocked by the browser. Allow")) throw new Exception("Liberação: " + Lines());
+        if (Environment.GetEnvironmentVariable("RBDM_RENDER_BROWSERS") is { } browsersPng)
+        {
+            await Task.Delay(300);
+            var content = (System.Windows.FrameworkElement)browsers.Content;
+            var image = new System.Windows.Media.Imaging.RenderTargetBitmap((int)content.ActualWidth, (int)content.ActualHeight,
+                96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+            image.Render(content);
+            var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+            encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(image));
+            using var picture = File.Create(browsersPng);
+            encoder.Save(picture);
+        }
+        Allow(true);
+        await UntilAsync(() => Lines().Contains("Incognito windows: allowed.") && !Lines().Contains("blocked"));
+        browsers.Close();
+        Console.WriteLine("Navegadores mostra e acompanha a liberação em janelas anônimas: OK.");
         window.Close();
         if (args.Length > 0)
         {

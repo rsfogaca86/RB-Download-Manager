@@ -32,9 +32,12 @@ async function loadAccount(message) {
 // Aberto pela seta do YouTube: depois de conectar, volta ao vídeo e continua de onde parou.
 async function backToVideo() {
     const tab = await api.tabs.getCurrent();
-    if (!tab?.openerTabId) return false;
-    try { await api.tabs.sendMessage(tab.openerTabId, { command: "youtubeConnected" }); } catch { return false; }
-    await api.tabs.update(tab.openerTabId, { active: true });
+    const origin = tab?.openerTabId || Number(new URLSearchParams(location.search).get("aba"));
+    if (!tab || !origin) return false;
+    try { await api.tabs.sendMessage(origin, { command: "youtubeConnected" }); } catch { return false; }
+    const { windowId } = await api.tabs.update(origin, { active: true });
+    // Vindo de uma janela anônima, o vídeo está em outra janela.
+    if (windowId !== tab.windowId) await api.windows.update(windowId, { focused: true });
     await api.tabs.remove(tab.id);
     return true;
 }
@@ -165,6 +168,21 @@ form.addEventListener("submit", event => {
     event.preventDefault();
     void show({ command: "add", url: url.value.trim() }, form.querySelector("button"));
 });
+// Só a pessoa pode liberar janelas anônimas, na página do próprio navegador. O painel leva até lá.
+async function loadPrivate() {
+    if (await api.extension.isAllowedIncognitoAccess()) return;
+    const brands = (navigator.userAgentData?.brands ?? []).map(b => b.brand).join();
+    const open = document.querySelector("#allowPrivate");
+    document.querySelector("#privateTitle").textContent = gecko ? "Janelas privativas" : /Edge/.test(brands) ? "Janelas InPrivate" : "Janelas anônimas";
+    document.querySelector("#privateHint").textContent = gecko
+        ? "Para usar o RBDM nelas, abra about:addons, clique em RB Download Manager e, em Executar em janelas privativas, escolha Permitir."
+        : "O navegador bloqueia extensões nelas. Clique em Liberar e, na página que abrir, ligue " +
+          (/Edge/.test(brands) ? "Permitir no modo InPrivate." : "Permitir na navegação anônima.");
+    open.hidden = gecko;
+    open.addEventListener("click", () => api.tabs.create({ url: "chrome://extensions/?id=" + api.runtime.id }));
+    document.querySelector("#private").hidden = false;
+}
 void init();
+void loadPrivate();
 void loadVideos();
 void loadAccount();

@@ -107,7 +107,7 @@ internal sealed class Updater : IDisposable
     /// <summary>Baixa e confere a versão nova em segundo plano (só no pacote com atualização automática).</summary>
     public void StartPrefetch(AppRelease release)
     {
-        if (PackageRoot is null || prefetchVersion == release.Version &&
+        if (!AppUpdates.CanApply(release, PackageRoot) || prefetchVersion == release.Version &&
             prefetch is { IsFaulted: false, IsCanceled: false }) return;
         prefetchCancel?.Cancel();
         prefetchCancel = new CancellationTokenSource();

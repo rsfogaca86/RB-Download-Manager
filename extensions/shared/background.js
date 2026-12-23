@@ -145,16 +145,24 @@ async function playerRequest(message, sender) {
 
 // Sessão do YouTube do próprio usuário. Só depois da autorização no painel, só cookies de youtube.com e só para a
 // ponte deste computador. Nada é guardado na extensão.
-async function youtubeAccount(tabId) {
+async function youtubeAccount(tab) {
     if (!await api.permissions.contains(accountAccess) || !api.cookies) return { state: "off" };
     const stores = await api.cookies.getAllCookieStores();
-    const storeId = stores.find(store => store.tabIds.includes(tabId))?.id;
-    const cookies = await api.cookies.getAll({
+    const read = storeId => api.cookies.getAll({
         url: "https://www.youtube.com/", ...(storeId && { storeId }), ...(gecko && { firstPartyDomain: null })
     });
-    if (!cookies.some(cookie => cookie.name === "LOGIN_INFO")) return { state: "signedOut" };
+    const signedIn = list => list.some(cookie => cookie.name === "LOGIN_INFO");
+    let cookies = await read(stores.find(store => store.tabIds.includes(tab.id))?.id), state = "on";
+    if (!signedIn(cookies)) {
+        if (!tab.incognito) return { state: "signedOut" };
+        // Janela anônima sem login: a conta da janela normal só é usada se a pessoa escolher, até fechar o navegador.
+        cookies = await read(gecko ? "firefox-default" : "0").catch(() => []);
+        if (!signedIn(cookies)) return { state: "signedOut" };
+        if (!(await api.storage.session.get("normalAccount")).normalAccount) return { state: "available" };
+        state = "borrowed";
+    }
     // Os cookies ST-… são estados curtos de navegação, sem relação com o login.
-    return { state: "on", session: cookies.filter(cookie => !cookie.name.startsWith("ST-")).map(
+    return { state, session: cookies.filter(cookie => !cookie.name.startsWith("ST-")).map(
         ({ name, value, domain, path, secure, expirationDate }) => ({ name, value, domain, path, secure, expires: expirationDate })) };
 }
 
@@ -200,19 +208,19 @@ function pageList({ title, files }) {
     return { ok: formats.length > 0, title, formats, tracks };
 }
 
-async function pageFormats(tabId, id) {
+async function pageFormats(tab, id) {
     let list = { ok: false }, state = "off";
     try {
-        const [{ result }] = await api.scripting.executeScript({ target: { tabId }, world: "MAIN", func: readPlayer, args: [id] });
+        const [{ result }] = await api.scripting.executeScript({ target: { tabId: tab.id }, world: "MAIN", func: readPlayer, args: [id] });
         if (result) list = pageList(result);
     } catch { /* Página sem acesso: a lista vem só da consulta do RBDM. */ }
-    try { state = (await youtubeAccount(tabId)).state; } catch { /* Segue sem conta. */ }
+    try { state = (await youtubeAccount(tab)).state; } catch { /* Segue sem conta. */ }
     return { ...list, accountState: state };
 }
 
-async function youtubeSend(command, tabId, useAccount = true) {
+async function youtubeSend(command, tab, useAccount = true) {
     let account = { state: "off" };
-    try { account = await youtubeAccount(tabId); } catch { /* Sem acesso aos cookies: segue sem conta. */ }
+    try { account = await youtubeAccount(tab); } catch { /* Sem acesso aos cookies: segue sem conta. */ }
     const reply = await send({ ...command, session: useAccount ? account.session : undefined });
     return { ...reply, accountState: account.state };
 }
@@ -269,6 +277,16 @@ async function refreshTabs() {
     }
 }
 
+// Sem a liberação da pessoa o Chromium nem carrega a extensão nas janelas anônimas, e lá não há como avisar.
+// Então o aviso vem aqui, uma vez por perfil. O Firefox já pergunta na instalação.
+async function offerPrivate() {
+    if (gecko || await api.extension.isAllowedIncognitoAccess()) return;
+    const { privateOffered } = await api.storage.local.get("privateOffered");
+    if (privateOffered) return;
+    await api.tabs.create({ url: api.runtime.getURL("liberar.html") });
+    await api.storage.local.set({ privateOffered: true });
+}
+
 // Apresenta a extensão ao RBDM (navegador e versão em uso) e recebe de volta a versão do aplicativo.
 async function followApp() {
     try {
@@ -308,6 +326,7 @@ void greetApp();
 api.runtime.onInstalled.addListener(() => {
     void followApp();
     void refreshTabs();
+    void offerPrivate().catch(() => {});
     api.contextMenus.create({
         id: "rbdm-download",
         title: "Baixar com RB Download Manager",
@@ -329,8 +348,15 @@ api.runtime.onMessage.addListener((message, sender, respond) => {
     }
     if (sender.tab && sender.frameId === 0 && message?.command === "youtubeAccount") {
         // O navegador só aceita o pedido de permissão numa página da própria extensão.
-        api.tabs.create({ url: api.runtime.getURL("popup.html"), openerTabId: sender.tab.id })
+        // De uma aba anônima, o Chromium abre a página da extensão na janela normal, e aí a aba de origem vai no endereço.
+        const url = api.runtime.getURL("popup.html");
+        api.tabs.create(sender.tab.incognito && !gecko ? { url: url + "?aba=" + sender.tab.id } : { url, openerTabId: sender.tab.id })
             .then(() => respond({ ok: true }), () => respond({ ok: false }));
+        return true;
+    }
+    if (sender.tab?.incognito && sender.frameId === 0 && message?.command === "normalAccount") {
+        if (!["https://www.youtube.com", "https://m.youtube.com"].includes(new URL(sender.url).origin)) return false;
+        api.storage.session.set({ normalAccount: message.use === true }).then(() => respond({ ok: true }), () => respond({ ok: false }));
         return true;
     }
     if (sender.tab && sender.frameId === 0 &&
@@ -345,7 +371,7 @@ api.runtime.onMessage.addListener((message, sender, respond) => {
             return false;
         }
         if (message.command === "pageFormats") {
-            pageFormats(sender.tab.id, id).then(respond);
+            pageFormats(sender.tab, id).then(respond);
             return true;
         }
         if (message.command === "youtubeFile") {
@@ -363,7 +389,7 @@ api.runtime.onMessage.addListener((message, sender, respond) => {
         }
         // O formato escolhido precisa da mesma consulta, com ou sem conta, que o listou.
         youtubeSend({ command: message.command, url: "https://www.youtube.com/watch?v=" + id,
-            fileName: message.title, video: message.video }, sender.tab.id,
+            fileName: message.title, video: message.video }, sender.tab,
             message.command === "formats" || message.account === true).then(respond);
         return true;
     }
@@ -376,7 +402,7 @@ api.runtime.onMessage.addListener((message, sender, respond) => {
             respond({ ok: false, message: "Abra um vídeo de uma playlist do YouTube." });
             return false;
         }
-        youtubeSend({ command: "playlist", url: "https://www.youtube.com/playlist?list=" + list }, sender.tab.id).then(respond);
+        youtubeSend({ command: "playlist", url: "https://www.youtube.com/playlist?list=" + list }, sender.tab).then(respond);
         return true;
     }
     if (sender.tab && sender.frameId === 0 && message?.command === "movie") {
@@ -392,7 +418,7 @@ api.runtime.onMessage.addListener((message, sender, respond) => {
         send({ command: "add", url, fileName: `${name} - ${height}p.mp4` }).then(respond);
         return true;
     }
-    if (sender.url !== api.runtime.getURL("popup.html")) return false;
+    if (sender.url?.split("?")[0] !== api.runtime.getURL("popup.html")) return false;
     if (!["add", "ping"].includes(message?.command)) return false;
     send({ command: message.command, url: message.url, fileName: message.fileName, size: message.size }).then(respond);
     return true;

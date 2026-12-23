@@ -7,6 +7,8 @@
   </PropertyGroup>
   <ItemGroup>
     <None Include="../../src/Rbdm.Desktop/Rbdm.ico" Link="Rbdm.ico" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../extensions/chromium/manifest.json" Link="extensions/chromium/manifest.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../extensions/firefox/manifest.json" Link="extensions/firefox/manifest.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="edge.cjs" CopyToOutputDirectory="PreserveNewest" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <ProjectReference Include="../../src/Rbdm.Desktop/Rbdm.Desktop.csproj" />

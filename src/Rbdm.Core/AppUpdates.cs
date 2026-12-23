@@ -11,8 +11,8 @@ namespace Rbdm.Core;
 /// </summary>
 public sealed record ReleaseAsset(string Name, string Url, string? ChecksumUrl, string? Checksum = null);
 
-/// <summary>Release publicada no GitHub: pacote universal (ZIP) e, quando houver, instalador.</summary>
-public sealed record AppRelease(Version Version, string Tag, ReleaseAsset Package, ReleaseAsset? Setup,
+/// <summary>Release publicada no GitHub: instalador e, só nas antigas, o pacote portátil (ZIP).</summary>
+public sealed record AppRelease(Version Version, string Tag, ReleaseAsset? Package, ReleaseAsset? Setup,
     string PageUrl, string Notes);
 
 /// <summary>Consulta, baixa e prepara atualizações publicadas em GitHub Releases.</summary>
@@ -23,6 +23,10 @@ public static class AppUpdates
 
     /// <summary>Desinstalador do Inno Setup na raiz: o RBDM foi instalado pelo instalador.</summary>
     public static bool IsInstalled(string packageRoot) => File.Exists(Path.Combine(packageRoot, "unins000.exe"));
+
+    /// <summary>A cópia instalada usa o instalador. A portátil precisa do ZIP, que as releases novas não trazem.</summary>
+    public static bool CanApply(AppRelease release, string? packageRoot) => packageRoot != null &&
+        (release.Package != null || release.Setup != null && IsInstalled(packageRoot));
 
     public static HttpClient CreateClient()
     {
@@ -45,7 +49,7 @@ public static class AppUpdates
         new Version(candidate.Major, candidate.Minor, Math.Max(candidate.Build, 0)) >
         new Version(current.Major, current.Minor, Math.Max(current.Build, 0));
 
-    /// <summary>Lê a resposta de /releases/latest. Ignora rascunhos, pré-lançamentos e releases sem pacote e checksum.</summary>
+    /// <summary>Lê a resposta de /releases/latest. Ignora rascunhos, pré-lançamentos e releases sem arquivo com checksum.</summary>
     public static AppRelease? Parse(JsonElement root)
     {
         if (root.TryGetProperty("draft", out var draft) && draft.ValueKind == JsonValueKind.True) return null;
@@ -70,9 +74,9 @@ public static class AppUpdates
         }
         var package = files.Keys.Where(k => k.EndsWith(PackageSuffix, StringComparison.OrdinalIgnoreCase))
             .Select(Find).FirstOrDefault(a => a != null);
-        if (package is null) return null;
         var setup = Find($"{SetupPrefix}{version.ToString(3)}.exe");
-        var page = root.TryGetProperty("html_url", out var h) && IsTrustedUrl(h.GetString()) ? h.GetString()! : package.Url;
+        if ((setup ?? package) is not { } main) return null;
+        var page = root.TryGetProperty("html_url", out var h) && IsTrustedUrl(h.GetString()) ? h.GetString()! : main.Url;
         var notes = root.TryGetProperty("body", out var b) ? b.GetString() ?? "" : "";
         return new AppRelease(version, tag!, package, setup, page, notes);
     }
@@ -146,9 +150,10 @@ public static class AppUpdates
     public static async Task<string> DownloadAsync(HttpClient client, AppRelease release, string workFolder,
         IProgress<double>? progress, CancellationToken cancel)
     {
+        var package = release.Package ?? throw new InvalidOperationException("Esta versão não tem pacote portátil.");
         var stage = NewStage(workFolder, release);
-        var archive = Path.Combine(stage, release.Package.Name);
-        await DownloadVerifiedAsync(client, release.Package, archive, progress, cancel).ConfigureAwait(false);
+        var archive = Path.Combine(stage, package.Name);
+        await DownloadVerifiedAsync(client, package, archive, progress, cancel).ConfigureAwait(false);
         var extracted = Path.Combine(stage, "pacote");
         ZipFile.ExtractToDirectory(archive, extracted);
         File.Delete(archive);

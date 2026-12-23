@@ -1,10 +1,12 @@
-// Uso: node navegadores.cjs chrome|edge|firefox [pasta para capturas de tela]
+// Uso: node navegadores.cjs chrome|edge|firefox [pasta para capturas de tela] [--anonima]
+// Com --anonima, o roteiro roda numa janela anônima de verdade, com a extensão liberada como a pessoa faria.
 // Perfil descartável, ponte simulada, página do YouTube simulada e cookies falsos. Chrome e Edge usam playwright-core;
 // o Firefox usa WebDriver BiDi direto. Cobre: lista imediata sem conta, conta opcional, Premium, captura, Alt + clique e,
 // no Chrome e no Edge, a troca de versão sozinha com o YouTube aberto (leva cerca de um minuto).
 const fs = require("fs"), http = require("http"), os = require("os"), path = require("path");
 const { spawn } = require("child_process");
-const name = process.argv[2], shots = process.argv[3];
+const hidden = process.argv.includes("--anonima");
+const [name, shots] = process.argv.slice(2).filter(a => a !== "--anonima");
 const root = path.resolve(__dirname, "../..");
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), "rbdm-" + name + "-"));
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -31,6 +33,7 @@ async function stub(host, command) {
     if (command.command === "formats") await new Promise(resolve => setTimeout(resolve, 1200));
     if (command.command === "add") {
         const last = new URL(command.url).pathname;
+        (globalThis.asked ??= []).push(last);
         return last === "/take.bin" && command.automatic && command.client ? { ok: true, message: "Confirme." } :
             last === "/alt.bin" ? { ok: false, bypass: true, message: "Baixando pelo navegador." } : { ok: false, message: "Recusado." };
     }
@@ -62,6 +65,9 @@ function build(family, account) {
     const changed = code.replaceAll("await api.runtime.sendNativeMessage(", "await stub(");
     check(changed !== code, "ponte não simulada");
     fs.writeFileSync(file, changed + "\n" + stub);
+    // A página de controle recebe do RBDM simulado o pedido de liberar janelas anônimas.
+    const control = path.join(target, "controle.js");
+    fs.writeFileSync(control, fs.readFileSync(control, "utf8").replace('await native("checkin")', '{ ok: true, order: "private", message: version }'));
     return target;
 }
 
@@ -110,9 +116,9 @@ async function withoutAccount(driver) {
     await immediate(driver);
     await until(driver, `/^Opcional: conecte sua conta/.test(${footer})`, "Convite opcional");
     if (shots) await driver.shot(path.join(shots, name + "-sem-conta.png"));
-    await until(driver, `/pediu confirmação/.test(${footer}) && ${labels}.includes("720p")`, "Aviso junto da lista");
+    await until(driver, `/recusando downloads sem conta/.test(${footer}) && ${labels}.includes("720p")`, "Aviso junto da lista");
     await press(driver, button("720p"));
-    await press(driver, button("Conectar conta do YouTube"));
+    await press(driver, button("conectar conta do YouTube"));
     await driver.popup();
     console.log(name, "resoluções e idiomas na hora, sem conta; conectar é opcional: OK");
 }
@@ -160,8 +166,13 @@ async function chromium(family) {
             await settings.close();
             const loaded = context.waitForEvent("serviceworker");
             await cdp.send("Extensions.loadUnpacked", { path: build("chromium", account) });
-            const worker = await loaded;
+            let worker = await loaded;
             await wait(600);
+            if (hidden) {
+                const { driver, find } = await anonymous(context, cdp, worker, account);
+                await steps(driver, find, saved, { context });
+                return;
+            }
             const tab = await context.newPage();
             await tab.route("https://www.youtube.com/**", r => r.fulfill({ contentType: "text/html", body: page }));
             const driver = {
@@ -176,7 +187,7 @@ async function chromium(family) {
                     if (shots) await opened.screenshot({ path: path.join(shots, name + "-painel.png") });
                     // A permissão real exige uma pessoa: daqui em diante é o que o painel faz depois do aceite.
                     await Promise.all([opened.waitForEvent("close"), opened.evaluate(() => { void backToVideo(); })]);
-                    await until(driver, `/pediu confirmação/.test(${panel}.querySelector("#choices").innerText)`, "Volta ao vídeo");
+                    await until(driver, `/recusando downloads sem conta/.test(${panel}.querySelector("#choices").innerText)`, "Volta ao vídeo");
                 }
             };
             const find = async file => (await worker.evaluate(() => chrome.downloads.search({}))).find(d => d.url.endsWith("/" + file));
@@ -184,6 +195,140 @@ async function chromium(family) {
         } finally { await context.close(); }
     }
     const site = `http://127.0.0.1:${server.address().port}/`;
+    // Libera a extensão pela página do navegador e conduz uma janela anônima. O Playwright não enxerga essa janela.
+    async function anonymous(context, cdp, worker, account) {
+        check(!await worker.evaluate(() => chrome.extension.isAllowedIncognitoAccess()), "Já estava liberada");
+        const id = new URL(worker.url()).host, normal = await context.newPage();
+        await normal.route("https://www.youtube.com/**", r => r.fulfill({ contentType: "text/html", body: page }));
+        await normal.goto(video);
+        await normal.locator("#rbdm-video").waitFor({ state: "attached" });
+        const calls = new Map(), events = [];
+        let next = 0;
+        cdp.on("Target.receivedMessageFromTarget", ({ message }) => {
+            const reply = JSON.parse(message);
+            if (reply.id) { calls.get(reply.id)?.(reply); calls.delete(reply.id); } else events.forEach(run => run(reply));
+        });
+        await worker.evaluate(() => chrome.windows.create({ incognito: true, url: "about:blank#anonima", width: 1000, height: 800 }));
+        await wait(800);
+        const target = (await cdp.send("Target.getTargets")).targetInfos.find(t => t.url === "about:blank#anonima");
+        check(target, "Janela anônima não abriu");
+        const { sessionId } = await cdp.send("Target.attachToTarget", { targetId: target.targetId, flatten: false });
+        const call = async (method, params = {}) => {
+            const reply = await new Promise(resolve => {
+                calls.set(++next, resolve);
+                void cdp.send("Target.sendMessageToTarget", { sessionId, message: JSON.stringify({ id: next, method, params }) });
+            });
+            if (reply.error) throw Error(method + ": " + reply.error.message);
+            return reply.result;
+        };
+        events.push(({ method, params }) => {
+            if (method === "Fetch.requestPaused") void call("Fetch.fulfillRequest", { requestId: params.requestId, responseCode: 200,
+                responseHeaders: [{ name: "content-type", value: "text/html; charset=utf-8" }], body: Buffer.from(page).toString("base64") });
+        });
+        await call("Fetch.enable", { patterns: [{ urlPattern: "https://www.youtube.com/*" }] });
+        await call("Page.enable");
+        const driver = {
+            goto: async url => { await call("Page.navigate", { url }); await until(driver, `location.href === ${JSON.stringify(url)} && document.readyState === "complete"`, "Página"); },
+            eval: async code => {
+                const reply = await call("Runtime.evaluate", { expression: code, awaitPromise: true, returnByValue: true });
+                if (reply.exceptionDetails) throw Error(reply.exceptionDetails.text);
+                return reply.result.value;
+            },
+            click: async (x, y) => { for (const type of ["mousePressed", "mouseReleased"])
+                await call("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 }); },
+            shot: async file => fs.writeFileSync(file.replace(".png", "-anonima.png"), Buffer.from((await call("Page.captureScreenshot")).data, "base64")),
+            cookies: async () => { for (const id of cookies) await call("Network.setCookie", { name: id, value: "falso", domain: ".youtube.com", path: "/", secure: true }); },
+            popup: async () => {
+                let opened;
+                for (let i = 0; i < 40 && !opened; i++, await wait(100)) opened = context.pages().find(p => p.url().includes("/popup.html?aba="));
+                check(opened, "Painel não abriu");
+                await opened.getByRole("button", { name: "Conectar conta do YouTube" }).waitFor({ timeout: 4000 });
+                check(await opened.locator("#private").isHidden(), "Painel ainda pede liberação");
+                await Promise.all([opened.waitForEvent("close"), opened.evaluate(() => { void backToVideo(); })]);
+                await until(driver, `/recusando downloads sem conta/.test(${panel}.querySelector("#choices").innerText)`, "Volta ao vídeo");
+            }
+        };
+        // Caso relatado pelo usuário: a janela anônima já está no vídeo quando a extensão é liberada.
+        await driver.goto(video);
+        await wait(700);
+        check(await driver.eval(`document.querySelectorAll("#rbdm-video").length`) === 0, "Seta sem liberação");
+        // Os dois caminhos até a opção: a página que a extensão abre sozinha e Navegadores > Liberar.
+        const opened = context.waitForEvent("page", { predicate: p => /:\/\/extensions\/\?id=/.test(p.url()) || p.waitForURL(/:\/\/extensions\/\?id=/, { timeout: 5000 }).then(() => true, () => false) });
+        if (account) {
+            const control = await context.newPage();
+            await control.goto(`chrome-extension://${id}/controle.html`).catch(() => {});
+        } else {
+            const guide = context.pages().find(p => p.url().endsWith("/liberar.html"));
+            check(guide, "A página de liberação não abriu sozinha");
+            if (shots) await guide.screenshot({ path: path.join(shots, name + "-liberar.png") });
+            await guide.getByRole("button", { name: "Abrir a opção" }).click();
+        }
+        const settings = await opened;
+        check(settings.url().endsWith("?id=" + id), "Página da opção: " + settings.url());
+        const reloaded = context.waitForEvent("serviceworker");
+        await settings.evaluate(id => chrome.developerPrivate.updateExtensionConfiguration({ extensionId: id, incognitoAccess: true }), id);
+        worker = await reloaded;
+        await wait(1500);
+        check(await worker.evaluate(() => chrome.extension.isAllowedIncognitoAccess()), "Não liberou");
+        // Liberar recarrega a extensão: a aba normal que já estava aberta continua com uma seta que funciona.
+        await normal.locator("#rbdm-video").locator("#trigger").click();
+        await normal.waitForFunction(() => document.querySelectorAll("#rbdm-video").length === 1 &&
+            document.querySelector("#rbdm-video").shadowRoot.querySelector("#choices").innerText.includes("720p"), null, { timeout: 5000 });
+        await normal.close();
+        await worker.evaluate(() => {
+            const cancel = chrome.downloads.cancel.bind(chrome.downloads);
+            globalThis.canceled = [];
+            chrome.downloads.cancel = id => { globalThis.canceled.push(id); return cancel(id); };
+        });
+        check(!context.pages().some(p => p.url().endsWith("/liberar.html")), "A página de liberação continuou aberta");
+        await until(driver, `document.querySelectorAll("#rbdm-video").length === 1`, "Seta na janela anônima já aberta");
+        return { driver, find: async file => (await worker.evaluate(async () => (await chrome.downloads.search({})).map(d => ({ ...d,
+            asked: (globalThis.asked ?? []).includes(new URL(d.url).pathname), byUs: globalThis.canceled.includes(d.id) }))))
+            .find(d => d.url.endsWith("/" + file)) };
+    }
+    if (hidden) {
+        await run(false, true, async (driver, find) => {
+            await withoutAccount(driver);
+            await driver.goto(site);
+            await press(driver, 'document.querySelector("#take")');
+            await wait(2500);
+            const taken = await find("take.bin");
+            check(taken?.incognito && taken.error === "USER_CANCELED" && taken.byUs, "Captura: " + JSON.stringify(taken));
+            console.log(name, "janela anônima: liberação guiada, conta opcional e captura com Salvar como ligado: OK");
+        });
+        await run(true, false, async (driver, find, saved, { context }) => {
+            // Janela anônima sem login e conta só na janela normal: nada é enviado antes da escolha.
+            await context.addCookies(cookies.map(name => ({ name, value: "falso", domain: ".youtube.com", path: "/", secure: true })));
+            await immediate(driver);
+            await until(driver, `/recusando downloads sem conta/.test(${footer}) && !${labels}.includes("Premium")`, "Aviso antes da escolha");
+            await press(driver, button("720p"));
+            if (shots) await driver.shot(path.join(shots, name + "-conta-normal.png"));
+            check(await driver.eval(`${panel}.querySelector("#choices button").textContent`) === "Tentar de novo sem conta", "Tentar sem conta não é a primeira opção");
+            await press(driver, button("Tentar de novo sem conta"));
+            await until(driver, `/recusando downloads sem conta/.test(${panel}.querySelector("#choices").innerText) && Boolean(${button("Tentar de novo sem conta")})`, "Nova tentativa sem conta");
+            await press(driver, button("baixar 720p com a conta da janela normal"));
+            const borrowed = JSON.parse(await until(driver, `(t => t.startsWith("{") && t)(${panel}.querySelector("#choices").innerText)`, "Envio com a conta normal"));
+            check(borrowed.video.format === "136+140-1" && borrowed.session === "LOGIN_INFO@.youtube.com,SAPISID@.youtube.com", "Conta normal: " + JSON.stringify(borrowed));
+            await immediate(driver);
+            await until(driver, `/Formatos Premium incluídos/.test(${footer})`, "Premium com a conta normal");
+            await press(driver, `${panel}.querySelector("#extra button")`);
+            await until(driver, `/recusando downloads sem conta/.test(${footer})`, "Parar de usar");
+            console.log(name, "janela anônima: usa a conta da janela normal só depois da escolha e para quando pedido: OK");
+            await listing(driver);
+            await driver.goto(site);
+            for (const id of ["alt", "refuse"]) {
+                await press(driver, `document.querySelector("#${id}")`);
+                await wait(2600);
+                const item = await find(id + ".bin");
+                check(item?.incognito && item.asked && !item.byUs, id + ": " + JSON.stringify(item));
+                // Sem tela, o próprio Chrome cancela qualquer download anônimo, até sem extensão: ali só dá para conferir que o RBDM devolveu.
+                if (name !== "chrome") check(item.state === "complete" && fs.readFileSync(path.join(saved, id + ".bin")).equals(data), id + ": " + JSON.stringify(item));
+            }
+            console.log(name, "janela anônima: conta só dessa janela; Alt + clique e recusa " +
+                (name === "chrome" ? "devolvidos ao navegador (gravação não conferida sem tela): OK" : "concluem no navegador: OK"));
+        });
+        return;
+    }
     await run(false, true, async (driver, find, saved, { worker, context, tab }) => {
         await withoutAccount(driver);
         // Página abrindo junto com a atualização: a segunda cópia substitui a primeira.
@@ -233,8 +378,11 @@ async function firefox() {
         fs.writeFileSync(path.join(profile, "user.js"), Object.entries({ "browser.download.folderList": 2, "browser.download.dir": saved,
             "browser.download.useDownloadDir": true, "browser.shell.checkDefaultBrowser": false, "app.update.enabled": false,
             "datareporting.policy.dataSubmissionEnabled": false, "browser.aboutwelcome.enabled": false,
-            "browser.download.always_ask_before_handling_new_types": false, "intl.accept_languages": "pt-BR" })
+            "browser.download.always_ask_before_handling_new_types": false, "browser.privatebrowsing.autostart": hidden, "intl.accept_languages": "pt-BR" })
             .map(([key, value]) => `user_pref(${JSON.stringify(key)}, ${JSON.stringify(value)});`).join("\n"));
+        // O registro que o Firefox grava quando a pessoa escolhe Permitir em janelas privativas.
+        if (hidden) fs.writeFileSync(path.join(profile, "extension-preferences.json"), JSON.stringify({
+            "rbdm@rbdownloadmanager.local": { permissions: ["internal:privateBrowsingAllowed"], origins: [], data_collection: [] } }));
         const child = spawn("C:/Program Files/Mozilla Firefox/firefox.exe", ["--headless", "--no-remote", "--profile", profile,
             "--remote-debugging-port", "0", "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
         let socket;
@@ -280,8 +428,15 @@ async function firefox() {
                 click: (x, y) => send("input.performActions", { context, actions: [{ type: "pointer", id: "mouse", actions: [
                     { type: "pointerMove", x, y }, { type: "pointerDown", button: 0 }, { type: "pointerUp", button: 0 }] }] }),
                 shot: async file => fs.writeFileSync(file, Buffer.from((await send("browsingContext.captureScreenshot", { context })).data, "base64")),
-                cookies: async () => { for (const id of cookies) await send("storage.setCookie", { cookie: { name: id, value: { type: "string", value: "falso" },
-                    domain: ".youtube.com", path: "/", secure: true } }); },
+                cookies: async () => {
+                    // O BiDi grava fora da janela privativa; ali a própria página grava, como num login.
+                    if (hidden) {
+                        await driver.goto(video);
+                        return driver.eval(cookies.map(id => `document.cookie = "${id}=falso; domain=.youtube.com; path=/; secure"`).join(";"));
+                    }
+                    for (const id of cookies) await send("storage.setCookie", { cookie: { name: id, value: { type: "string", value: "falso" },
+                        domain: ".youtube.com", path: "/", secure: true } });
+                },
                 popup: async () => {
                     for (let i = 0; i < 40; i++, await wait(100))
                         if ((await send("browsingContext.getTree", {})).contexts.some(c => c.url.endsWith("/popup.html"))) return;
@@ -305,7 +460,7 @@ async function firefox() {
             const file = path.join(saved, id + ".bin"), whole = fs.existsSync(file) && fs.readFileSync(file).equals(data);
             check(id === "take" ? !whole && cut.has("/take.bin") : whole, "Download " + id + ": " + fs.readdirSync(saved));
         }
-        console.log(name, "captura cancela no navegador; Alt + clique e recusa concluem nele: OK");
+        console.log(name, hidden ? "janela privativa:" : "", "captura cancela no navegador; Alt + clique e recusa concluem nele: OK");
     });
 }
 

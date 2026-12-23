@@ -35,6 +35,8 @@ const path = require("path");
       if (calls.length!==2 || calls[1][0]!=="video" || !calls.every(c=>c[1].endsWith(route.slice(-11)))) throw Error("ID incorreto");
     }
     const icon = p.locator("#rbdm-video #trigger");
+    // A extensão abre a página de liberação de janelas anônimas à frente; tela cheia exige a aba ativa.
+    await p.bringToFront();
     await p.evaluate(() => document.querySelector("#movie_player").requestFullscreen());
     await icon.waitFor({state:"detached",timeout:2000});
     await p.waitForTimeout(1400);
@@ -68,7 +70,7 @@ const path = require("path");
     });
     await icon.click();
     const choices = p.locator("#rbdm-video #choices");
-    await choices.getByText("Consultar resoluções novamente").waitFor({timeout:2500});
+    await choices.getByText("Tentar de novo").waitFor({timeout:2500});
     if (await choices.getByText(/MP4 do player/).count() !== 1) throw Error("Fonte inválida ou ausente");
     await choices.getByText(/MP4 do player/).click();
     await choices.getByText("Confirme no RBDM.").waitFor({timeout:2500});

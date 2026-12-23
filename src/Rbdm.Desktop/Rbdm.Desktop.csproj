@@ -13,4 +13,7 @@
     <ProjectReference Include="../Rbdm.Core/Rbdm.Core.csproj" />
     <Resource Include="Rbdm.ico" />
   </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Rbdm.TrayChecks" />
+  </ItemGroup>
 </Project>

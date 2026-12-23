@@ -52,20 +52,23 @@ if ($FirefoxXpi) {
 Copy-Item -LiteralPath (Join-Path $project 'docs/LEIA-ME.html') -Destination $package -Force
 $delivery = if ($universal) { Join-Path $base 'Entrega' } else { $base }
 New-Item -ItemType Directory -Path $delivery -Force | Out-Null
-$archive = Join-Path $delivery "$packageName.zip"
-# ZipFile é várias vezes mais rápido que Compress-Archive; mantém a pasta do pacote na raiz do ZIP.
-Add-Type -AssemblyName System.IO.Compression.FileSystem
-if (Test-Path -LiteralPath $archive) { Remove-Item -LiteralPath $archive -Force }
-[IO.Compression.ZipFile]::CreateFromDirectory($package, $archive, [IO.Compression.CompressionLevel]::Optimal, $true)
 # Cada arquivo publicado leva um .sha256, conferido pelo atualizador automático antes de instalar.
 function Write-Checksum([string]$Path) {
     $hash = Get-FileHash -LiteralPath $Path -Algorithm SHA256
     "$($hash.Hash)  $(Split-Path $Path -Leaf)" | Set-Content -LiteralPath "$Path.sha256" -Encoding ascii
     $hash
 }
-Write-Checksum $archive
 
-if ($universal -and -not $FrameworkDependent) {
+# O pacote universal vira só o instalador; o ZIP fica para os pacotes avulsos de desenvolvimento.
+if (-not $universal -or $FrameworkDependent) {
+    $archive = Join-Path $delivery "$packageName.zip"
+    # ZipFile é várias vezes mais rápido que Compress-Archive; mantém a pasta do pacote na raiz do ZIP.
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    if (Test-Path -LiteralPath $archive) { Remove-Item -LiteralPath $archive -Force }
+    [IO.Compression.ZipFile]::CreateFromDirectory($package, $archive, [IO.Compression.CompressionLevel]::Optimal, $true)
+    Write-Checksum $archive
+}
+else {
     $candidates = @($Iscc, (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source,
         (Join-Path $env:LOCALAPPDATA 'Programs/Inno Setup 6/ISCC.exe'),
         (Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6/ISCC.exe'),

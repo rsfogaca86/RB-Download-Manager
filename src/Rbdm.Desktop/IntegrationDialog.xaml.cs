@@ -2,6 +2,7 @@
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Media;
 using System.Windows.Threading;
 using Microsoft.Win32;
@@ -24,7 +25,7 @@ public partial class IntegrationDialog : Window
     ];
     private static readonly string IntegrationFolder = BrowserLink.Folder;
 
-    private sealed record Row(BrowserTarget Target, TextBlock Status, Button Action, Button Remove);
+    private sealed record Row(BrowserTarget Target, TextBlock Status, Button Action, Button Remove, TextBlock Private, Hyperlink Allow);
 
     /// <summary>Ação em curso num navegador: o resultado só é anunciado quando o próprio navegador confirma.</summary>
     private sealed record Work(bool Removing, DateTimeOffset Started);
@@ -83,6 +84,12 @@ public partial class IntegrationDialog : Window
             var info = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             info.Children.Add(name);
             info.Children.Add(status);
+            var allow = new Hyperlink(new Run(Ui.T("Liberar"))) { Foreground = (Brush)FindResource("Accent") };
+            System.Windows.Automation.AutomationProperties.SetName(allow, $"{Ui.T("Liberar")} {Ui.T(target.PrivateWindows)} {target.Name}");
+            allow.Click += (_, _) => Run(() => AllowPrivate(target));
+            var hidden = new TextBlock { FontSize = 12, Margin = new Thickness(0, 2, 12, 0), TextWrapping = TextWrapping.Wrap,
+                Foreground = (Brush)FindResource("Muted"), Visibility = Visibility.Collapsed };
+            info.Children.Add(hidden);
             var line = new DockPanel { LastChildFill = true };
             line.Children.Add(action);
             line.Children.Add(remove);
@@ -92,7 +99,7 @@ public partial class IntegrationDialog : Window
                 Child = line, Padding = new Thickness(0, 10, 0, 10),
                 BorderBrush = (Brush)FindResource("Line"), BorderThickness = new Thickness(0, 0, 0, 1)
             });
-            rows.Add(new(target, status, action, remove));
+            rows.Add(new(target, status, action, remove, hidden, allow));
         }
     }
 
@@ -233,6 +240,7 @@ public partial class IntegrationDialog : Window
                 _ => "Atualizar"
             });
             row.Action.IsEnabled = row.Remove.IsEnabled = !busy;
+            ShowPrivate(row, busy || status.State != ExtensionState.Ready ? null : status.Private);
             row.Remove.Visibility = status.Installed ? Visibility.Visible : Visibility.Collapsed;
         }
         RemoveButton.IsEnabled = working.Count == 0 && (bridge || states.Values.Any(s => s.Installed));
@@ -328,6 +336,43 @@ public partial class IntegrationDialog : Window
         unregisterAtEnd = true;
         Refresh();
     });
+
+    private void ShowPrivate(Row row, bool? allowed)
+    {
+        row.Private.Visibility = allowed is null ? Visibility.Collapsed : Visibility.Visible;
+        if (allowed is null || Equals(row.Private.Tag, allowed)) return;
+        if (Equals(row.Private.Tag, false) && allowed == true)
+        {
+            Steps.Visibility = Visibility.Collapsed;
+            Result.Text = string.Format(Ui.T("{0}: liberado em janelas anônimas. Abra uma janela nova para usar."), row.Target.Name);
+        }
+        row.Private.Tag = allowed;
+        row.Private.Inlines.Clear();
+        row.Private.Inlines.Add(new Run(Ui.T(row.Target.PrivateWindows) + ": " + Ui.T(allowed == true ? "liberado." : "bloqueado pelo navegador.") + " "));
+        if (allowed == false) row.Private.Inlines.Add(row.Allow);
+    }
+
+    /// <summary>
+    /// Só a pessoa pode liberar a extensão em janelas anônimas. No Chromium, a própria extensão abre a página com a opção.
+    /// </summary>
+    private void AllowPrivate(BrowserTarget target)
+    {
+        pending.Clear();
+        current = null;
+        Result.Text = "";
+        if (target.Family == "firefox")
+        {
+            BrowserSetup.OpenFirefoxAddons(target);
+            ShowSteps(Ui.T("Libere a extensão nas janelas privativas do Firefox."),
+                Ui.T("Na página de extensões que abriu (ou cole about:addons na barra), clique em RB Download Manager e, em Executar em janelas privativas, escolha Permitir."));
+            return;
+        }
+        RegisterHost();
+        BrowserLink.RequestPrivate(target.Client);
+        BrowserSetup.OpenControl(target, Inspect(target).Profiles);
+        ShowSteps(string.Format(Ui.T("Falta uma opção no {0}."), target.Name),
+            string.Format(Ui.T("Na página que abriu, ligue {0}. O navegador só aceita que você mesmo faça isso, uma única vez."), Ui.T(target.PrivateOption)));
+    }
 
     private void ShowPrivateHelp(BrowserTarget target)
     {
