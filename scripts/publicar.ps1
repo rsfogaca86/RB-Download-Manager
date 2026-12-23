@@ -80,5 +80,6 @@ else {
         & @($candidates)[0] /Q "/DAppVersion=$version" "/DSourceDir=$package" "/DOutputDir=$delivery" (Join-Path $project 'installer/rbdm.iss')
         if ($LASTEXITCODE -ne 0) { throw 'Falha ao gerar o instalador.' }
         Write-Checksum (Join-Path $delivery "RBDM-Setup-$version.exe")
+        & (Join-Path $PSScriptRoot 'compatibilidade.ps1') -Versao $version -Destino $delivery
     }
 }

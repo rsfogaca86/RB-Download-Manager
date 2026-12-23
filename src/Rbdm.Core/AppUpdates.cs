@@ -20,6 +20,8 @@ public static class AppUpdates
 {
     public const string PackageSuffix = "-win-x86-x64-autonomo.zip";
     public const string SetupPrefix = "RBDM-Setup-";
+    /// <summary>Marca o ZIP sem programa que só faz as versões até a 0.5.23 enxergarem a release.</summary>
+    public const string CompatibilityMark = "-compatibilidade-";
 
     /// <summary>Desinstalador do Inno Setup na raiz: o RBDM foi instalado pelo instalador.</summary>
     public static bool IsInstalled(string packageRoot) => File.Exists(Path.Combine(packageRoot, "unins000.exe"));
@@ -72,7 +74,8 @@ public static class AppUpdates
             if (digests.TryGetValue(name, out var digest)) return new ReleaseAsset(name, url, null, digest);
             return files.TryGetValue(name + ".sha256", out var sum) ? new ReleaseAsset(name, url, sum) : null;
         }
-        var package = files.Keys.Where(k => k.EndsWith(PackageSuffix, StringComparison.OrdinalIgnoreCase))
+        var package = files.Keys.Where(k => k.EndsWith(PackageSuffix, StringComparison.OrdinalIgnoreCase) &&
+                !k.Contains(CompatibilityMark, StringComparison.OrdinalIgnoreCase))
             .Select(Find).FirstOrDefault(a => a != null);
         var setup = Find($"{SetupPrefix}{version.ToString(3)}.exe");
         if ((setup ?? package) is not { } main) return null;

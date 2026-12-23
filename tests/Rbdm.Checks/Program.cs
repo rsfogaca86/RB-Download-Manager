@@ -203,6 +203,15 @@ Check(DownloadQueue.InSchedule(22,22,6) && DownloadQueue.InSchedule(2,22,6) &&
         """);
     var setupOnly = AppUpdates.Parse(onlySetup.RootElement);
     Check(setupOnly is { Package: null, Setup.Checksum: not null }, "release só com o instalador");
+    // ZIP de compatibilidade: só as versões antigas o leem; para esta, a release continua sendo só o instalador.
+    using var compatible = System.Text.Json.JsonDocument.Parse($$"""
+        {"tag_name":"v0.5.1","assets":[
+          {"name":"RBDM-0.5.1-compatibilidade-win-x86-x64-autonomo.zip","digest":"sha256:{{new string('b', 64)}}",
+           "browser_download_url":"https://github.com/o/r/releases/download/v0.5.1/RBDM-0.5.1-compatibilidade-win-x86-x64-autonomo.zip"},
+          {"name":"RBDM-Setup-0.5.1.exe","digest":"sha256:{{new string('a', 64)}}",
+           "browser_download_url":"https://github.com/o/r/releases/download/v0.5.1/RBDM-Setup-0.5.1.exe"}]}
+        """);
+    Check(AppUpdates.Parse(compatible.RootElement) is { Package: null, Setup.Checksum: not null }, "ZIP de compatibilidade ignorado");
     Check(AppUpdates.ReadChecksum("ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789  x.zip") ==
         "ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789", "leitura do checksum");
 

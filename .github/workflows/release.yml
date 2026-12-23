@@ -1,8 +1,8 @@
 name: Release
 
 # Publica uma versão ao enviar uma tag vX.Y.Z (use scripts/nova-versao.ps1).
-# A release da versão traz só o instalador (o atualizador confere o SHA-256 pelo
-# digest que o GitHub calcula). A extensão assinada do Firefox e o firefox-updates.json ficam na
+# A release da versão traz o instalador e três arquivos pequenos (os .sha256 e o ZIP de compatibilidade)
+# sem os quais as versões antigas não enxergam a atualização. A extensão assinada do Firefox e o firefox-updates.json ficam na
 # release fixa "extensao-firefox", que o Firefox consulta para se atualizar sozinho.
 on:
   push:
@@ -12,10 +12,6 @@ permissions:
   contents: write
 
 env:
-  # Até esta versão a release também leva os .sha256 e o firefox-updates.json: é o que as versões
-  # 0.5.9 e anteriores (atualizador e extensão do Firefox já instalados) sabem ler. A 0.5.11 ainda os
-  # leva porque a 0.5.10 ficou pouco tempo como a mais recente.
-  LEGADO_ATE: '0.5.11'
   CANAL_FIREFOX: extensao-firefox
 
 jobs:
@@ -85,7 +81,6 @@ jobs:
           git fetch --force --depth 1 origin "+refs/tags/$($env:GITHUB_REF_NAME):refs/tags/$($env:GITHUB_REF_NAME)"
           $version = $env:GITHUB_REF_NAME.TrimStart('v')
           $repo = $env:GITHUB_REPOSITORY
-          $legado = [version]$version -le [version]$env:LEGADO_ATE
           $ext = (Get-Content -Raw extensions/firefox/manifest.json | ConvertFrom-Json).version
           $xpiName = "RBDM-Firefox-$ext.xpi"
           $canal = "dist/canal-firefox"
@@ -112,11 +107,10 @@ jobs:
               Where-Object { $_ -like 'RBDM-Firefox-*.xpi*' -and $_ -ne $xpiName } |
               ForEach-Object { gh release delete-asset $env:CANAL_FIREFOX $_ --repo $repo --yes }
           }
-          $assets = @("dist/Entrega/RBDM-Setup-$version.exe")
-          if ($legado) {
-            $assets += "dist/Entrega/RBDM-Setup-$version.exe.sha256"
-            if (Test-Path "$canal/firefox-updates.json") { $assets += "$canal/firefox-updates.json" }
-          }
+          # Não remova nenhum: até a 0.5.23 o atualizador ignora releases sem o ZIP, e até a 0.5.9 exige os .sha256.
+          $compat = "RBDM-$version-compatibilidade-win-x86-x64-autonomo.zip"
+          $assets = "RBDM-Setup-$version.exe", "RBDM-Setup-$version.exe.sha256", $compat, "$compat.sha256" |
+            ForEach-Object { "dist/Entrega/$_" }
           foreach ($asset in $assets) { if (-not (Test-Path $asset)) { throw "Arquivo da release ausente: $asset" } }
           $summary = git tag -l --format='%(contents)' $env:GITHUB_REF_NAME
           @(
@@ -125,7 +119,7 @@ jobs:
             "- **RBDM-Setup-$version.exe**: instalador para Windows 10 e 11."
             ""
             "As extensões dos navegadores vêm dentro do RBDM e se atualizam junto com ele. Quem já usa o RBDM recebe o aviso no aplicativo e atualiza com um clique."
-            "Os arquivos Source code são gerados pelo GitHub automaticamente e não são necessários para usar o RBDM."
+            "Os demais arquivos não são necessários para usar o RBDM: o ZIP de compatibilidade e os .sha256 servem para as versões antigas encontrarem a atualização, e os Source code são gerados pelo GitHub."
             ""
             "## Novidades"
             ""
