@@ -24,20 +24,31 @@ try
             Order: BrowserLink.Pending(browser)), CancellationToken.None);
         return;
     }
-    if (command is { Command: "capturePart" or "captureDrop", Capture: { } capture })
+    var receiving = false;
+    while (command is { Command: "capturePart" or "captureReset" or "captureWait" or "captureDone" or "captureDrop", Capture: { } capture })
     {
-        // Trechos do vídeo que o player da pessoa recebeu. Vão direto para a pasta temporária, sem abrir o RBDM.
+        // Trechos do vídeo que o player da pessoa recebe. Vão direto para a pasta temporária, sem abrir o RBDM.
+        // A extensão deixa a conexão aberta enquanto o vídeo chega: abrir a ponte a cada trecho limitava a velocidade.
+        receiving = true;
         BrowserReply saved = new(true, "Trecho salvo.");
         try
         {
-            if (command.Command == "captureDrop") PlayerCapture.Discard(capture);
-            else PlayerCapture.Append(capture, command.Track, command.Offset ?? -1, command.Data ?? []);
+            switch (command.Command)
+            {
+                case "captureDrop": PlayerCapture.Stop(capture, "O download foi interrompido na página do vídeo."); break;
+                case "captureReset": PlayerCapture.Reset(capture, command.Track); break;
+                case "captureWait": PlayerCapture.Touch(capture); break;
+                case "captureDone": PlayerCapture.Finish(capture, command.Size ?? 0, command.Offset ?? 0); break;
+                default: PlayerCapture.Append(capture, command.Track, command.Offset ?? -1, command.Data ?? []); break;
+            }
         }
         catch (Exception ex) when (ex is IOException or ArgumentException or UnauthorizedAccessException)
         { saved = new(false, ex is UnauthorizedAccessException ? "Sem acesso à pasta temporária do RBDM." : ex.Message); }
         await BrowserWire.WriteAsync(output, saved, CancellationToken.None);
-        return;
+        try { command = await BrowserWire.ReadAsync<BrowserCommand>(input, CancellationToken.None); }
+        catch (EndOfStreamException) { return; }
     }
+    if (receiving) return;
     if (command is { Command: "formats", Url: not null })
     {
         BrowserReply result;

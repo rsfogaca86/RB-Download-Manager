@@ -56,6 +56,38 @@ static class StreamChecks
     private static string Probe(string file) => Run("ffprobe.exe", Path.GetDirectoryName(file)!, "-v", "error",
         "-show_entries", "stream=codec_type,height:stream_tags=language:format=duration", "-of", "compact", file);
 
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    private static extern bool SetProcessMitigationPolicy(int policy, ref uint flags, nint size);
+
+    /// <summary>Liga neste processo a proteção que o instalador passa ao RBDM: o Windows recusa atalhos de pasta comuns.</summary>
+    public static void Guard()
+    {
+        uint on = 1;
+        Check(SetProcessMitigationPolicy(16, ref on, sizeof(uint)), "proteção contra redirecionamento");
+    }
+
+    /// <summary>Com a proteção ligada e um atalho de pasta no PATH, o yt-dlp parava antes do primeiro byte (WinError 448).</summary>
+    private static async Task GuardedAsync(string root, string url)
+    {
+        var real = Directory.CreateDirectory(Path.Combine(root, "programa-1.0")).FullName;
+        var link = Path.Combine(root, "atual");
+        using (var make = Process.Start(new ProcessStartInfo("cmd.exe", ["/c", "mklink", "/J", link, real]) { CreateNoWindow = true, RedirectStandardOutput = true })!)
+            await make.WaitForExitAsync();
+        Check(Directory.Exists(link), "atalho de pasta");
+        try
+        {
+            var start = new ProcessStartInfo(Environment.ProcessPath!, ["--url", url, "360", "--protegido"]) { CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+            start.Environment["PATH"] = link + Path.PathSeparator + Environment.GetEnvironmentVariable("PATH");
+            using var process = Process.Start(start)!;
+            var error = process.StandardError.ReadToEndAsync();
+            var text = await process.StandardOutput.ReadToEndAsync() + await error;
+            await process.WaitForExitAsync();
+            Check(process.ExitCode == 0 && text.Contains("Completed"), "RBDM aberto pelo instalador: " + text);
+        }
+        finally { Directory.Delete(link); }
+        Console.WriteLine("RBDM aberto pelo instalador, com atalho de pasta no PATH: baixa normalmente: OK.");
+    }
+
     public static async Task LocalAsync()
     {
         if (!YouTube.ToolsFound)
@@ -136,6 +168,7 @@ static class StreamChecks
                 var item = await EndAsync(await queue.AddAsync(new(address + path, output)));
                 Check(item.State == TransferState.Failed && item.Error!.Contains(message), path + ": " + item.State + " " + item.Error);
             }
+            await GuardedAsync(root, address + "/aula/master.m3u8");
             // Faixas salvas pelo player do navegador: chegam em trechos e viram um arquivo só, sem consultar o YouTube.
             foreach (var (map, track) in new[] { ("0:v", "player-imagem.mp4"), ("0:a", "player-som.webm") })
                 Run("ffmpeg.exe", site, ["-loglevel", "error", "-i", "src.mp4", "-map", map, .. track == "player-som.webm" ? new[] { "-c:a", "libopus" } : ["-c", "copy", "-movflags", "frag_keyframe+empty_moov+default_base_moof"], track]);
@@ -158,12 +191,99 @@ static class StreamChecks
             }
             await GoodAsync(PlayerAsync("player.mkv"), "player.mkv", "360");
             Check(Directory.GetDirectories(PlayerCapture.Folder).Length == 0, "partes do player apagadas depois da entrega");
+            // O item entra na lista no começo, com tamanhos estimados, e acompanha as partes até a página avisar que terminou.
+            byte[] image = File.ReadAllBytes(Path.Combine(site, "player-imagem.mp4")), voice = File.ReadAllBytes(Path.Combine(site, "player-som.webm"));
+            async Task<(string Id, Guid Item)> LiveAsync(string name)
+            {
+                var id = Guid.NewGuid().ToString("N");
+                PlayerCapture.Open(id);
+                PlayerCapture.Append(id, "video", 0, image[..1000]);
+                return (id, await queue.AddAsync(new("https://www.youtube.com/watch?v=AAAAAAAAAAA", output, name, Video: new(360, 640, 15, VideoSelection.CaptureFormat, "mkv",
+                    image.Length + voice.Length + 90_000, "pt", image.Length + 50_000, "mp4", Capture: id))));
+            }
+            async Task SeenAsync(Guid item, Func<Transfer, bool> ready, string what)
+            {
+                for (var tries = 0; tries < 100; tries++, await Task.Delay(50)) if (ready(queue.Snapshot().Single(t => t.Id == item))) return;
+                Check(false, what);
+            }
+            void Refused(Action work, string message)
+            {
+                try { work(); Check(false, "aceito: " + message); } catch (IOException ex) { Check(ex.Message.Contains(message), ex.Message); }
+            }
+            var live = await LiveAsync("player ao chegar.mkv");
+            await SeenAsync(live.Item, t => t is { State: TransferState.Running, Received: 1000 } && t.Total == image.Length + voice.Length + 90_000, "progresso inicial");
+            PlayerCapture.Reset(live.Id);
+            PlayerCapture.Append(live.Id, "video", 0, image[..5000]);
+            await SeenAsync(live.Item, t => t.Received == 5000, "recomeço");
+            queue.Pause(live.Item);
+            await SeenAsync(live.Item, t => t.State == TransferState.Paused, "pausa");
+            PlayerCapture.Append(live.Id, "video", 5000, image[5000..]);
+            queue.Resume(live.Item);
+            await SeenAsync(live.Item, t => t.State == TransferState.Running && t.Received == image.Length, "partes recebidas durante a pausa");
+            Refused(() => PlayerCapture.Finish(live.Id, image.Length, voice.Length), "se perdeu");
+            PlayerCapture.Append(live.Id, "audio", 0, voice);
+            PlayerCapture.Finish(live.Id, image.Length, voice.Length);
+            await GoodAsync(Task.FromResult(live.Item), "player ao chegar.mkv", "360");
+            // Instalação nova: o vídeo chega inteiro antes do FFmpeg e espera por ele, sem falhar.
+            var (tools, paths) = (VideoTools.Folder, Environment.GetEnvironmentVariable("PATH"));
+            var early = await LiveAsync("player antes do ffmpeg.mkv");
+            try
+            {
+                VideoTools.Folder = Path.Combine(root, "sem-ferramentas");
+                Environment.SetEnvironmentVariable("PATH", Environment.SystemDirectory);
+                PlayerCapture.Append(early.Id, "video", 1000, image[1000..]);
+                PlayerCapture.Append(early.Id, "audio", 0, voice);
+                PlayerCapture.Finish(early.Id, image.Length, voice.Length);
+                await SeenAsync(early.Item, t => t.State == TransferState.Running && t.Sources?.Any(x => x.State.StartsWith("Preparando")) == true, "espera pelo FFmpeg");
+            }
+            finally
+            {
+                VideoTools.Folder = tools;
+                Environment.SetEnvironmentVariable("PATH", paths);
+            }
+            await GoodAsync(Task.FromResult(early.Item), "player antes do ffmpeg.mkv", "360");
+            // Vídeo longo: três players entregam partes diferentes ao mesmo tempo, fora de ordem, e um deles recomeça.
+            var laned = await LiveAsync("player em partes.mkv");
+            int[] Starts(byte[] all, params byte[] mark) => Enumerable.Range(0, all.Length - 4).Where(i => all.AsSpan(i, 4).SequenceEqual(mark)).ToArray();
+            int[] moofs = Starts(image, 0x6d, 0x6f, 0x6f, 0x66).Select(i => i - 4).ToArray(), clusters = Starts(voice, 0x1f, 0x43, 0xb6, 0x75);
+            int one = moofs[moofs.Length / 3], two = moofs[moofs.Length * 2 / 3], half = clusters[clusters.Length / 2];
+            PlayerCapture.Append(laned.Id, "video2", 0, image[two..]);
+            PlayerCapture.Append(laned.Id, "video1", 0, [1, 2, 3]);
+            PlayerCapture.Reset(laned.Id, "1");
+            PlayerCapture.Append(laned.Id, "audio1", 0, voice[half..]);
+            PlayerCapture.Append(laned.Id, "video1", 0, image[one..two]);
+            PlayerCapture.Append(laned.Id, "video", 1000, image[1000..one]);
+            Refused(() => PlayerCapture.Finish(laned.Id, image.Length, voice.Length), "se perdeu");
+            PlayerCapture.Append(laned.Id, "audio", 0, voice[..half]);
+            await SeenAsync(laned.Item, t => t.Received == image.Length + voice.Length, "progresso somado das partes");
+            PlayerCapture.Finish(laned.Id, image.Length, voice.Length);
+            await GoodAsync(Task.FromResult(laned.Item), "player em partes.mkv", "360");
+            var dropped = await LiveAsync("player interrompido.mkv");
+            PlayerCapture.Stop(dropped.Id, "O download foi interrompido na página do vídeo.");
+            var gone = await EndAsync(dropped.Item);
+            Check(gone.State == TransferState.Failed && gone.Error!.Contains("interrompido na página"), "interrompido na página: " + gone.Error);
+            var refused = await LiveAsync("player cancelado.mkv");
+            await SeenAsync(refused.Item, t => t.State == TransferState.Running, "início antes de cancelar");
+            Check(await queue.CancelAsync(refused.Item), "cancelar no RBDM");
+            Refused(() => PlayerCapture.Append(refused.Id, "video", 1000, [1]), "cancelado no RBDM");
+            Check(Directory.GetFiles(Path.Combine(PlayerCapture.Folder, refused.Id)).Length == 1, "partes canceladas apagadas");
+            PlayerCapture.Patience = TimeSpan.FromSeconds(2);
             var partial = await EndAsync(await PlayerAsync("player incompleto.mkv", 10));
             Check(partial.State == TransferState.Failed && partial.Error!.Contains("incompleto"), "captura incompleta: " + partial.Error);
-            foreach (var bad in new Action[] { () => PlayerCapture.Append("../../x", "video", 0, [1]), () => PlayerCapture.Append(new string('a', 32), "..", 0, [1]),
+            // Tamanho certo, mas com um trecho do meio trocado de lugar ou perdido: a conferência das faixas precisa recusar.
+            var whole = File.ReadAllBytes(Path.Combine(site, "player-imagem.mp4"));
+            var cuts = Enumerable.Range(0, whole.Length - 8).Where(i => whole[i + 4] == 'm' && whole[i + 5] == 'o' && whole[i + 6] == 'o' && whole[i + 7] == 'f').ToArray();
+            File.WriteAllBytes(Path.Combine(site, "player-imagem.mp4"), [.. whole[..cuts[2]], .. whole[cuts[9]..]]);
+            var holed = await EndAsync(await PlayerAsync("player com buraco.mkv"));
+            Check(holed.State == TransferState.Failed && holed.Error!.Contains("partes faltando"), "buraco no meio: " + holed.State + " " + holed.Error);
+            File.WriteAllBytes(Path.Combine(site, "player-imagem.mp4"), [.. whole[..cuts[4]], .. whole[cuts[2]..]]);
+            var repeated = await EndAsync(await PlayerAsync("player repetido.mkv"));
+            Check(repeated.State == TransferState.Failed && repeated.Error!.Contains("partes faltando"), "trecho repetido: " + repeated.State + " " + repeated.Error);
+            foreach (var bad in new Action[] { () => PlayerCapture.Append("../../x", "video", 0, [1]), () => PlayerCapture.Append(new string('a', 32), "..", 0, [1]), () => PlayerCapture.Append(new string('a', 32), "video3", 0, [1]),
+                () => PlayerCapture.Reset(new string('a', 32), "/../x"),
                 () => (VideoSelection.Stream() with { Format = VideoSelection.CaptureFormat }).Validate(), () => (VideoSelection.Stream() with { Capture = new string('a', 32) }).Validate() })
                 try { bad(); Check(false, "captura inválida aceita"); } catch (ArgumentException) { }
-            Console.WriteLine("Vídeo salvo pelo player: trechos em ordem, junção, falta de dados e caminhos: OK.");
+            Console.WriteLine("Vídeo salvo pelo player: progresso, pausa, recomeço, cancelamento dos dois lados, junção, falta de dados e caminhos: OK.");
             // Mesmo caminho da confirmação da extensão, inclusive quando a URL não tem sufixo.
             async Task<Guid> CaptureAsync(string path, string name, long? size = null)
             {

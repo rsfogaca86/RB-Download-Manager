@@ -105,8 +105,13 @@ internal static class BrowserListener
         if (video != null)
         {
             video.Validate();
+            if (video.Capture is { } capture)
+            {
+                PlayerCapture.Open(capture);
+                VideoSupport.Start();
+            }
             var title = DownloadRequest.CleanName((name ?? "Vídeo").Replace('/', '-').Replace('\\', '-'));
-            name = $"{title[..Math.Min(125, title.Length)]} - {video.Height}p{(video.Premium ? " Premium" : "")}.{video.Ext}";
+            name = $"{title[..Math.Min(125, title.Length)]} - {Math.Min(video.Width, video.Height)}p{(video.Premium ? " Premium" : "")}.{video.Ext}";
         }
         else if (message.Audio is { } audio) video = VideoSelection.Pair(audio);
         var id = await queue.CaptureAsync(new DownloadRequest(message.Url!, DownloadsFolder(), name,

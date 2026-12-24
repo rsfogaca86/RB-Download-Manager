@@ -318,138 +318,451 @@ function readPlayer(id) {
             rate: f.bitrate, label: f.qualityLabel, language: f.audioTrack?.id, tags: f.xtags })) };
 }
 
-// Roda dentro da página quando a pessoa pede para salvar pelo player. Toca o vídeo do início, na resolução e no idioma
-// escolhidos, sem som e em 2x, e copia os trechos que o próprio player recebe. Não faz nenhum pedido ao YouTube.
-function capturePlayer(token, id, size, language) {
-    const player = document.querySelector("#movie_player"), info = player?.getPlayerResponse?.();
+// Roda dentro da página quando a pessoa pede um vídeo. Abre a mesma página num quadro invisível e sem som e copia os
+// trechos que o player do YouTube recebe ali, avançando conforme eles chegam. O vídeo que está na tela não é tocado.
+// `from` e `to`: a parte do vídeo que cabe a este player, em segundos. Vários dividem um vídeo longo, como as conexões de um
+// download comum: o player faz no máximo 20 pedidos a cada 10 segundos, e um só não ocupa uma internet rápida.
+async function capturePlayer(token, id, size, language, from, to) {
     const refuse = message => ({ ok: false, message });
-    if (info?.videoDetails?.videoId !== id || info.playabilityStatus?.status !== "OK" || !player.loadVideoById)
-        return refuse("O vídeo não está tocando nesta página. Recarregue e tente de novo.");
-    if (info.videoDetails.isLive) return refuse("Aguarde o fim da transmissão ao vivo.");
-    const picture = (info.streamingData?.adaptiveFormats ?? []).find(f => f.mimeType?.startsWith("video/") && f.quality &&
-        !f.drmFamilies?.length && !f.drmTrackType && Math.min(f.width, f.height) === size);
-    if (!picture) return refuse("O player não oferece esta resolução.");
-    const length = Number(info.videoDetails.lengthSeconds), batch = 3 * 1024 * 1024;
+    const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
     const say = (type, data = {}, move = []) => window.postMessage({ rbdm: token, type, ...data }, location.origin, move);
-    const before = { time: player.getCurrentTime(), rate: player.getPlaybackRate(), muted: player.isMuted() };
-    const { addSourceBuffer, endOfStream } = MediaSource.prototype, { appendBuffer } = SourceBuffer.prototype;
-    const known = new WeakMap();
-    let current = null, tracks = {}, restarts = 0, over = false;
-    const starts = u => u[0] === 0x1a && u[1] === 0x45 && u[2] === 0xdf && u[3] === 0xa3 ||
-        u[4] === 0x66 && u[5] === 0x74 && u[6] === 0x79 && u[7] === 0x70;
+    const batch = 6 * 1024 * 1024, waitingLimit = 48 * 1024 * 1024;
+    // O quadro divide as preferências do player com a página: volume, qualidade e idioma voltam ao que eram no fim.
+    const shared = globalThis.rbdmFrames ??= { count: 0, kept: [] };
+    if (shared.count++ === 0) shared.kept = [localStorage, sessionStorage].flatMap(store =>
+        ["yt-player-quality", "yt-player-volume", "yt-player-user-settings"].map(key => [store, key, store.getItem(key)]));
+    // A resolução vai como a preferência que o menu do player grava: pedida só depois de abrir, às vezes ele a ignora.
+    const shown = document.querySelector("#movie_player")?.getPlayerResponse?.();
+    const level = shown?.videoDetails?.videoId === id && shown.streamingData?.adaptiveFormats?.find(f => f.quality && Math.min(f.width, f.height) === size)?.quality;
+    const quality = { highres: 4320, large: 480, medium: 360, small: 240, tiny: 144 }[level] ?? (Number(/^hd(\d+)$/.exec(level)?.[1]) || size);
+    localStorage.setItem("yt-player-quality", JSON.stringify({ data: JSON.stringify({ quality, previousQuality: quality }),
+        expiration: Date.now() + 864e5, creation: Date.now() }));
+    const frame = document.createElement("iframe");
+    frame.allow = "autoplay; encrypted-media";
+    frame.tabIndex = -1;
+    frame.setAttribute("aria-hidden", "true");
+    frame.style.cssText = "position:fixed;left:-20000px;top:0;width:1280px;height:720px;border:0;pointer-events:none";
+    frame.src = location.origin + "/watch?v=" + id;
+    const hooked = new WeakSet(), feeds = new Set();
+    let view, player, info, picture, length, tracks = {}, armed = false, over = false, announced = false, ended = false;
+    let sent = 0, stored = 0, moved = Date.now(), fed = moved, healed = 0, tries = 0, missing = false, loads = 0, switches = 0, pulse;
+    let limit = to ?? Infinity, resting = false, hopped = 0, reached = -Infinity, told = 0, flushed = 0, closing = 0;
+
+    const u32 = (b, i) => (b[i] << 24 | b[i + 1] << 16 | b[i + 2] << 8 | b[i + 3]) >>> 0;
+    const u64 = (b, i) => u32(b, i) * 2 ** 32 + u32(b, i + 4);
     const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+    // MP4 em fragmentos: caixas com tamanho e nome.
+    const name = (b, i) => String.fromCharCode(b[i], b[i + 1], b[i + 2], b[i + 3]);
+    function* boxes(b, from = 0, to = b.length) {
+        for (let i = from; i + 8 <= to;) {
+            const long = u32(b, i) === 1, size = long ? i + 16 <= to ? u64(b, i + 8) : 0 : u32(b, i);
+            if (size < 8) return;
+            yield { type: name(b, i + 4), start: i, body: i + (long ? 16 : 8), end: i + size };
+            i += size;
+        }
+    }
+    function find(b, path, from, to) {
+        let box = { body: from ?? 0, end: to ?? b.length };
+        for (const type of path) {
+            box = [...boxes(b, box.body, box.end)].find(x => x.type === type);
+            if (!box) return null;
+        }
+        return box;
+    }
+    function readMoov(b) {
+        const clock = find(b, ["moov", "trak", "mdia", "mdhd"]), shape = find(b, ["moov", "trak", "tkhd"]), extra = find(b, ["moov", "mvex", "trex"]);
+        const at = shape ? shape.body + (b[shape.body] ? 88 : 76) : 0;
+        return { scale: u32(b, clock.body + (b[clock.body] ? 20 : 12)), usual: extra ? u32(b, extra.body + 12) : 0,
+            width: shape ? u32(b, at) >>> 16 : 0, height: shape ? u32(b, at + 4) >>> 16 : 0 };
+    }
+    function readMoof(b, box, { scale, usual }) {
+        const part = find(b, ["traf"], box.body, box.end), clock = find(b, ["tfdt"], part.body, part.end), base = find(b, ["tfhd"], part.body, part.end);
+        const flags = u32(b, base.body) & 0xffffff;
+        const each = flags & 8 ? u32(b, base.body + 8 + (flags & 1 ? 8 : 0) + (flags & 2 ? 4 : 0)) : usual;
+        const start = b[clock.body] ? u64(b, clock.body + 4) : u32(b, clock.body + 4);
+        let ticks = 0;
+        for (const run of boxes(b, part.body, part.end)) {
+            if (run.type !== "trun") continue;
+            const has = u32(b, run.body) & 0xffffff, count = u32(b, run.body + 4);
+            const step = [0x100, 0x200, 0x400, 0x800].reduce((n, bit) => n + (has & bit ? 4 : 0), 0);
+            let i = run.body + 8 + (has & 1 ? 4 : 0) + (has & 4 ? 4 : 0);
+            if (!(has & 0x100)) ticks += count * each;
+            else for (let n = 0; n < count; n++, i += step) ticks += u32(b, i);
+        }
+        return { start: start / scale, end: (start + ticks) / scale };
+    }
+    // WebM: identificador e tamanho de comprimento variável. Tamanho nulo: o elemento ainda não chegou inteiro.
+    function element(b, i, to = b.length) {
+        if (i >= to) return null;
+        const wide = Math.clz32(b[i]) - 23, at = i + wide;
+        if (at >= to) return null;
+        const more = Math.clz32(b[at]) - 23;
+        if (at + more > to) return null;
+        let type = 0, size = b[at] & (1 << 8 - more) - 1, open = size === (1 << 8 - more) - 1;
+        for (let n = 0; n < wide; n++) type = type * 256 + b[i + n];
+        for (let n = 1; n < more; n++) { size = size * 256 + b[at + n]; open &&= b[at + n] === 255; }
+        return { type, start: i, body: at + more, end: open ? Infinity : at + more + size };
+    }
+    function* elements(b, from, to) {
+        for (let item, i = from; (item = element(b, i, to)) && item.end <= to; i = item.end) yield item;
+    }
+    const number = (b, item) => { let n = 0; for (let i = item.body; i < item.end; i++) n = n * 256 + b[i]; return n; };
+    function readHead(b) {
+        const found = { scale: 1e6, width: 0, height: 0 };
+        (function walk(from, to) {
+            for (const item of elements(b, from, to)) {
+                if (item.type === 0x2AD7B1) found.scale = number(b, item);
+                else if (item.type === 0xB0) found.width = number(b, item);
+                else if (item.type === 0xBA) found.height = number(b, item);
+                else if ([0x1549A966, 0x1654AE6B, 0xAE, 0xE0].includes(item.type)) walk(item.body, item.end);
+            }
+        })(element(b, element(b, 0).end).body, b.length);
+        return found;
+    }
+    function readCluster(b, cluster, { scale }) {
+        let base = 0, first = Infinity, last = 0, before = 0;
+        const block = at => {
+            const i = at + Math.clz32(b[at]) - 23, time = base + (b[i] << 24 >> 16 | b[i + 1]);
+            first = Math.min(first, time);
+            if (time > last) { before = last; last = time; }
+        };
+        for (const item of elements(b, cluster.body, cluster.end)) {
+            if (item.type === 0xE7) { base = number(b, item); before = last = base; }
+            else if (item.type === 0xA3) block(item.body);
+            else if (item.type === 0xA0) for (const inner of elements(b, item.body, item.end)) if (inner.type === 0xA1) block(inner.body);
+        }
+        const second = scale / 1e9;
+        return { start: Math.min(first, base) * second, end: (last + Math.min(last - before, 1 / second)) * second };
+    }
+
+    // Guarda cada trecho uma única vez e em ordem. Repetido é ignorado; salto é refeito a partir do ponto que falta.
+    function begin(feed, head, facts) {
+        feed.facts = facts;
+        feed.on = armed;
+        if (!armed) return;
+        if (feed.kind === "audio" && speech()) {
+            feed.on = false;
+            player.setAudioTrack(speech());
+            return reload();
+        }
+        if (feed.kind === "video" && facts.height && Math.abs(Math.min(facts.width, facts.height) - size) > 16) {
+            feed.on = false;
+            return reload();
+        }
+        const track = tracks[feed.kind];
+        if (!track) {
+            // O cabeçalho vai só na primeira parte: as outras continuam a mesma faixa.
+            tracks[feed.kind] = { mime: feed.mime, head, waiting: from ? [] : [head], held: from ? 0 : head.length, size: 0, last: -1, next: from, edge: false, spare: [] };
+        } else if (!same(track.head, head)) {
+            // Outro codificador: as partes não combinam com as já guardadas. Recomeça, agora já na escolha certa.
+            if (++switches > 3) return stop("O player trocou de formato durante o download. Tente de novo.");
+            tracks = {};
+            sent = stored = 0;
+            say("reset");
+            reload();
+        }
+    }
+    function accept(feed, bytes, { start, end }) {
+        const track = tracks[feed.kind], before = front();
+        if (!feed.on || !track || start <= track.last) return;
+        if (track.edge) {
+            // Já é da parte seguinte. Fica à mão, para o caso de este player ter de assumi-la.
+            const tail = track.spare.at(-1)[1];
+            if (start > tail.start && start <= tail.end + .5) track.spare.push([bytes, { start, end }]);
+            return;
+        }
+        // Uma parte do meio começa logo depois do trecho que pertence à anterior: sem ver esse trecho, não há certeza da emenda.
+        if (start > track.next + (track.last < 0 && !from ? 1.5 : .5) || from && track.last < 0 && start >= from) { missing = true; return; }
+        if (start >= limit) {
+            track.edge = true;
+            track.spare = [[bytes, { start, end }]];
+            return;
+        }
+        track.last = start;
+        track.next = Math.max(track.next, end);
+        if (start >= from) {
+            track.waiting.push(bytes);
+            track.held += bytes.length;
+            track.size += bytes.length;
+        }
+        if (front() > before) {
+            moved = Date.now();
+            loads = tries = 0;
+            missing = false;
+        }
+        if (!announced && tracks.video?.size && tracks.audio?.size) announce();
+        if (track.held >= batch) flush(feed.kind);
+    }
     function flush(kind) {
-        const track = tracks[kind];
-        if (!track.waiting.length) return;
-        const all = new Uint8Array(track.held);
+        const track = tracks[kind], all = new Uint8Array(track.held);
+        flushed = Date.now();
         let at = 0;
         for (const part of track.waiting) { all.set(part, at); at += part.length; }
         track.waiting = [];
         track.held = 0;
-        say("part", { track: kind, data: all.buffer }, [all.buffer]);
+        sent += all.length;
+        // Em 4K um trecho sozinho passa de 9 MB, e a ponte recusa mensagens grandes.
+        for (at = 0; at < all.length; at += batch) {
+            const { buffer } = all.slice(at, at + batch);
+            say("part", { track: kind, data: buffer }, [buffer]);
+        }
     }
-    function play() {
-        current = null;
-        tracks = {};
-        player.setPlaybackQualityRange?.(picture.quality, picture.quality);
+    function announce() {
+        announced = true;
+        const codec = mime => /codecs="([^".]+)/.exec(mime)?.[1], all = info.streamingData.adaptiveFormats;
+        const bytes = f => Number(f?.contentLength) || Math.ceil((f?.bitrate ?? 0) * length / 8) || 1;
+        const image = all.filter(f => f.mimeType.startsWith("video/") && Math.min(f.width, f.height) === size && codec(f.mimeType) === codec(tracks.video.mime));
+        const sound = all.filter(f => f.mimeType.startsWith("audio/") && codec(f.mimeType) === codec(tracks.audio.mime)).sort((a, b) => b.bitrate - a.bitrate);
+        const spoken = sound.find(f => String(f.audioTrack?.id ?? "").split(".")[0] === language) ?? sound[0];
+        say("meta", { video: tracks.video.mime, audio: tracks.audio.mime, videoBytes: bytes(image[0] ?? picture), audioBytes: bytes(spoken),
+            length, heads: [tracks.video, tracks.audio].map(track => Array.from(track.head).join()).join("|"), voices: voices() });
+    }
+    function read(feed) {
+        const b = feed.rest;
+        let i = 0;
+        if (/mp4/.test(feed.mime)) {
+            for (const box of boxes(b)) {
+                if (box.end > b.length) break;
+                if (box.type === "ftyp") feed.from = box.start;
+                else if (box.type === "moov") { const head = b.slice(feed.from ?? box.start, box.end); begin(feed, head, readMoov(head)); }
+                else if (box.type === "moof") { feed.moof = box; continue; }
+                else if (box.type === "mdat" && feed.moof && feed.facts) accept(feed, b.slice(feed.moof.start, box.end), readMoof(b, feed.moof, feed.facts));
+                if (over) return;
+                if (box.type !== "ftyp") { i = box.end; feed.moof = feed.from = null; }
+            }
+            feed.moof = feed.from = null;
+        } else {
+            for (let item; (item = element(b, i));) {
+                if (item.type === 0x1A45DFA3) {
+                    // Cabeçalho: vai até o fim da descrição das faixas.
+                    let at = element(b, item.end)?.body, inner;
+                    while (at && (inner = element(b, at)) && inner.end <= b.length && inner.type !== 0x1654AE6B) at = inner.end;
+                    if (!inner || inner.end > b.length) break;
+                    const head = b.slice(i, i = inner.end);
+                    begin(feed, head, readHead(head));
+                } else if (item.end > b.length) break;
+                else {
+                    if (item.type === 0x1F43B675 && feed.facts) accept(feed, b.slice(i, item.end), readCluster(b, item, feed.facts));
+                    i = item.end;
+                }
+                if (over) return;
+            }
+        }
+        feed.rest = b.slice(i);
+    }
+    function hook(w) {
+        const { MediaSource: Source, SourceBuffer: Buffer, HTMLMediaElement: Media } = w;
+        if (!Source || hooked.has(Source)) return;
+        hooked.add(Source);
+        const { addSourceBuffer, endOfStream } = Source.prototype, { appendBuffer, abort } = Buffer.prototype;
+        const sound = Object.getOwnPropertyDescriptor(Media.prototype, "muted"), { play } = Media.prototype;
+        const known = new WeakMap();
+        // Nunca sai som deste quadro, nem no instante em que a página dele abre.
+        Object.defineProperty(Media.prototype, "muted", { ...sound, set() { sound.set.call(this, true); } });
+        Media.prototype.play = function () { this.muted = true; return play.call(this); };
+        Source.prototype.addSourceBuffer = function (mime) {
+            const buffer = addSourceBuffer.call(this, mime), kind = /^(video|audio)\//.exec(mime)?.[1];
+            if (kind) {
+                const feed = { source: this, buffer, mime, kind, rest: new Uint8Array(), on: false };
+                known.set(buffer, feed);
+                feeds.add(feed);
+                buffer.addEventListener("updateend", step);
+            }
+            return buffer;
+        };
+        Buffer.prototype.appendBuffer = function (data) {
+            appendBuffer.call(this, data);
+            const feed = known.get(this);
+            // O anúncio tem fonte própria, com outra duração.
+            if (over || !feed || Math.abs(feed.source.duration - (length ?? feed.source.duration)) > 2) return;
+            fed = Date.now();
+            const bytes = ArrayBuffer.isView(data) ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength) : new Uint8Array(data);
+            const rest = new Uint8Array(feed.rest.length + bytes.length);
+            rest.set(feed.rest);
+            rest.set(bytes, feed.rest.length);
+            feed.rest = rest;
+            try { read(feed); } catch { stop("O player entregou o vídeo num formato que o RBDM ainda não conhece."); }
+        };
+        Buffer.prototype.abort = function () {
+            const feed = known.get(this);
+            if (feed) feed.rest = new Uint8Array();
+            return abort.call(this);
+        };
+        Source.prototype.endOfStream = function (...reason) {
+            const result = endOfStream.apply(this, reason);
+            if (!reason.length && [...feeds].some(feed => feed.source === this && feed.on)) { ended = true; setTimeout(step, 0); }
+            return result;
+        };
+    }
+    const front = () => Math.min(tracks.video?.next ?? from, tracks.audio?.next ?? from);
+    function load(at = from) {
+        ended = false;
+        hopped = closing = 0;
+        reached = -Infinity;
+        moved = fed = Date.now();
         player.mute();
-        player.loadVideoById({ videoId: id, startSeconds: 0, suggestedQuality: picture.quality });
-        player.setPlaybackRate(2);
+        player.setPlaybackQualityRange?.(picture.quality, picture.quality);
+        player.loadVideoById({ videoId: id, startSeconds: Math.max(0, Math.floor(at - 1)), suggestedQuality: picture.quality });
     }
-    // O player trocou de qualidade ou de idioma no meio: as partes não combinam. Recomeça, agora já na escolha certa.
-    function again() {
-        if (++restarts > 3) return stop("O player trocou de qualidade durante o download. Tente de novo.");
-        say("reset");
-        current = null;
+    const seek = time => player.seekTo(Math.max(0, time), true);
+    // Pede o vídeo de novo a partir do ponto que falta: o que já foi guardado continua valendo.
+    function reload() {
+        if (++loads > 8) return stop("O player não entregou " + size + "p até o fim. Tente de novo ou escolha outra resolução.");
+        setTimeout(() => { if (!over) load(front()); }, 0);
+    }
+    const code = track => String(track?.getLanguageInfo?.().getId?.() ?? track?.id ?? "").split(".")[0];
+    // Depois de um anúncio o player real volta ao idioma padrão. Devolve a faixa pedida quando ele diz estar em outra.
+    const asked = () => language === "und" ? null : player.getAvailableAudioTracks?.().find(track => code(track) === language);
+    function speech() {
+        const now = code(player.getAudioTrack?.());
+        return now && now !== "und" && now !== language ? asked() : null;
+    }
+    // Prova final: cada faixa tem um tamanho exato, sem o cabeçalho e o índice. Vale o que chegou, não o que o player diz.
+    const voices = () => info.streamingData.adaptiveFormats.filter(f => f.mimeType.startsWith("audio/") && f.contentLength && f.indexRange)
+        .map(f => ({ language: String(f.audioTrack?.id ?? "und").split(".")[0], bytes: Number(f.contentLength) - Number(f.indexRange.end) - 1 }));
+    function wrongSpeech() {
+        const heard = voices().filter(voice => voice.bytes === tracks.audio.size);
+        return language !== "und" && heard.length > 0 && !heard.some(voice => voice.language === language);
+    }
+    // Esta parte chegou inteira. O player descansa até a página dizer se há mais a fazer.
+    function rest() {
+        for (const kind of ["video", "audio"]) if (tracks[kind].held) flush(kind);
+        resting = true;
+        player.pauseVideo?.();
+        say("edge", { audio: tracks.audio.size });
+    }
+    function relearn() {
+        if (++switches > 3) return stop("O player não trocou o idioma do áudio. Tente de novo.");
         tracks = {};
-        setTimeout(() => { if (!over) play(); }, 0);
+        sent = stored = 0;
+        say("reset");
+        const track = asked();
+        if (track) player.setAudioTrack(track);
+        reload();
     }
-    function take(buffer, data) {
-        const { source, kind, mime } = known.get(buffer) ?? {};
-        // O anúncio tem fonte própria, com outra duração.
-        if (over || !kind || !(Math.abs(source.duration - length) <= 2)) return;
-        const bytes = ArrayBuffer.isView(data) ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength).slice() : new Uint8Array(data.slice(0));
-        const first = starts(bytes);
-        if (source !== current) {
-            if (!first) return;
-            if (current) say("reset");
-            current = source;
-            tracks = {};
+    function step() {
+        if (over || !armed || resting) return;
+        const ad = player.classList.contains("ad-showing"), media = player.querySelector("video"), now = Date.now(), done = front();
+        // O navegador só deixa um player começar numa aba visível. Depois de começar, ele continua com a aba atrás.
+        const waiting = document.hidden && !media?.readyState;
+        if (now - told > 200) {
+            told = now;
+            say("progress", { at: Math.max(0, done - from), ad, waiting });
         }
-        let track = tracks[kind];
-        if (first && track) return same(track.head, bytes) ? undefined : again();
-        if (!track) {
-            if (!first) return;
-            track = tracks[kind] = { head: bytes, mime, waiting: [], held: 0, reached: 0 };
+        // Entrega aos poucos: o RBDM recebe um fluxo contínuo, e não um bloco grande de vez em quando.
+        if (now - flushed > 600 && sent - stored < batch) for (const kind of ["video", "audio"]) if (tracks[kind]?.held) flush(kind);
+        if (media?.mediaKeys) return stop("Este vídeo é protegido e não pode ser baixado.");
+        if (player.getPlayerState?.() === 2) player.playVideo();
+        // Durante um anúncio não há o que avançar: ele toca até o fim, sem som, e o vídeo segue.
+        if (ad || waiting || !media) { moved = fed = now; return; }
+        if (tracks.audio && speech()) return relearn();
+        const total = media.duration || length;
+        const complete = kind => {
+            const track = tracks[kind], buffered = [...feeds].find(feed => feed.kind === kind && feed.on)?.buffer;
+            let end = total;
+            try { if (ended && buffered.buffered.length) end = buffered.buffered.end(buffered.buffered.length - 1); } catch { /* Fonte já encerrada. */ }
+            return track && track.next >= Math.max(end, total - 1.5) - .3;
+        };
+        if (tracks.video?.edge && tracks.audio?.edge) return rest();
+        if (limit === Infinity && complete("video") && complete("audio")) {
+            // O último trecho pode ter só alguns milésimos: pede o final e espera o player encerrar, ou 1,5 s sem chegar mais nada.
+            if (!ended && !closing) {
+                closing = now;
+                return seek(Math.max(media.currentTime, total - 1));
+            }
+            if (!ended && now - Math.max(fed, closing) < 1500) return;
+            return !from && wrongSpeech() ? relearn() : rest();
         }
-        track.waiting.push(bytes);
-        track.held += bytes.length;
-        if (track.held >= batch) flush(kind);
+        if (sent - stored > waitingLimit) { moved = fed = now; return; }
+        let end = media.currentTime;
+        for (let i = 0; i < media.buffered.length; i++)
+            if (media.buffered.start(i) <= end + .3 && media.buffered.end(i) > end) end = media.buffered.end(i);
+        // Um trecho se perdeu, ou o player parou de receber: volta ao ponto que falta. Se não bastar, carrega de novo dali.
+        // Internet lenta não conta: enquanto chegam bytes, o trecho grande tem tempo de completar.
+        const late = missing ? now - moved > 1200 : ended ? now - moved > 3000 : now - fed > 8000 || now - moved > 60000;
+        if (late && now - healed > (missing ? 1200 : 5000)) {
+            healed = now;
+            missing = false;
+            if (++tries > 2 || ended) { tries = 0; reload(); } else seek(done - .3);
+        } else if (!media.seeking && end < total - 1 && done > media.currentTime + 2.5 && now - hopped > 700 && now - fed > 60 &&
+            (done - reached > 5 || now - fed > 1500) && ![...feeds].some(feed => feed.on && feed.rest.length)) {
+            // Salta para onde termina o que chegou. Mais que isso gastaria a cota de pedidos do player, e ele pararia até a próxima.
+            hopped = now;
+            reached = done;
+            seek(done + .1);
+        }
     }
-    function reach(buffer) {
-        const { source, kind } = known.get(buffer), track = source === current && tracks[kind];
-        if (over || !track) return;
-        try {
-            for (let i = 0; i < buffer.buffered.length; i++)
-                if (buffer.buffered.start(i) <= track.reached + .3) track.reached = Math.max(track.reached, buffer.buffered.end(i));
-        } catch { /* Fonte já encerrada. */ }
-    }
-    MediaSource.prototype.addSourceBuffer = function (mime) {
-        const buffer = addSourceBuffer.call(this, mime);
-        known.set(buffer, { source: this, mime, kind: /^(video|audio)\//.exec(mime)?.[1] });
-        buffer.addEventListener("updateend", () => reach(buffer));
-        return buffer;
-    };
-    SourceBuffer.prototype.appendBuffer = function (data) {
-        const result = appendBuffer.call(this, data);
-        take(this, data);
-        return result;
-    };
-    MediaSource.prototype.endOfStream = function (...reason) {
-        const result = endOfStream.apply(this, reason);
-        if (!over && this === current && !reason.length) finish();
-        return result;
-    };
-    function finish() {
-        const { video, audio } = tracks;
-        if (!video || !audio || Math.min(video.reached, audio.reached) < length - 3) return again();
-        flush("video");
-        flush("audio");
-        say("done", { video: video.mime, audio: audio.mime });
-        stop();
+    function release() {
+        clearInterval(pulse);
+        window.removeEventListener("message", listen);
+        frame.remove();
+        if (--shared.count === 0) for (const [store, key, value] of shared.kept) value === null ? store.removeItem(key) : store.setItem(key, value);
     }
     function stop(problem) {
         if (over) return;
         over = true;
-        clearInterval(pulse);
-        window.removeEventListener("message", listen);
-        Object.assign(MediaSource.prototype, { addSourceBuffer, endOfStream });
-        SourceBuffer.prototype.appendBuffer = appendBuffer;
         if (problem) say("failed", { message: problem });
-        try {
-            player.setPlaybackQualityRange?.("auto", "auto");
-            player.setPlaybackRate(before.rate);
-            if (!before.muted) player.unMute();
-            // Se a pessoa já foi para outro vídeo, a posição é dele.
-            if (player.getVideoData?.().video_id === id) { player.seekTo(before.time, true); player.pauseVideo(); }
-        } catch { /* O player foi trocado: nada a devolver. */ }
+        release();
     }
     function listen(event) {
-        if (event.source === window && event.data?.rbdm === token && event.data.type === "cancel") stop();
+        if (event.source !== window || event.data?.rbdm !== token) return;
+        if (event.data.type === "cancel") stop();
+        else if (event.data.type === "stored") { stored += event.data.bytes; step(); }
+        else if (event.data.type === "tick") step();
+        else if (event.data.type === "again") { limit = Infinity; resting = false; relearn(); }
+        else if (event.data.type === "range") {
+            // Ficou também com a parte seguinte: continua de onde estava.
+            limit = event.data.to ?? Infinity;
+            for (const [kind, track] of Object.entries(tracks)) {
+                const spare = track.spare;
+                track.edge = false;
+                track.spare = [];
+                for (const [bytes, time] of spare) accept({ on: true, kind }, bytes, time);
+            }
+            if (!resting) return;
+            resting = missing = false;
+            moved = fed = Date.now();
+            player.playVideo();
+        }
     }
     window.addEventListener("message", listen);
-    const pulse = setInterval(() => {
-        if (player.getVideoData?.().video_id !== id) return stop("O vídeo mudou antes de terminar o download.");
-        // O idioma só pode ser pedido depois que o vídeo carrega. Se trocar a faixa, o começo é refeito.
-        if (language !== "und" && current) {
-            const code = track => String(track?.getLanguageInfo?.().getId?.() ?? track?.id ?? "").split(".")[0];
-            const wanted = (player.getAvailableAudioTracks?.() ?? []).find(track => code(track) === language);
-            if (wanted && code(player.getAudioTrack?.()) !== language) player.setAudioTrack(wanted);
-        }
-        const reached = Math.min(tracks.video?.reached ?? 0, tracks.audio?.reached ?? 0);
-        say("progress", { done: length ? Math.min(1, reached / length) : 0, ad: player.classList.contains("ad-showing"), paused: player.getPlayerState?.() === 2 });
-    }, 700);
-    play();
+    document.body.append(frame);
+    const failed = message => { if (!over) { over = true; release(); } return refuse(message); };
+    for (const until = Date.now() + 25000; !over; await sleep(20)) {
+        try {
+            view = frame.contentWindow;
+            hook(view);
+            player = view.document.querySelector("#movie_player");
+            info = player?.getPlayerResponse?.();
+            if (info?.videoDetails?.videoId === id && player.loadVideoById) break;
+        } catch { /* Ainda navegando, ou fora do YouTube. */ }
+        if (Date.now() > until) return failed("O player do YouTube não abriu. Recarregue a página e tente de novo.");
+    }
+    if (over) return refuse("Download cancelado.");
+    if (info.playabilityStatus?.status !== "OK")
+        return failed("O YouTube não liberou este vídeo" + (info.playabilityStatus?.reason ? ": " + info.playabilityStatus.reason : "."));
+    if (info.videoDetails.isLive) return failed("Aguarde o fim da transmissão ao vivo.");
+    picture = (info.streamingData?.adaptiveFormats ?? []).find(f => f.mimeType?.startsWith("video/") && f.quality &&
+        !f.drmFamilies?.length && !f.drmTrackType && Math.min(f.width, f.height) === size);
+    if (!picture) return failed("O player não oferece esta resolução.");
+    length = Number(info.videoDetails.lengthSeconds);
+    load();
+    // O idioma só pode ser pedido depois que o vídeo carrega. Só então a cópia começa, para não misturar dois idiomas.
+    if (language !== "und") for (let tries = 0, until = Date.now() + 15000; !over && Date.now() < until; await sleep(150)) {
+        const offered = player.getAvailableAudioTracks?.() ?? [], wanted = offered.find(track => code(track) === language);
+        if (offered.length && !wanted) return failed("O player não oferece este idioma.");
+        if (!wanted) continue;
+        if (code(player.getAudioTrack?.()) === language) break;
+        if (tries++ > 4) return failed("O player não trocou o idioma do áudio. Tente de novo.");
+        player.setAudioTrack(wanted);
+        await sleep(400);
+    }
+    if (over) return refuse("Download cancelado.");
+    // O que já estava no player antes daqui pode ser de outra qualidade ou idioma: só vale depois de um cabeçalho novo.
+    for (const feed of feeds) feed.on = false;
+    armed = true;
+    load();
+    pulse = setInterval(step, 100);
     return { ok: true, width: picture.width, height: picture.height, fps: picture.fps ?? 0 };
 }
 
@@ -473,7 +786,12 @@ function pageList({ title, files }) {
     for (const f of files.filter(f => mime(f).startsWith("video/") && f.height > 0 && f.width > 0 && !/premium/i.test(f.label ?? "") &&
         (whole(f) || tracks.length)).sort((a, b) => b.height - a.height || tracks.length && whole(a) - whole(b) ||
             (b.fps ?? 0) - (a.fps ?? 0) || /avc1/.test(mime(b)) - /avc1/.test(mime(a)) || (b.rate ?? 0) - (a.rate ?? 0))) {
-        if (formats.some(x => x.height === f.height)) continue;
+        // O player escolhe o codificador: vale o tamanho do maior, para o anunciado nunca ser menor que o arquivo.
+        const listed = formats.find(x => x.height === f.height);
+        if (listed) {
+            if (size(f) > (listed.videoBytes ?? 0)) listed.bytes = listed.videoBytes = size(f);
+            continue;
+        }
         const ext = mime(f).startsWith("video/mp4") ? "mp4" : "webm";
         formats.push({ height: f.height, width: f.width, fps: f.fps ?? 0, format: whole(f) ? String(f.id) : f.id + "+0", ext,
             bytes: size(f), language: "und", videoBytes: size(f), videoExt: ext, premium: false });
@@ -537,6 +855,42 @@ async function send(command, incognito) {
         return { ok: false, message: detail };
 
     }
+}
+
+// Os trechos de um vídeo vão todos por uma conexão só. Abrir a ponte a cada um custava 0,2 s e segurava a velocidade.
+const lines = new Map();
+function deliver(command) {
+    const id = command.capture;
+    let line = lines.get(id);
+    return new Promise((resolve, reject) => {
+        if (!line) {
+            const port = api.runtime.connectNative(host), asked = [];
+            line = { port, asked };
+            lines.set(id, line);
+            port.onMessage.addListener(reply => asked.shift()?.resolve(reply));
+            port.onDisconnect.addListener(() => {
+                void api.runtime.lastError;
+                if (lines.get(id)?.port === port) lines.delete(id);
+                for (const item of asked.splice(0)) item.reject();
+            });
+        }
+        clearTimeout(line.idle);
+        line.idle = setTimeout(() => hangUp(id), 60000);
+        line.asked.push({ resolve, reject });
+        line.port.postMessage(command);
+    }).catch(() => send(command)).then(reply => {
+        // Sem conexão, vai como mensagem avulsa. Um trecho que já estava gravado é recusado pela posição, nunca repetido.
+        if (command.command === "captureDone" || command.command === "captureDrop") hangUp(id);
+        return reply;
+    });
+}
+function hangUp(id) {
+    const line = lines.get(id);
+    if (!line) return;
+    lines.delete(id);
+    clearTimeout(line.idle);
+    line.port.disconnect();
+    for (const item of line.asked.splice(0)) item.reject();
 }
 
 function clientName() {
@@ -682,7 +1036,7 @@ api.runtime.onMessage.addListener((message, sender, respond) => {
         return true;
     }
     if (sender.tab && sender.frameId === 0 &&
-        ["pageFormats", "formats", "video", "youtubeFile", "captureStart", "capturePart", "captureDrop", "captured"].includes(message?.command)) {
+        ["pageFormats", "formats", "video", "youtubeFile", "captureStart", "capturePart", "captureReset", "captureWait", "captureTick", "captureDone", "captureDrop", "captured"].includes(message?.command)) {
         const page = new URL(sender.url);
         if (!["https://www.youtube.com", "https://m.youtube.com"].includes(page.origin)) return false;
         // YouTube replaces the visible URL without replacing the sender document.
@@ -697,19 +1051,25 @@ api.runtime.onMessage.addListener((message, sender, respond) => {
             return true;
         }
         if (message.command === "captureStart") {
-            const { token, size, language } = message;
-            if (!/^[0-9a-f]{32}$/.test(token) || !Number.isInteger(size) || !/^[a-zA-Z0-9-]{1,35}$/.test(language)) return false;
-            api.scripting.executeScript({ target: { tabId: sender.tab.id }, world: "MAIN", func: capturePlayer, args: [token, id, size, language] })
+            const { token, size, language, from, to } = message;
+            if (!/^[0-9a-f]{32}$/.test(token) || !Number.isInteger(size) || !/^[a-zA-Z0-9-]{1,35}$/.test(language) ||
+                !(from >= 0) || to !== null && !(to > from)) return false;
+            api.scripting.executeScript({ target: { tabId: sender.tab.id }, world: "MAIN", func: capturePlayer, args: [token, id, size, language, from, to] })
                 .then(([{ result }]) => respond(result), () => respond({ ok: false, message: "A extensão não alcançou o player. Recarregue a página." }));
             return true;
         }
-        if (message.command === "capturePart" || message.command === "captureDrop") {
-            const { command, capture, track, offset, data } = message;
-            send({ command, capture, track, offset, data }).then(respond);
+        if (message.command === "captureTick") {
+            setTimeout(() => respond({ ok: true }), 200);
+            return true;
+        }
+        if (message.command.startsWith("capture") && message.command !== "captured") {
+            const { command, capture, track, offset, size, data } = message;
+            if (!/^[0-9a-f]{32}$/.test(capture)) return false;
+            deliver({ command, capture, track, offset, size, data }).then(respond);
             return true;
         }
         if (message.command === "captured") {
-            // O RBDM confere o tamanho das faixas recebidas antes de juntar. Vai sem conta: não há mais nada a pedir ao YouTube.
+            // O item aparece no RBDM já no começo e acompanha a chegada das partes. Vai sem conta: o RBDM não pede nada ao YouTube.
             send({ command: "video", url: "https://www.youtube.com/watch?v=" + id, fileName: message.title, video: message.video }).then(respond);
             return true;
         }

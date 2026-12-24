@@ -47,7 +47,7 @@
           <header>Baixar com RBDM<button type="button" aria-label="Fechar"><svg width="16" height="16" viewBox="0 0 16 16" stroke="currentColor" stroke-width="1.6"><path d="M3 3l10 10M13 3L3 13"/></svg></button></header>
           <div id="choices" aria-live="polite"></div>
         </section>`;
-        globalThis.rbdmButton(root);
+        const settle = globalThis.rbdmButton(root, () => container.getBoundingClientRect());
         const trigger = root.querySelector("#trigger");
         const panel = root.querySelector("#panel");
         const choices = root.querySelector("#choices");
@@ -112,5 +112,6 @@
         document.addEventListener("fullscreenchange", cover);
         window.addEventListener("resize", cover);
         container.append(host);
+        new ResizeObserver(settle).observe(container);
     }
 })();

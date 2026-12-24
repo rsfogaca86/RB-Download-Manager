@@ -7,7 +7,7 @@
     let stopped = false;
     globalThis.rbdmStop = () => {
         stopped = true;
-        saving?.end();
+        for (const job of [...downloads.values()]) job.end();
         clearInterval(watch);
         playerMode.disconnect();
         host.remove();
@@ -40,7 +40,7 @@
       <div id="choices" aria-live="polite"></div>
       <footer id="extra" hidden><p></p><button type="button" hidden>Conectar conta do YouTube</button></footer>
     </section>`;
-    globalThis.rbdmButton(root);
+    const settle = globalThis.rbdmButton(root, () => host.parentElement?.getBoundingClientRect());
     const trigger = root.querySelector("#trigger");
     const panel = root.querySelector("#panel");
     const choices = root.querySelector("#choices");
@@ -61,7 +61,8 @@
             if (version === generation) message(reply?.message || "Confira a conexão com o RBDM.");
         } catch { if (version === generation) message("Confira a conexão com o RBDM."); }
     });
-    let current, generation = 0, resume = null, saving = null;
+    let current, generation = 0, resume = null;
+    const downloads = new Map();
     const videoId = () => location.pathname === "/watch" ? new URL(location.href).searchParams.get("v") :
         location.pathname.match(/^\/shorts\/([\w-]{11})$/)?.[1];
     function close() {
@@ -130,74 +131,180 @@
         resume = null;
         void open(wanted);
     });
-    // Sem conta e sem consulta ao YouTube: o player da página toca o vídeo e o RBDM guarda o que ele recebe.
-    async function saveFromPlayer(pick, title, state) {
-        const id = videoId(), token = crypto.randomUUID().replaceAll("-", "");
-        saving?.end();
-        let store = token, sizes = { video: 0, audio: 0 }, line = Promise.resolve(), over = false, quiet = false;
-        const drop = () => { const capture = store; line = line.then(() => api.runtime.sendMessage({ command: "captureDrop", id, capture })).catch(() => {}); };
-        const job = saving = { id, text: "Preparando o player…", show() {
-            if (panel.hidden || saving !== job) return;
+    // Sem conta e sem programa externo: players invisíveis do próprio YouTube recebem o vídeo e o RBDM guarda as partes.
+    // O item entra na lista do RBDM assim que o vídeo começa a chegar, e a pessoa continua assistindo ou troca de vídeo.
+    async function download(pick, title, state) {
+        const id = videoId(), hex = () => crypto.randomUUID().replaceAll("-", ""), capture = hex();
+        // Cada faixa do vídeo longo tem o seu player. A primeira manda: se outra falhar ou demorar, a vizinha assume o trecho.
+        const lanes = [], first = { n: 0, from: 0, to: null };
+        let over = false, opened = false, finished = false, meta, heads, open;
+        let line = new Promise(resolve => { open = resolve; });
+        const here = () => !stopped && !panel.hidden && id === videoId();
+        const ask = (command, data = {}) => api.runtime.sendMessage({ command, id, capture, ...data });
+        const post = (lane, type, data = {}) => window.postMessage({ rbdm: lane.token, type, ...data }, location.origin);
+        const alive = setInterval(() => { if (opened) ask("captureWait").catch(() => {}); }, 20000);
+        // Fechar a aba no meio perderia o download: o navegador pergunta antes.
+        const leaving = event => event.preventDefault();
+        // Numa aba escondida o navegador só acorda a página uma vez por minuto: quem marca o ritmo é a extensão.
+        let beating = false;
+        async function beat() {
+            if (beating) return;
+            beating = true;
+            while (!over && document.hidden) {
+                try { await ask("captureTick"); } catch { await new Promise(resolve => setTimeout(resolve, 1000)); }
+                for (const lane of lanes) post(lane, "tick");
+            }
+            beating = false;
+        }
+        const left = () => job.end();
+        const job = { text: "Abrindo " + pick.caption + "…", show() {
+            if (!here() || downloads.get(id) !== job) return;
+            generation++;
             message(job.text);
             const button = document.createElement("button");
             button.type = "button";
             button.textContent = "Cancelar";
             button.addEventListener("click", event => { if (event.isTrusted) { job.end(); close(); } });
             choices.append(button);
-            note("O vídeo toca sem som e acelerado enquanto baixa. Deixe esta aba aberta.");
+            note((opened ? "Confirme o arquivo e a pasta no RBDM. " : "") + "Você pode continuar assistindo ou trocar de vídeo. Só não feche esta aba até terminar.");
         }, end(text) {
             if (over) return;
             over = true;
+            clearInterval(alive);
             window.removeEventListener("message", listen);
-            window.postMessage({ rbdm: token, type: "cancel" }, location.origin);
-            if (!quiet) drop();
-            if (saving === job) saving = null;
-            if (text && !stopped && !panel.hidden && id === videoId()) {
-                accessOptions(id, ++generation, text, state, pick);
-            }
+            window.removeEventListener("beforeunload", leaving);
+            window.removeEventListener("pagehide", left);
+            document.removeEventListener("visibilitychange", beat);
+            for (const lane of lanes) post(lane, "cancel");
+            open();
+            if (!finished && opened) line = line.then(() => ask("captureDrop")).catch(() => {});
+            downloads.delete(id);
+            if (text && here()) accessOptions(id, ++generation, text, state, pick);
         } };
+        downloads.set(id, job);
         function say(text) { if (job.text !== text) { job.text = text; job.show(); } }
         const encode = data => new Promise((resolve, reject) => {
             const reader = new FileReader();
             reader.onload = () => resolve(reader.result.slice(reader.result.indexOf(",") + 1));
             reader.onerror = reject;
-            reader.readAsDataURL(new Blob([data]));
+            reader.readAsDataURL(data);
         });
-        let meta;
-        async function listen(event) {
-            const data = event.data;
-            if (event.source !== window || data?.rbdm !== token || over) return;
-            if (data.type === "progress") say(data.ad ? "Aguardando o anúncio terminar…" : data.paused ? "Vídeo pausado. Toque para continuar o download." :
-                "Baixando " + pick.caption + " pelo player… " + Math.floor(data.done * 100) + "%");
-            else if (data.type === "failed") job.end(String(data.message));
-            else if (data.type === "reset") { drop(); store = crypto.randomUUID().replaceAll("-", ""); sizes = { video: 0, audio: 0 }; }
-            else if (data.type === "part" && data.track in sizes) {
-                const capture = store, offset = sizes[data.track];
-                const blob = new Blob([data.data]);
-                sizes[data.track] += blob.size;
-                line = line.then(async () => {
-                    if (over) return;
-                    const reply = await api.runtime.sendMessage({ command: "capturePart", id, capture, track: data.track, offset, data: await encode(blob) });
-                    if (!reply?.ok) job.end(reply?.message || "O RBDM não guardou o vídeo. Confira a conexão.");
-                }).catch(() => job.end("Confira a conexão com o RBDM."));
-            } else if (data.type === "done") {
-                say("Montando o arquivo no RBDM…");
-                await line;
+        function next(work) {
+            line = line.then(async () => {
                 if (over) return;
-                // Recipiente que aceita as duas faixas sem converter.
-                const web = /webm|av01/.test(data.video) && /opus/.test(data.audio);
-                const ext = web ? "webm" : /avc1|av01|hvc1|hev1/.test(data.video) && /mp4a/.test(data.audio) ? "mp4" : "mkv";
-                const reply = await api.runtime.sendMessage({ command: "captured", id, title, video: { ...meta, format: "captured", ext, premium: false,
-                    language: pick.language === "und" ? null : pick.language, bytes: sizes.video + sizes.audio, videoBytes: sizes.video, capture: store } }).catch(() => null);
-                quiet = reply?.ok === true;
-                if (quiet && !panel.hidden) { generation++; message(reply.message); note(""); }
-                job.end(quiet ? undefined : reply?.message || "Confira a conexão com o RBDM.");
+                const reply = await work();
+                if (!reply?.ok) job.end(reply?.message || "O RBDM não guardou o vídeo. Confira a conexão.");
+            }).catch(() => job.end("Confira a conexão com o RBDM."));
+        }
+        function launch(lane) {
+            Object.assign(lane, { token: hex(), video: 0, audio: 0, at: 0, started: false, edge: false });
+            lanes.push(lane);
+            return ask("captureStart", { token: lane.token, size: pick.size, language: pick.language, from: lane.from, to: lane.to })
+                .catch(() => null);
+        }
+        function clear(lane) {
+            if (lane.video || lane.audio) next(() => ask("captureReset", { track: String(lane.n) }));
+            lane.video = lane.audio = lane.at = 0;
+        }
+        // Dispensa um player: o trecho dele passa para o anterior.
+        function drop(lane) {
+            const place = lanes.indexOf(lane);
+            if (over || place < 1) return;
+            lanes.splice(place, 1);
+            post(lane, "cancel");
+            clear(lane);
+            const before = lanes[place - 1];
+            before.to = lane.to;
+            before.edge = false;
+            post(before, "range", { to: lane.to });
+        }
+        const alone = () => { while (lanes.length > 1) drop(lanes.at(-1)); };
+        function split(length) {
+            // Um player basta para vídeo curto. Com outro download nesta aba, também: são muitos players para o computador.
+            const most = downloads.size > 1 ? 1 : navigator.deviceMemory <= 4 ? 2 : 3, count = Math.min(most, Math.ceil(length / 180));
+            if (count < 2) return;
+            const cut = n => Math.round(length * n / count);
+            first.to = cut(1);
+            post(first, "range", { to: first.to });
+            for (let n = 1; n < count; n++) {
+                const lane = { n, from: cut(n), to: n === count - 1 ? null : cut(n + 1) };
+                void launch(lane).then(reply => { if (!reply?.ok) drop(lane); });
+            }
+        }
+        async function start(data) {
+            // Recipiente que aceita as duas faixas sem converter.
+            const web = /webm|av01/.test(data.video) && /opus/.test(data.audio);
+            const ext = web ? "webm" : /avc1|av01|hvc1|hev1/.test(data.video) && /mp4a/.test(data.audio) ? "mp4" : "mkv";
+            const reply = await ask("captured", { title, video: { ...meta, format: "captured", ext, premium: false,
+                language: pick.language === "und" ? null : pick.language, bytes: data.videoBytes + data.audioBytes, videoBytes: data.videoBytes, capture } }).catch(() => null);
+            if (!reply?.ok) return job.end(reply?.message || "Confira a conexão com o RBDM.");
+            opened = true;
+            if (over) return void ask("captureDrop").catch(() => {});
+            job.show();
+            open();
+        }
+        function progress() {
+            const busy = lanes.filter(lane => !lane.edge), all = test => busy.length > 0 && busy.every(test);
+            const share = heads ? Math.min(1, lanes.reduce((n, lane) => n + lane.at, 0) / heads.length) : 0;
+            say(all(lane => lane.waiting) ? "Deixe esta aba à vista para o download começar." :
+                all(lane => lane.ad || lane.waiting) ? "Aguardando o anúncio terminar…" :
+                "Baixando " + pick.caption + "… " + Math.floor(share * 100) + "%");
+        }
+        // Todas as partes chegaram. O tamanho do som, exato em cada idioma, confirma que elas são da mesma faixa.
+        function finish() {
+            const sum = kind => lanes.reduce((n, lane) => n + lane[kind], 0), sound = lanes.reduce((n, lane) => n + lane.sound, 0);
+            if (lanes.length > 1 && !heads.voices.some(voice => voice.bytes === sound && (pick.language === "und" || voice.language === pick.language))) {
+                alone();
+                return post(first, "again");
+            }
+            next(async () => {
+                const reply = await ask("captureDone", { size: sum("video"), offset: sum("audio") });
+                if (reply?.ok) {
+                    finished = true;
+                    job.end();
+                    if (here()) { generation++; message(pick.caption + " baixado. O RBDM está montando o arquivo."); note(""); }
+                }
+                return reply;
+            });
+        }
+        function listen(event) {
+            const data = event.data, lane = event.source === window && !over && lanes.find(item => item.token === data?.rbdm);
+            if (!lane) return;
+            if (data.type === "progress") { Object.assign(lane, { at: data.at, ad: data.ad, waiting: data.waiting }); progress(); }
+            else if (data.type === "failed") lane === first ? job.end(String(data.message)) : drop(lane);
+            else if (data.type === "meta") {
+                lane.started = true;
+                if (lane === first) {
+                    heads = { text: data.heads, length: data.length, voices: data.voices };
+                    void start(data);
+                    split(data.length);
+                } else if (data.heads !== heads.text) drop(lane);
+            } else if (data.type === "reset") {
+                // O primeiro mudou de formato: o que os outros guardaram não combina mais.
+                if (lane === first) alone();
+                clear(lane);
+            } else if (data.type === "part" && ["video", "audio"].includes(data.track)) {
+                const offset = lane[data.track], blob = new Blob([data.data]);
+                lane[data.track] += blob.size;
+                next(async () => {
+                    const reply = await ask("capturePart", { track: data.track + (lane.n || ""), offset, data: await encode(blob) });
+                    post(lane, "stored", { bytes: blob.size });
+                    return reply;
+                });
+            } else if (data.type === "edge") {
+                Object.assign(lane, { edge: true, sound: data.audio });
+                const after = lanes[lanes.indexOf(lane) + 1];
+                if (after && !after.started) drop(after);
+                else if (lanes.every(item => item.edge)) finish();
             }
         }
         window.addEventListener("message", listen);
-        generation++;
+        window.addEventListener("beforeunload", leaving);
+        window.addEventListener("pagehide", left);
+        document.addEventListener("visibilitychange", beat);
+        void beat();
         job.show();
-        const started = await api.runtime.sendMessage({ command: "captureStart", id, token, size: pick.size, language: pick.language }).catch(() => null);
+        const started = await launch(first);
         if (!started?.ok) return job.end(started?.message || "Recarregue a página e tente de novo.");
         meta = { width: started.width, height: started.height, fps: Math.min(1000, Math.round(started.fps)) };
     }
@@ -213,7 +320,7 @@
             });
             choices.append(button);
         }
-        action(["off", "available", "signedOut"].includes(state) ? "Tentar de novo sem conta" : "Tentar de novo", () => open(wanted));
+        action("Tentar de novo", () => open(wanted));
         for (const file of availableFiles(id)) {
             action(file.height + "p · MP4 do player", async () => {
                 message("Verificando arquivo…");
@@ -227,7 +334,8 @@
                 } catch { if (version === generation) message("Teste a conexão com o RBDM."); }
             });
         }
-        // A conta só é necessária para Premium: numa recusa ela vem por último, como opção.
+        // A conta só acrescenta os formatos Premium: não ajuda quando uma resolução comum falha.
+        if (wanted && !wanted.premium) state = null;
         if (state === "off") action("Opcional: conectar conta do YouTube", () => connect(wanted));
         if (state === "available") action("Opcional: " + (wanted ? "baixar " + wanted.caption + " com" : "usar") + " a conta da janela normal", () => normalAccount(true, wanted));
         if (wanted) action("Voltar às resoluções", () => open());
@@ -288,11 +396,12 @@
     // lista, acrescenta os formatos Premium da conta e fornece o formato exato que será baixado.
     async function open(wanted = null) {
         const id = videoId(), version = ++generation;
-        if (saving?.id === id) {
+        if (downloads.has(id)) {
             trigger.setAttribute("aria-expanded", "true");
             playlistButton.hidden = true;
             panel.hidden = false;
-            return saving.show();
+            current = id;
+            return downloads.get(id).show();
         }
         const alive = () => version === generation && id === videoId();
         let list = null, select = null, rows = null, chosen = null, state = "off";
@@ -302,16 +411,26 @@
         panel.hidden = false;
         message("Consultando resoluções disponíveis…");
         note("");
-        const query = consult(id, alive, text => { if (chosen || !list) message(text); else note(text); });
-        const known = await api.runtime.sendMessage({ command: "pageFormats", id }).catch(() => null);
-        if (!alive()) return;
+        let known = null;
+        // Ao trocar de vídeo, o player leva um instante para conhecer as resoluções do novo.
+        for (let tries = 0; tries < 12 && !known?.ok; tries++) {
+            if (tries) await new Promise(resolve => setTimeout(resolve, 500));
+            known = await api.runtime.sendMessage({ command: "pageFormats", id }).catch(() => null);
+            if (!alive()) return;
+        }
         state = known?.accountState ?? state;
+        // A consulta pela conta serve só para os formatos Premium. Os demais vêm do player, sem consulta nenhuma.
+        const query = connected(state) ? consult(id, alive, text => { if (chosen || !list) message(text); else note(text); }) : null;
         if (known?.ok) show(known);
         if (wanted && list) void choose(wanted);
         else if (list) note(connected(state) ? "Conta conectada. Procurando formatos Premium…" :
             state === "available" ? "Opcional: use a conta da janela normal para ver também os formatos Premium." :
             state === "signedOut" ? "Opcional: entre no YouTube nesta janela para ver também os formatos Premium." :
             "Opcional: conecte sua conta para ver também os formatos Premium.", { offer: state });
+        if (!query) {
+            if (!list) message("O YouTube não ofereceu resoluções para este vídeo. Recarregue a página e tente de novo. Transmissões ao vivo só depois de terminarem.");
+            return;
+        }
         const result = await query;
         if (!alive()) return;
         state = result?.accountState ?? state;
@@ -325,8 +444,7 @@
         } else if (!list) {
             if (result?.needsSignIn) accessOptions(id, version, signInHelp(state), state);
             else message(result?.message || "Nenhuma resolução disponível.");
-        } else note("Escolha a resolução: o RBDM baixa pelo player desta página, sem conta.",
-            { offer: result?.needsSignIn && state !== "borrowed" ? state : null });
+        } else note("O YouTube não aceitou a sua conta agora. As resoluções comuns continuam disponíveis.", { offer: state });
 
         function show(next) {
             const codes = languagesOf(next);
@@ -354,7 +472,8 @@
                 button.textContent = caption(video) + (video.fps > 30 ? " · " + video.fps + " fps" : "");
                 button.title = video.width + " × " + video.height;
                 const detail = document.createElement("span");
-                detail.textContent = video.ext.toUpperCase() + (video.bytes ? " · ≈ " + size(video.bytes) : "");
+                // O player escolhe o codificador na hora; o tamanho mostrado é o do maior deles.
+                detail.textContent = video.premium ? video.ext.toUpperCase() + (video.bytes ? " · ≈ " + size(video.bytes) : "") : video.bytes ? "Até " + size(video.bytes) : "";
                 button.append(detail);
                 button.addEventListener("click", event => {
                     if (event.isTrusted && alive())
@@ -365,13 +484,12 @@
         }
         async function choose(pick) {
             chosen = pick;
+            if (!pick.premium && known?.ok) return void download(pick, titleFor(pick.language, known.title), state);
             message("Preparando " + pick.caption + "…");
             note("");
             const reply = await query;
             if (!alive()) return;
             state = reply?.accountState ?? state;
-            // Recusado fora do navegador, mas o player desta página já recebe o vídeo: salva por ele, sem conta.
-            if (!reply?.ok && !pick.premium && known?.ok) return void saveFromPlayer(pick, titleFor(pick.language, known.title), state);
             if (reply?.needsSignIn) return accessOptions(id, version, signInHelp(state), state, pick);
             if (!reply?.ok || !reply.formats?.length) return accessOptions(id, version, reply?.message || "O RBDM não conseguiu consultar este vídeo.", state === "off" ? "" : state, pick);
             const codes = languagesOf(reply);
@@ -388,13 +506,6 @@
                     title: titleFor(language, reply.title) });
                 if (version !== generation) return;
                 message(sent.message);
-                if (sent.ok && known?.ok && !pick.premium) {
-                    const button = document.createElement("button");
-                    button.type = "button";
-                    button.textContent = "Falhou no RBDM? Baixar pelo player";
-                    button.addEventListener("click", event => { if (event.isTrusted && alive()) void saveFromPlayer(pick, titleFor(language, reply.title), state); });
-                    choices.append(button);
-                }
             } catch { if (version === generation) message("Confira a conexão com o RBDM."); }
         }
     }
@@ -416,7 +527,6 @@
         try { connected = Boolean(api.runtime?.id); } catch { /* Contexto encerrado. */ }
         if (!connected) return globalThis.rbdmStop();
         const id = videoId();
-        if (saving && saving.id !== id) saving.end();
         if (id !== current) { close(); current = id; }
         const player = document.querySelector("ytd-reel-video-renderer[is-active] #movie_player") ||
             document.querySelector("#movie_player, #player-container-id, #player-container");
@@ -436,6 +546,7 @@
             return;
         }
         if (host.parentElement !== player) player.append(host);
+        settle();
     }
     document.addEventListener("fullscreenchange", attach);
     document.addEventListener("webkitfullscreenchange", attach);

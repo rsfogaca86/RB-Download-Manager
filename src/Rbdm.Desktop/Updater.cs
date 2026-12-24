@@ -322,7 +322,9 @@ internal sealed class Updater : IDisposable
         catch { Write-Log "Falha: $_" }
         Set-Step $text[4]
         Remove-Item -LiteralPath $Lock -Force -ErrorAction SilentlyContinue
-        Start-Process -FilePath $launcher -WorkingDirectory $Target
+        # Pelo Explorador: aberto daqui, o RBDM herdaria a proteção contra redirecionamento do instalador, que bloqueia
+        # pastas de destino e programas alcançados por um atalho de pasta (WinError 448).
+        Start-Process -FilePath (Join-Path $env:windir 'explorer.exe') -ArgumentList ('"{0}"' -f $launcher)
         Start-Sleep -Seconds 2
         $form.Close()
         """;

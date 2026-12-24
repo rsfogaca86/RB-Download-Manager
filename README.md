@@ -27,7 +27,7 @@ Gerenciador de downloads para Windows 10 e 11. Acelera downloads dividindo o arq
 
 ## Vídeos desta aba
 
-A detecção já vem ativada. Reproduza o vídeo e clique no botão do RBDM sobre o player ou escolha **Baixar** em **Vídeos desta aba**. Confirme o destino no RBDM. A lista vem da melhor qualidade para a pior e avisa quando a opção é só áudio ou não tem áudio. Se houver vários links HLS, prefira a opção com "melhor de".
+A detecção já vem ativada. Reproduza o vídeo e clique no botão do RBDM sobre o player (arraste-o se ele estiver atrapalhando) ou escolha **Baixar** em **Vídeos desta aba**. Confirme o destino no RBDM. A lista vem da melhor qualidade para a pior e avisa quando a opção é só áudio ou não tem áudio. Se houver vários links HLS, prefira a opção com "melhor de".
 
 ## Torrents
 
@@ -39,7 +39,7 @@ Para abrir magnets de qualquer programa com o RBDM, clique em **Usar o RBDM** na
 
 ## Conta do YouTube
 
-As resoluções e os idiomas aparecem sem conta. Conectar a conta é opcional: na lista, clique em **Conectar conta do YouTube** e aceite a permissão para ver também os formatos Premium da sua assinatura. A conta só é necessária para Premium. Quando o YouTube recusa o download fora do navegador, a extensão salva o vídeo pelo player da própria página, sem conta: ele toca sem som e acelerado, e a aba precisa ficar aberta até terminar. Vídeos longos demoram mais por esse caminho. Os cookies do YouTube vão só para o RBDM no mesmo computador e não ficam na fila nem no histórico. Para retirar o acesso, clique em **Desconectar conta** no painel da extensão.
+As resoluções, os idiomas e o download funcionam sem conta. Conectar a conta é opcional: na lista, clique em **Conectar conta do YouTube** e aceite a permissão para ver também os formatos Premium da sua assinatura. A conta só é necessária para Premium. O vídeo chega pelo próprio navegador, em players invisíveis e sem som (até três nos vídeos longos, para aproveitar a internet), e o item aparece na lista do RBDM com o progresso. Você pode continuar assistindo ou abrir outro vídeo; só não feche a aba até terminar. Os cookies do YouTube vão só para o RBDM no mesmo computador e não ficam na fila nem no histórico. Para retirar o acesso, clique em **Desconectar conta** no painel da extensão.
 
 Use vídeos que você tem autorização para baixar. O RBDM precisa de um arquivo ou manifesto HTTP(S) acessível sem a sessão do navegador. DRM, transmissões ao vivo e players que só expõem fragmentos podem impedir o download.
 

@@ -21,8 +21,10 @@ function fakePlayer() {
     const adaptiveFormats = [picture(356, 1080, "vp9", "1080p Premium"), picture(248, 1080, "vp9"), picture(137, 1080, "avc1.640028"), picture(136, 720, "avc1.4d401f")];
     for (const [id, tags] of [["en.4", "acont original lang en"], ["pt-BR.3", "acont dubbed lang pt-BR"], ["ja.3", "acont dubbed lang ja"]])
         adaptiveFormats.push(sound(140, id, tags), sound(251, id, tags, "webm"));
-    document.querySelector("#movie_player").getPlayerResponse = () => ({ videoDetails: { videoId: "AAAAAAAAAAA", title: "Teste" },
-        playabilityStatus: { status: "OK" }, streamingData: { adaptiveFormats } });
+    // O download em si é conferido em captura.cjs. Aqui o player invisível recusa, para conferir o aviso e a nova tentativa.
+    const refused = { status: "LOGIN_REQUIRED", reason: "Confirme que você não é um robô" };
+    Object.assign(document.querySelector("#movie_player"), { loadVideoById() {}, getPlayerResponse: () => ({ videoDetails: { videoId: "AAAAAAAAAAA", title: "Teste" },
+        playabilityStatus: window === top ? { status: "OK" } : refused, streamingData: { adaptiveFormats } }) });
 }
 const video = "https://www.youtube.com/watch?v=AAAAAAAAAAA";
 const page = '<!doctype html><body style="margin:0"><div id="movie_player" style="position:relative;width:900px;height:600px;background:#222"><video></video></div><script>(' + fakePlayer + ')()</script>';
@@ -110,7 +112,7 @@ async function immediate(driver) {
     await driver.goto(video);
     await press(driver, panel + '?.querySelector("#trigger")');
     const first = await until(driver, labels, "Lista imediata");
-    check(/^1080pMP4[^|]*\|720pMP4[^|]*$/.test(first), "Resoluções da página: " + first);
+    check(/^1080pAté [^|]*\|720pAté [^|]*$/.test(first), "Resoluções da página: " + first);
     const languages = await driver.eval(`[...${panel}.querySelectorAll("option")].map(o => o.textContent).join("|")`);
     check(languages === "Português (Brasil)|Inglês · Original|Japonês", "Idiomas da página: " + languages);
 }
@@ -126,17 +128,70 @@ async function withoutAccount(driver) {
     await immediate(driver);
     await until(driver, `/^Opcional: conecte sua conta/.test(${footer})`, "Convite opcional");
     if (shots) await driver.shot(path.join(shots, name + "-sem-conta.png"));
-    await until(driver, `/baixa pelo player desta página, sem conta/.test(${footer}) && ${labels}.includes("720p")`, "Aviso junto da lista");
-    await press(driver, button("720p"));
-    await press(driver, button("conectar conta do YouTube"));
+    for (const text of ["720p", "Tentar de novo"]) {
+        await press(driver, button(text));
+        await until(driver, `/não liberou este vídeo: Confirme/.test(${panel}.querySelector("#choices").innerText) && Boolean(${button("Tentar de novo")})`, "Recusa do YouTube");
+    }
+    check(!await driver.eval(`Boolean(${button("conta")}) || document.querySelectorAll("iframe").length > 0`), "Conta oferecida sem ajudar, ou quadro esquecido");
+    await immediate(driver);
+    await press(driver, `${panel}.querySelector("#extra button")`);
     await driver.popup();
+    await dragging(driver);
     console.log(name, "resoluções e idiomas na hora, sem conta; conectar é opcional: OK");
+}
+// Arrastar o ícone: segue o mouse, não abre a lista ao soltar, não sai do player e continua no lugar depois de recarregar.
+async function dragging(driver) {
+    const spot = async () => JSON.parse(await until(driver, `(() => { const r = ${panel}?.querySelector("#trigger").getBoundingClientRect();
+        return r?.width ? JSON.stringify([r.x + r.width / 2, r.y + r.height / 2]) : null; })()`, "Ícone"));
+    const near = ([x, y], [a, b], text) => check(Math.hypot(x - a, y - b) < 4, text + ": " + [x, y, a, b].map(Math.round));
+    const closed = () => driver.eval(`${panel}.querySelector("#panel").hidden`);
+    async function opens(right, bottom, text) {
+        await press(driver, panel + '.querySelector("#trigger")');
+        await until(driver, `${panel}.querySelector("#choices button")?.innerText`, text + ": lista");
+        await wait(350);
+        const [left, top, r, b, w, h] = JSON.parse(await driver.eval(`(() => { const p = ${panel}.querySelector("#panel").getBoundingClientRect();
+            return JSON.stringify([p.left, p.top, p.right, p.bottom, p.width, p.height]); })()`));
+        const [x, y] = await spot();
+        check(left >= 0 && top >= 0 && r <= right && b <= bottom && w > 200 && h > 100, text + ": lista fora do player " + [left, top, r, b].map(Math.round));
+        check(r <= x - 21 || left >= x + 21 || b <= y - 21 || top >= y + 21, text + ": lista por cima do ícone");
+    }
+    await driver.goto(video);
+    near(await spot(), [865, 75], "Lugar de sempre");
+    await driver.drag([865, 75], [200, 520]);
+    near(await spot(), [200, 520], "Ícone arrastado");
+    check(await closed(), "Soltar abriu a lista");
+    await opens(900, 600, "Embaixo, à esquerda");
+    if (shots) await driver.shot(path.join(shots, name + "-arrastado.png"));
+    await driver.drag([200, 520], [450, 300]);
+    await wait(350);
+    near(await spot(), [450, 300], "Arrastado com a lista aberta");
+    await press(driver, panel + '.querySelector("header button")');
+    await driver.drag([450, 300], [451, 302]);
+    check(!await closed(), "Clique com a mão tremida não abriu a lista");
+    await press(driver, panel + '.querySelector("header button")');
+    await driver.drag([450, 300], [990, 690]);
+    near(await spot(), [873, 573], "Limite do player");
+    await wait(200);
+    await driver.goto(video);
+    await wait(400);
+    near(await spot(), [873, 573], "Lugar guardado");
+    await opens(900, 600, "Canto de baixo");
+    await driver.goto(`http://127.0.0.1:${server.address().port}/player`);
+    await driver.eval(`Object.assign(document.querySelector("video").style, { width: "800px", height: "500px" }); fetch("/v.mp4").then(() => true)`);
+    await until(driver, `Boolean(document.querySelector("#rbdm-video"))`, "Ícone em outro site");
+    await wait(1500);
+    const [x, y] = await spot();
+    check(x > 740 && x < 808 && y > 440 && y < 508, "Mesmo lugar em outro site: " + [x, y].map(Math.round));
+    await driver.drag([x, y], [100, 250]);
+    near(await spot(), [100, 250], "Arrastado em outro site");
+    await opens(1000, 700, "Outro site");
+    console.log(name, "ícone arrastado com o mouse no YouTube e em outro site, sem abrir a lista e com o lugar guardado: OK");
 }
 async function listing(driver) {
     await driver.cookies();
     await immediate(driver);
     const all = await until(driver, `(t => t.includes("Premium") && t)(${labels})`, "Premium com conta");
-    check(/^1080pMP4.*\|1080p PremiumWEBM.*\|720pMP4/.test(all), "Resoluções: " + all);
+    check(/^1080pAté [^|]*\|1080p PremiumWEBM[^|]*\|720pAté /.test(all), "Resoluções: " + all);
     check(/Formatos Premium incluídos/.test(await driver.eval(footer)), "Rodapé");
     if (shots) await driver.shot(path.join(shots, name + "-lista.png"));
     await driver.eval(`(() => { const s = ${panel}.querySelector("select"); s.value = "en"; s.dispatchEvent(new Event("change")); })()`);
@@ -145,12 +200,11 @@ async function listing(driver) {
     const sent = JSON.parse(await until(driver, reply, "Envio"));
     check(sent.video.format === "356+251-2" && sent.video.premium && sent.video.language === "en" && sent.video.ext === "webm" &&
         sent.session === "LOGIN_INFO@.youtube.com,SAPISID@.youtube.com", "Pedido: " + JSON.stringify(sent));
-    // Clique antes da resposta da consulta: espera e envia o formato exato, não o da página.
+    // Resolução comum, mesmo com conta: segue na hora pelo player, sem esperar a consulta dos formatos Premium.
     await immediate(driver);
     await press(driver, button("720p"));
-    const early = JSON.parse(await until(driver, reply, "Envio antecipado"));
-    check(early.video.format === "136+140-1" && early.video.language === "pt-BR", "Pedido antecipado: " + JSON.stringify(early));
-    console.log(name, "Premium com conta, clique imediato, idioma e sessão só do YouTube: OK");
+    await until(driver, `/não liberou este vídeo: Confirme/.test(${panel}.querySelector("#choices").innerText)`, "Resolução comum com conta");
+    console.log(name, "Premium com conta, idioma e sessão só do YouTube; resolução comum sem consulta: OK");
 }
 
 async function chromium(family) {
@@ -187,6 +241,7 @@ async function chromium(family) {
             await tab.route("https://www.youtube.com/**", r => r.fulfill({ contentType: "text/html", body: page }));
             const driver = {
                 goto: url => tab.goto(url), eval: code => tab.evaluate(code), click: (x, y) => tab.mouse.click(x, y),
+                drag: async (from, to) => { await tab.mouse.move(...from); await tab.mouse.down(); await tab.mouse.move(...to, { steps: 8 }); await tab.mouse.up(); },
                 shot: file => tab.screenshot({ path: file }),
                 cookies: () => context.addCookies(cookies.map(name => ({ name, value: "falso", domain: ".youtube.com", path: "/", secure: true }))),
                 popup: async () => {
@@ -197,7 +252,7 @@ async function chromium(family) {
                     if (shots) await opened.screenshot({ path: path.join(shots, name + "-painel.png") });
                     // A permissão real exige uma pessoa: daqui em diante é o que o painel faz depois do aceite.
                     await Promise.all([opened.waitForEvent("close"), opened.evaluate(() => { void backToVideo(); })]);
-                    await until(driver, `/não está tocando nesta página/.test(${panel}.querySelector("#choices").innerText)`, "Volta ao vídeo");
+                    await until(driver, `!${panel}.querySelector("#panel").hidden && ${labels}.includes("720p")`, "Volta ao vídeo");
                 }
             };
             const find = async file => (await worker.evaluate(() => chrome.downloads.search({}))).find(d => d.url.endsWith("/" + file));
@@ -246,6 +301,8 @@ async function chromium(family) {
             },
             click: async (x, y) => { for (const type of ["mousePressed", "mouseReleased"])
                 await call("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 }); },
+            drag: async ([x, y], [a, b]) => { for (const [type, step] of [["mousePressed", 0], ["mouseMoved", .5], ["mouseMoved", 1], ["mouseReleased", 1]])
+                await call("Input.dispatchMouseEvent", { type, x: x + (a - x) * step, y: y + (b - y) * step, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1 }); },
             shot: async file => fs.writeFileSync(file.replace(".png", "-anonima.png"), Buffer.from((await call("Page.captureScreenshot")).data, "base64")),
             cookies: async () => { for (const id of cookies) await call("Network.setCookie", { name: id, value: "falso", domain: ".youtube.com", path: "/", secure: true }); },
             popup: async () => {
@@ -255,7 +312,7 @@ async function chromium(family) {
                 await opened.getByRole("button", { name: "Conectar conta do YouTube" }).waitFor({ timeout: 4000 });
                 check(await opened.locator("#private").isHidden(), "Painel ainda pede liberação");
                 await Promise.all([opened.waitForEvent("close"), opened.evaluate(() => { void backToVideo(); })]);
-                await until(driver, `/não está tocando nesta página/.test(${panel}.querySelector("#choices").innerText)`, "Volta ao vídeo");
+                await until(driver, `!${panel}.querySelector("#panel").hidden && ${labels}.includes("720p")`, "Volta ao vídeo");
             }
         };
         // Caso relatado pelo usuário: a janela anônima já está no vídeo quando a extensão é liberada.
@@ -310,19 +367,16 @@ async function chromium(family) {
             // Janela anônima sem login e conta só na janela normal: nada é enviado antes da escolha.
             await context.addCookies(cookies.map(name => ({ name, value: "falso", domain: ".youtube.com", path: "/", secure: true })));
             await immediate(driver);
-            await until(driver, `/baixa pelo player desta página, sem conta/.test(${footer}) && !${labels}.includes("Premium")`, "Aviso antes da escolha");
-            await press(driver, button("720p"));
+            await until(driver, `/^Opcional: use a conta da janela normal/.test(${footer}) && !${labels}.includes("Premium")`, "Aviso antes da escolha");
             if (shots) await driver.shot(path.join(shots, name + "-conta-normal.png"));
-            check(await driver.eval(`${panel}.querySelector("#choices button").textContent`) === "Tentar de novo sem conta", "Tentar sem conta não é a primeira opção");
-            await press(driver, button("Tentar de novo sem conta"));
-            await until(driver, `/não está tocando nesta página/.test(${panel}.querySelector("#choices").innerText) && Boolean(${button("Tentar de novo sem conta")})`, "Nova tentativa sem conta");
-            await press(driver, button("baixar 720p com a conta da janela normal"));
+            await press(driver, `${panel}.querySelector("#extra button")`);
+            await press(driver, button("1080p Premium"));
             const borrowed = JSON.parse(await until(driver, `(t => t.startsWith("{") && t)(${panel}.querySelector("#choices p").textContent)`, "Envio com a conta normal"));
-            check(borrowed.video.format === "136+140-1" && borrowed.session === "LOGIN_INFO@.youtube.com,SAPISID@.youtube.com", "Conta normal: " + JSON.stringify(borrowed));
+            check(borrowed.video.format === "356+251-1" && borrowed.session === "LOGIN_INFO@.youtube.com,SAPISID@.youtube.com", "Conta normal: " + JSON.stringify(borrowed));
             await immediate(driver);
             await until(driver, `/Formatos Premium incluídos/.test(${footer})`, "Premium com a conta normal");
             await press(driver, `${panel}.querySelector("#extra button")`);
-            await until(driver, `/baixa pelo player desta página, sem conta/.test(${footer})`, "Parar de usar");
+            await until(driver, `/^Opcional: use a conta da janela normal/.test(${footer}) && !${labels}.includes("Premium")`, "Parar de usar");
             console.log(name, "janela anônima: usa a conta da janela normal só depois da escolha e para quando pedido: OK");
             await listing(driver);
             await driver.goto(site);
@@ -438,6 +492,10 @@ async function firefox() {
                 },
                 click: (x, y) => send("input.performActions", { context, actions: [{ type: "pointer", id: "mouse", actions: [
                     { type: "pointerMove", x, y }, { type: "pointerDown", button: 0 }, { type: "pointerUp", button: 0 }] }] }),
+                drag: ([x, y], [a, b]) => send("input.performActions", { context, actions: [{ type: "pointer", id: "mouse", actions: [
+                    { type: "pointerMove", x: Math.round(x), y: Math.round(y) }, { type: "pointerDown", button: 0 },
+                    { type: "pointerMove", x: Math.round((x + a) / 2), y: Math.round((y + b) / 2), duration: 60 },
+                    { type: "pointerMove", x: a, y: b, duration: 60 }, { type: "pointerUp", button: 0 }] }] }),
                 shot: async file => fs.writeFileSync(file, Buffer.from((await send("browsingContext.captureScreenshot", { context })).data, "base64")),
                 cookies: async () => {
                     // O BiDi grava fora da janela privativa; ali a própria página grava, como num login.

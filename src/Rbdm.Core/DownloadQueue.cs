@@ -396,7 +396,10 @@ public sealed class DownloadQueue : IAsyncDisposable
                 }
             }
             if (entry.State != TransferState.Completed)
+            {
                 TransferEngine.CleanWork(entry);
+                if (entry.Request.Video?.Capture is { } capture) PlayerCapture.Stop(capture, "Download cancelado no RBDM.");
+            }
             transfers.RemoveAt(index);
             try { Save(); }
             catch { transfers.Insert(index, entry); throw; }

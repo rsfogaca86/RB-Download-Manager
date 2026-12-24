@@ -26,6 +26,7 @@ if (args is ["--par", var pictureUrl, var soundUrl])
 }
 if (args is ["--url", var link, ..])
 {
+    if (args.Contains("--protegido")) StreamChecks.Guard();
     await StreamChecks.PublicAsync(link, args.Length > 2 ? int.Parse(args[2]) : 16384);
     return;
 }

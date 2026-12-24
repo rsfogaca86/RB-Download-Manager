@@ -18,7 +18,7 @@
       </style>
       <section id="panel" hidden><header>Baixar com RBDM<button type="button" aria-label="Fechar"><svg width="14" height="14" viewBox="0 0 16 16" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 3l10 10M13 3L3 13"/></svg></button></header>
         <div id="choices" aria-live="polite"></div></section>`;
-    globalThis.rbdmButton(root);
+    const settle = globalThis.rbdmButton(root, () => player?.getBoundingClientRect());
     const trigger = root.querySelector("#trigger");
     const panel = root.querySelector("#panel");
     const choices = root.querySelector("#choices");
@@ -51,6 +51,7 @@
         host.style.top = (innerHeight <= 260 ? 6 : Math.max(6, bounds.top + Math.min(54, bounds.height / 4))) + "px";
         host.style.right = Math.max(14, innerWidth - bounds.right + 14) + "px";
         if (!host.isConnected) document.documentElement.append(host);
+        settle();
     }
     trigger.addEventListener("click", async e => {
         if (!e.isTrusted || !player) return;

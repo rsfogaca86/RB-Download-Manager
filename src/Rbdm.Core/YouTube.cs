@@ -205,6 +205,10 @@ public static class YouTube
             CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true,
             StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
         };
+        // O yt-dlp percorre o PATH e para se achar um atalho de pasta que o Windows não deixa atravessar (WinError 448). Isso
+        // acontece com o RBDM aberto pelo instalador, que passa essa proteção adiante. Os programas já vão com caminho completo.
+        start.Environment["PATH"] = string.Join(Path.PathSeparator, Path.GetDirectoryName(ffmpeg), Environment.SystemDirectory,
+            Environment.GetFolderPath(Environment.SpecialFolder.Windows));
         foreach (var arg in new[] { "--ignore-config", "--no-plugin-dirs", "--no-cache-dir",
             "--encoding", "utf-8", "--js-runtimes", "node:" + node, "--ffmpeg-location", ffmpeg,
             "--socket-timeout", "12", "--extractor-retries", "1", "--no-warnings" }.Concat(options))
@@ -329,6 +333,16 @@ public static class YouTube
 
     internal static async Task MergeAsync(string video, string audio, string output, CancellationToken token)
     {
+        // As faixas já estão inteiras no disco: uma falha passageira do FFmpeg não pode custar um download novo.
+        for (var attempt = 1; ; attempt++)
+        {
+            try { await MergeOnceAsync(video, audio, output, token); return; }
+            catch (IOException) when (attempt < 3) { await Task.Delay(TimeSpan.FromSeconds(attempt * 2 - 1), token); }
+        }
+    }
+
+    private static async Task MergeOnceAsync(string video, string audio, string output, CancellationToken token)
+    {
         var start = new ProcessStartInfo(Tool("ffmpeg.exe") ?? throw new IOException("FFmpeg indisponível."))
         {
             UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true
@@ -341,8 +355,8 @@ public static class YouTube
         {
             var errors = process.StandardError.ReadToEndAsync(token);
             await process.WaitForExitAsync(token);
-            await errors;
-            if (process.ExitCode != 0) throw new IOException("Não foi possível combinar as faixas.");
+            var reason = (await errors).Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).LastOrDefault() ?? "sem detalhes";
+            if (process.ExitCode != 0) throw new IOException($"Não foi possível combinar as faixas (FFmpeg {process.ExitCode}: {reason}).");
         }
         finally
         {
