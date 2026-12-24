@@ -3,11 +3,9 @@ using Rbdm.Core;
 
 namespace Rbdm.Desktop;
 
-public sealed class TransferRow(Transfer entry, double sampledAt) : INotifyPropertyChanged
+public sealed class TransferRow(Transfer entry) : INotifyPropertyChanged
 {
-    private double sample = sampledAt;
-    private long[] previous = [];
-    private double[] rates = [];
+    private SpeedWindow[] rates = [];
     private bool expanded;
     public bool Expanded
     {
@@ -149,7 +147,7 @@ public sealed class TransferRow(Transfer entry, double sampledAt) : INotifyPrope
         (InUse == 0 ? "" : InUse == 1 ? Ui.T(" · 1 conexão") : $" · {InUse}{Ui.T(" conexões")}");
     private int InUse => (Entry.Connections ?? []).Where(connection => connection.Status != ConnectionStats.Refused).Sum(connection => connection.Parallel);
     public ConnectionLine[] Connections { get; private set; } = [];
-    private readonly Dictionary<int, (long Traffic, double Time, double Speed)> samples = [];
+    private readonly Dictionary<int, SpeedWindow> samples = [];
     public SourceLine[] Sources { get; private set; } = [];
     public string ActionText => Entry.State switch
     {
@@ -227,36 +225,18 @@ public sealed class TransferRow(Transfer entry, double sampledAt) : INotifyPrope
         var stats = value.Sources ?? new[] { value.Request.Url }.Concat(value.Request.Mirrors ?? [])
             .Select(url => new SourceStats(value.IsTorrent ? "BitTorrent" : new Uri(url).Host, 0, 0, 0, 0,
                 value.State == TransferState.Completed ? Ui.T("Sem histórico") : Ui.T("Aguardando"))).ToArray();
-        var elapsed = now - sample;
-        if (previous.Length != stats.Length || value.State != Entry.State)
-        {
-            previous = stats.Select(source => source.Bytes).ToArray();
-            rates = new double[stats.Length];
-            sample = now;
-        }
-        else if (elapsed >= 0.4)
-        {
-            for (var i = 0; i < stats.Length; i++)
-            {
-                rates[i] = value.State == TransferState.Running
-                    ? Math.Max(0, stats[i].Bytes - previous[i]) / elapsed : 0;
-                previous[i] = stats[i].Bytes;
-            }
-            sample = now;
-        }
-        BytesPerSecond = rates.Sum();
-        Sources = stats.Select((source, i) => new SourceLine(source, i, rates[i], value.State)).ToArray();
+        if (rates.Length != stats.Length || value.State != Entry.State)
+            rates = stats.Select(_ => new SpeedWindow()).ToArray();
+        for (var i = 0; i < stats.Length; i++) rates[i].Add(now, stats[i].Bytes);
+        BytesPerSecond = value.State == TransferState.Running ? rates.Sum(rate => rate.Speed) : 0;
+        Sources = stats.Select((source, i) => new SourceLine(source, i, value.State == TransferState.Running ? rates[i].Speed : 0, value.State)).ToArray();
         if (Entry.State != value.State)
             samples.Clear();
         Connections = (value.Connections ?? []).Select(connection =>
         {
-            if (!samples.TryGetValue(connection.Number, out var last))
-                samples[connection.Number] = last = (connection.Traffic, now, 0);
-            var interval = now - last.Time;
-            if (interval >= 0.4)
-                samples[connection.Number] = last = (connection.Traffic, now,
-                    Math.Max(0, connection.Traffic - last.Traffic) / interval);
-            return new ConnectionLine(connection, last.Speed, value.State);
+            if (!samples.TryGetValue(connection.Number, out var rate)) samples[connection.Number] = rate = new();
+            rate.Add(now, connection.Traffic);
+            return new ConnectionLine(connection, rate.Speed, value.State);
         }).ToArray();
         Entry = value;
         UpdatePeers();
@@ -336,5 +316,32 @@ public sealed class PeerLine(PeerStats peer, int number) : INotifyPropertyChange
         if (peer == value) return;
         peer = value;
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(null));
+    }
+}
+
+/// <summary>
+/// Velocidade média dos últimos 3 segundos. O instante entre dois trechos não aparece como zero, e uma parada de
+/// verdade continua aparecendo: sem nada novo em 3 segundos, o valor é zero.
+/// </summary>
+public sealed class SpeedWindow
+{
+    private readonly Queue<(double Time, long Bytes)> points = [];
+    private (double Time, long Bytes) last = (double.NegativeInfinity, 0);
+    public double Speed { get; private set; }
+
+    public void Add(double now, long bytes)
+    {
+        if (now - last.Time < 0.4) return;
+        // Recomeçou do zero, ou voltou a andar depois de parado: a espera não puxa a média para baixo.
+        if (bytes < last.Bytes) points.Clear();
+        else if (Speed == 0 && bytes > last.Bytes && points.Count > 0)
+        {
+            points.Clear();
+            points.Enqueue(last);
+        }
+        points.Enqueue(last = (now, bytes));
+        while (points.Count > 2 && now - points.ElementAt(1).Time >= 3) points.Dequeue();
+        var first = points.Peek();
+        Speed = now > first.Time ? (bytes - first.Bytes) / (now - first.Time) : 0;
     }
 }

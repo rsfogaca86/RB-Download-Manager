@@ -37,7 +37,7 @@ try
             {
                 case "captureDrop": PlayerCapture.Stop(capture, "O download foi interrompido na página do vídeo."); break;
                 case "captureReset": PlayerCapture.Reset(capture, command.Track); break;
-                case "captureWait": PlayerCapture.Touch(capture); break;
+                case "captureWait": PlayerCapture.Touch(capture, command.Size ?? 0); break;
                 case "captureDone": PlayerCapture.Finish(capture, command.Size ?? 0, command.Offset ?? 0); break;
                 default: PlayerCapture.Append(capture, command.Track, command.Offset ?? -1, command.Data ?? []); break;
             }

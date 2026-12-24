@@ -47,11 +47,11 @@ function fakePlayer(maps, seconds, lasting) {
     const player = document.querySelector("#movie_player"), video = player.querySelector("video"), hidden = window !== top;
     const mimes = { "/hd720": 'video/webm; codecs="vp9"', "/anuncio": 'video/webm; codecs="vp9"', "/large": 'video/mp4; codecs="avc1.42c01f"', "/medium": 'video/mp4; codecs="avc1.42c01f"', "/longo-en": 'audio/webm; codecs="opus"',
         "/som-pt": 'audio/webm; codecs="opus"', "/som-en": 'audio/webm; codecs="opus"' };
-    const watched = new URL(location.href).searchParams.get("v"), liar = /^D/.test(watched), long = /^[EF]/.test(watched);
+    const watched = new URL(location.href).searchParams.get("v"), liar = /^D/.test(watched), slow = /^G/.test(watched), long = /^[EF]/.test(watched);
     if (long) seconds = lasting;
     // Três players no vídeo longo. No F, o segundo fica preso num anúncio e o terceiro recebe outro formato.
     const turn = window === top ? 0 : (top.turns = (top.turns ?? 0) + 1), stuck = /^F/.test(watched) && turn === 2, odd = /^F/.test(watched) && turn === 3;
-    let quality = "auto", loads = 0, language = "en", asks = 0, run = 0, midroll = false, refused = false;
+    let quality = "auto", loads = 0, began, language = "en", asks = 0, run = 0, midroll = false, refused = false;
     const spoken = { en: { id: "en.4" }, pt: { id: "pt.3" } }, log = top.log ??= [];
     localStorage.setItem("yt-player-volume", localStorage.getItem("yt-player-volume") ?? "da pessoa");
     if (!hidden) top.state = () => ({ loads: top.mainLoads ?? 0, native: /native code/.test(top.SourceBuffer.prototype.appendBuffer.toString()),
@@ -109,6 +109,8 @@ function fakePlayer(maps, seconds, lasting) {
             }
             const data = all.slice(parts[from].from, parts[last - 1].to), cut = Math.floor(data.length * .6);
             await append(buffer, data.slice(0, cut));
+            // Em 4K o resto de um trecho pode levar mais de um segundo.
+            if (name === "/hd720") await wait(400);
             await append(buffer, data.slice(cut));
             log.push([name, data.length]);
         }
@@ -117,15 +119,20 @@ function fakePlayer(maps, seconds, lasting) {
     async function load(from) {
         const mine = ++run;
         if (!hidden) top.mainLoads = (top.mainLoads ?? 0) + 1;
-        localStorage.setItem("yt-player-quality", quality);
+        // Como o player real: carregar esquece a qualidade pedida antes. Vale a pedida logo depois.
+        quality = "auto";
+        localStorage.setItem("yt-player-quality", "do quadro");
         if (stuck) return player.classList.add("ad-showing");
-        if (++loads <= 2 && !(long && turn > 1)) {
+        if (++loads <= 2 && !slow && !(long && turn > 1)) {
             if (!await ad(mine)) return;
             // Como o player real: depois do anúncio, volta ao idioma padrão.
             if (!liar) language = "en";
         }
         const sound = long ? "/longo-en" : "/som-" + (liar && asks < 2 ? "en" : language);
-        const picture = loads <= 3 && quality === "hd720" ? "/large" : "/" + quality;
+        await wait(20);
+        // No G ele teima por 2,5 s na qualidade baixa.
+        const low = quality === "auto" || quality === "hd720" && loads <= 3 || slow && performance.now() - (began ??= performance.now()) < 2500;
+        const picture = low ? "/large" : "/" + quality;
         for (const name of [picture, sound]) cache[name] = await bytes(name);
         let media = await source(seconds, from);
         if (mine !== run) return;
@@ -167,6 +174,11 @@ function fakePlayer(maps, seconds, lasting) {
         executablePath: process.argv[2] === "chrome" ? "C:/Program Files/Google/Chrome/Application/chrome.exe" : "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
         args: ["--headless=new", "--enable-unsafe-extension-debugging"] });
     try {
+        // Condição de uso real: sem o Modo do desenvolvedor, o Chrome desativa a extensão quando ela se recarrega.
+        const settings = await browser.newPage();
+        await settings.goto("chrome://extensions");
+        await settings.evaluate(() => chrome.developerPrivate.updateProfileConfiguration({ inDeveloperMode: true }));
+        await settings.close();
         const cdp = await browser.browser().newBrowserCDPSession(), ready = browser.waitForEvent("serviceworker");
         await cdp.send("Extensions.loadUnpacked", { path: extension });
         const worker = await ready;
@@ -244,14 +256,16 @@ function fakePlayer(maps, seconds, lasting) {
                 sent[0].video.format === "captured" && sent[0].video.capture === calls.at(-1).capture && sent[0].video.language === language, "Pedido: " + JSON.stringify(sent));
             const after = await page.evaluate(() => ({ ...state(), leaked: top.leaked }));
             check(after.native && !after.loads && !after.frames && after.volume === "da pessoa" && after.quality === "auto" && !after.leaked, "A página não ficou como estava: " + JSON.stringify(after));
-            return { took, lanes, sent: sent[0].video };
+            return { took, lanes, calls, sent: sent[0].video };
         }
         const high = await run("AAAAAAAAAAA", "720p", "/hd720", "pt");
-        check(high.sent.height === 720 && high.sent.ext === "webm" && high.took < seconds * .9, "720p: " + JSON.stringify(high));
+        check(high.sent.height === 720 && high.sent.ext === "webm" && high.took < seconds * .9, "720p: " + high.took);
         console.log(`Vídeo sem conta em WebM: anúncios, qualidade errada, trechos repetidos e perdidos, idioma; ${seconds} s de vídeo em ${high.took.toFixed(1)} s: OK.`);
+        const stubborn = await run("GGGGGGGGGGG", "720p", "/hd720", "pt");
+        console.log(`Player que insiste na qualidade baixa por 2,5 s: a pedida vem do mesmo jeito em ${stubborn.took.toFixed(1)} s: OK.`);
         await worker.evaluate(() => { globalThis.old = true; });
         const low = await run("BBBBBBBBBBB", "480p", "/large", "en");
-        check(low.sent.height === 480 && low.sent.ext === "mkv", "480p: " + JSON.stringify(low));
+        check(low.sent.height === 480 && low.sent.ext === "mkv", "480p: " + low.took);
         console.log(`Vídeo sem conta em MP4, página intacta e troca de vídeo no meio; ${seconds} s em ${low.took.toFixed(1)} s: OK.`);
         // Com a ponte antiga, que respondia a um trecho e saía, tudo chega do mesmo jeito.
         check(await worker.evaluate(() => { globalThis.old = false; const many = opened > 2; opened = 0; return many; }), "Ponte antiga");
@@ -260,10 +274,10 @@ function fakePlayer(maps, seconds, lasting) {
         console.log(`Player que diz ter trocado o idioma sem trocar: descoberto pelo tamanho da faixa e baixado de novo em ${wrong.took.toFixed(1)} s: OK.`);
         const shared = await run("EEEEEEEEEEE", "360p", "/medium", "en");
         check(await worker.evaluate(() => opened) === 2, "Uma conexão por vídeo");
-        check(shared.lanes === 3 && shared.took < 30, "Três players: " + JSON.stringify(shared));
+        check(shared.lanes === 3 && shared.took < 30, "Três players: " + shared.lanes + " em " + shared.took);
         console.log(`Vídeo longo dividido entre três players: ${lasting} s em ${shared.took.toFixed(1)} s, sem emenda nem repetição: OK.`);
         const helped = await run("FFFFFFFFFFF", "360p", "/medium", "en");
-        check(helped.lanes === 1, "Um player assume tudo: " + JSON.stringify(helped));
+        check(helped.lanes === 1, "Um player assume tudo: " + helped.lanes);
         console.log(`Um player preso em anúncio e outro com formato diferente: o primeiro assume tudo em ${helped.took.toFixed(1)} s: OK.`);
         // Cancelar na página e no RBDM: os dois lados param e o quadro some.
         for (const side of ["página", "RBDM"]) {
@@ -279,5 +293,31 @@ function fakePlayer(maps, seconds, lasting) {
             check(last.at(-1) === "captureDrop" && !last.includes("captureDone") && after.native && !after.frames, "Cancelar: " + last.slice(-3) + JSON.stringify(after));
         }
         console.log("Cancelar pela página ou pelo RBDM encerra o player invisível: OK.");
+        // O andamento chega aos poucos, também no meio de um trecho grande, e nunca volta nem passa do que foi baixado.
+        const told = high.calls.filter(c => c.command === "captureWait").map(c => c.size), whole = high.calls.at(-1).size + high.calls.at(-1).offset;
+        const ahead = high.calls.filter((call, at) => call.command === "captureWait" && call.size > high.calls.slice(high.calls.findLastIndex((c, i) => i < at && c.command === "captureReset") + 1, at)
+            .reduce((sum, c) => sum + (c.command === "capturePart" ? c.data.length * .75 : 0), 0) + 1e5);
+        check(told.length > 4 && ahead.length > 1 && told.every(size => size >= 0 && size <= whole * 1.6) && told.at(-1) <= whole, "Andamento avisado: " + told + " de " + whole + ", à frente " + ahead.length);
+        console.log(`Andamento avisado ${told.length} vezes em ${high.took.toFixed(1)} s, sem esperar o trecho terminar: OK.`);
+        // O RBDM se atualizou e a extensão ainda é a antiga. Com um download em andamento ela espera. Ao abrir o menu, troca
+        // de versão na hora e o menu volta sozinho, já na nova: sem isso o primeiro download saía pela extensão antiga.
+        const file = path.join(extension, "manifest.json"), manifest = JSON.parse(fs.readFileSync(file));
+        fs.writeFileSync(file, JSON.stringify({ ...manifest, version: "9.9.9" }));
+        await worker.evaluate(() => { calls.length = 0; });
+        await page.goto("https://www.youtube.com/watch?v=CCCCCCCCCCC");
+        await page.bringToFront();
+        await worker.evaluate(() => { capturing.set("a".repeat(32), Date.now()); });
+        check(await worker.evaluate(() => followFolder()) === false, "Recarregou no meio de um download");
+        await page.locator("#rbdm-video #trigger").click();
+        await choices.getByText("480p").waitFor();
+        check(await page.locator("#rbdm-video").getAttribute("data-rbdm") === manifest.version, "Trocou de versão no meio de um download");
+        await page.locator("#rbdm-video header button").click();
+        await worker.evaluate(() => { capturing.clear(); });
+        const swapped = Date.now(), newer = browser.waitForEvent("serviceworker");
+        await page.locator("#rbdm-video #trigger").click();
+        await newer;
+        await page.locator('#rbdm-video[data-rbdm="9.9.9"] #choices').getByText("480p").waitFor({ timeout: 10000 });
+        check(await page.locator("#rbdm-video").count() === 1, "Dois botões depois da troca");
+        console.log(`Extensão antiga trocada ao abrir o menu, que voltou sozinho em ${((Date.now() - swapped) / 1000).toFixed(1)} s, e nunca no meio de um download: OK.`);
     } finally { await browser.close(); fs.rmSync(temp, { recursive: true, force: true, maxRetries: 5 }); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

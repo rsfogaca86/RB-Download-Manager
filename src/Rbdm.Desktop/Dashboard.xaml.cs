@@ -265,7 +265,7 @@ public partial class Dashboard : Window
         foreach (var entry in snapshot)
         {
             if (!rows.TryGetValue(entry.Id, out var row))
-                rows[entry.Id] = row = new TransferRow(entry, clock.Elapsed.TotalSeconds);
+                rows[entry.Id] = row = new TransferRow(entry);
             if (row.Entry != entry || row.Sources.Length == 0)
                 row.Update(entry, clock.Elapsed.TotalSeconds);
             if (entry is { State: TransferState.Running, Request.Torrent: { } torrent } && row.HasMedia is null)

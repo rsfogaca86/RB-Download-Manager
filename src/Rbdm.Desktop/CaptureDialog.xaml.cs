@@ -20,7 +20,7 @@ public partial class CaptureDialog : Window
     public CaptureDialog(DownloadQueue queue, Transfer item)
     {
         this.queue = queue;
-        row = new TransferRow(item, 0);
+        row = new TransferRow(item);
         InitializeComponent();
         FileName.Text = item.DisplayName;
         Folder.Text = item.Request.Folder;

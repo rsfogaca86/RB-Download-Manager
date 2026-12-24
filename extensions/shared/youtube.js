@@ -126,6 +126,8 @@
         if (event.isTrusted) offered === "off" ? connect() : void normalAccount(offered === "available");
     });
     api.runtime.onMessage.addListener(message => {
+        // A extensão trocou de versão no instante em que a pessoa abriu o menu: ele volta sozinho.
+        if (!stopped && message?.command === "openMenu") return void open();
         if (stopped || message?.command !== "youtubeConnected") return;
         const wanted = resume?.id === videoId() ? resume.wanted : null;
         resume = null;
@@ -142,7 +144,16 @@
         const here = () => !stopped && !panel.hidden && id === videoId();
         const ask = (command, data = {}) => api.runtime.sendMessage({ command, id, capture, ...data });
         const post = (lane, type, data = {}) => window.postMessage({ rbdm: lane.token, type, ...data }, location.origin);
-        const alive = setInterval(() => { if (opened) ask("captureWait").catch(() => {}); }, 20000);
+        const alive = setInterval(() => { if (opened) tell(true); else ask("captureTick").catch(() => {}); }, 20000);
+        // Conta ao RBDM quanto já chegou, sem esperar o trecho terminar: em 4K cada um tem até 10 MB, e a velocidade parecia cair a zero.
+        let told = 0, toldAt = 0;
+        function tell(always) {
+            const size = lanes.reduce((n, lane) => n + Math.max(lane.got, lane.video + lane.audio), 0);
+            if (!always && (size === told || Date.now() - toldAt < 250)) return;
+            told = size;
+            toldAt = Date.now();
+            ask("captureWait", { size }).catch(() => {});
+        }
         // Fechar a aba no meio perderia o download: o navegador pergunta antes.
         const leaving = event => event.preventDefault();
         // Numa aba escondida o navegador só acorda a página uma vez por minuto: quem marca o ritmo é a extensão.
@@ -178,6 +189,8 @@
             for (const lane of lanes) post(lane, "cancel");
             open();
             if (!finished && opened) line = line.then(() => ask("captureDrop")).catch(() => {});
+            // Nem chegou ao RBDM: só libera a extensão para trocar de versão antes da próxima tentativa.
+            else if (!finished) ask("captureTick", { over: true }).catch(() => {});
             downloads.delete(id);
             if (text && here()) accessOptions(id, ++generation, text, state, pick);
         } };
@@ -197,14 +210,14 @@
             }).catch(() => job.end("Confira a conexão com o RBDM."));
         }
         function launch(lane) {
-            Object.assign(lane, { token: hex(), video: 0, audio: 0, at: 0, started: false, edge: false });
+            Object.assign(lane, { token: hex(), video: 0, audio: 0, at: 0, got: 0, started: false, edge: false });
             lanes.push(lane);
             return ask("captureStart", { token: lane.token, size: pick.size, language: pick.language, from: lane.from, to: lane.to })
                 .catch(() => null);
         }
         function clear(lane) {
             if (lane.video || lane.audio) next(() => ask("captureReset", { track: String(lane.n) }));
-            lane.video = lane.audio = lane.at = 0;
+            lane.video = lane.audio = lane.at = lane.got = 0;
         }
         // Dispensa um player: o trecho dele passa para o anterior.
         function drop(lane) {
@@ -270,7 +283,7 @@
         function listen(event) {
             const data = event.data, lane = event.source === window && !over && lanes.find(item => item.token === data?.rbdm);
             if (!lane) return;
-            if (data.type === "progress") { Object.assign(lane, { at: data.at, ad: data.ad, waiting: data.waiting }); progress(); }
+            if (data.type === "progress") { Object.assign(lane, { at: data.at, ad: data.ad, waiting: data.waiting, got: Math.max(lane.got, data.got) }); progress(); if (opened) tell(); }
             else if (data.type === "failed") lane === first ? job.end(String(data.message)) : drop(lane);
             else if (data.type === "meta") {
                 lane.started = true;

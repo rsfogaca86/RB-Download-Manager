@@ -1,6 +1,8 @@
+using System.Collections;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
+using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -62,6 +64,8 @@ public sealed class TorrentService : IAsyncDisposable
     ];
     /// <summary>Os testes usam só este computador: sem DHT, sem portas no roteador e sem rastreadores públicos.</summary>
     internal static bool LocalOnly { get; set; }
+    /// <summary>Os testes trocam a gravação em disco por uma lenta.</summary>
+    internal static Factories? Parts { get; set; }
 
     private readonly string folder;
     private readonly SemaphoreSlim starting = new(1, 1);
@@ -155,11 +159,14 @@ public sealed class TorrentService : IAsyncDisposable
                 DhtEndPoint = LocalOnly ? null : new IPEndPoint(IPAddress.Any, port),
                 ListenEndPoints = LocalOnly ? new() { ["ipv4"] = new(IPAddress.Loopback, 0) } :
                     new() { ["ipv4"] = new(IPAddress.Any, port), ["ipv6"] = new(IPAddress.IPv6Any, port) },
-                MaximumConnections = EngineConnections, MaximumHalfOpenConnections = ConnectionAttempts, ConnectionTimeout = TimeSpan.FromSeconds(5), DiskCacheBytes = 32 * 1024 * 1024,
+                MaximumConnections = EngineConnections, MaximumHalfOpenConnections = ConnectionAttempts, ConnectionTimeout = TimeSpan.FromSeconds(5),
+                // Sem cache: o motor grava os pedaços dele sem esperar nem avisar, e um arquivo podia ser entregue antes do fim da
+                // gravação. Assim, uma parte só conta como pronta depois de estar no disco. O Windows já faz o cache necessário.
+                DiskCacheBytes = 0,
                 WebSeedDelay = TimeSpan.FromSeconds(10)
             };
             lock (gate) (settings.MaximumDownloadRate, settings.MaximumUploadRate) = (Rate(downloadLimit), Rate(uploadLimit));
-            return engine = new ClientEngine(settings.ToSettings());
+            return engine = new ClientEngine(settings.ToSettings(), Parts ?? new Factories());
         }
         finally { starting.Release(); }
     }
@@ -336,6 +343,8 @@ public sealed class TorrentService : IAsyncDisposable
                     if (!selected.Contains(index)) await manager.SetFilePriorityAsync(manager.Files[index], Priority.DoNotDownload);
                 await LoadResumeAsync(manager, work);
                 if (!torrent.IsPrivate && !LocalOnly) await AddTrackersAsync(manager, torrent);
+                // Uma gravação atrasada da vez anterior ainda pode ter deixado conta depois da parada.
+                ForgetChecks(current, manager);
                 await manager.StartAsync();
                 session.Manager = manager;
                 await FollowAsync(session, transfer, manager, wanted, total, meter, (done) => report(info.Name, total, done), token);
@@ -422,8 +431,30 @@ public sealed class TorrentService : IAsyncDisposable
                 await File.WriteAllBytesAsync(Path.Combine(work, ResumeFile), (await manager.SaveFastResumeAsync()).Encode());
         }
         catch (Exception ex) when (ex is TorrentException or OperationCanceledException or IOException or UnauthorizedAccessException) { }
+        ForgetChecks(engine, manager);
         try { await engine.RemoveAsync(manager, RemoveMode.KeepAllData); }
         catch (Exception ex) when (ex is TorrentException or ObjectDisposedException) { }
+    }
+
+    /// <summary>
+    /// O motor confere cada pedaço enquanto ele chega e guarda essa conta pelo código do torrent, sem apagá-la ao parar.
+    /// Cancelado no meio e baixado de novo, um pedaço saía como conferido sem estar no disco: arquivo faltando, ou
+    /// completo só no nome. O MonoTorrent não oferece como apagar (3.0.2 e as versões de teste), então é feito por dentro.
+    /// Devolve falso se a biblioteca mudar por dentro; os testes conferem.
+    /// </summary>
+    internal static bool ForgetChecks(ClientEngine engine, TorrentManager manager)
+    {
+        if (manager.Torrent is not { } torrent) return true;
+        const BindingFlags inside = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+        var box = typeof(DiskManager).GetField("IncrementalHashes", inside)?.GetValue(engine.DiskManager);
+        object?[] value = [null];
+        if (box?.GetType().GetMethod("Enter", inside)?.Invoke(box, value) is not IDisposable entered) return false;
+        using (entered)
+        {
+            if (value[0] is not IDictionary checks) return false;
+            for (var piece = 0; piece < torrent.PieceCount && checks.Count > 0; piece++) checks.Remove(((ITorrentManagerInfo)manager, piece));
+            return true;
+        }
     }
 
     // ---- Fontes ----------------------------------------------------------------------------------------------
@@ -721,7 +752,6 @@ public sealed class TorrentService : IAsyncDisposable
         var choice = transfer.Request.Torrent!.Files;
         var media = Largest(info.Files.Where(file => choice is null || choice.Contains(file.Index))) ??
             throw new IOException("Este torrent não tem vídeo nem áudio para assistir.");
-        Stream stream;
         await session.Switching.WaitAsync(token);
         try
         {
@@ -730,42 +760,44 @@ public sealed class TorrentService : IAsyncDisposable
             if (manager.StreamProvider is null)
             {
                 await manager.StopAsync(StopTime);
+                if (engine is { } current) ForgetChecks(current, manager);
                 await manager.ChangePickerAsync(new Factories().CreateStreamingPieceRequester());
                 await manager.StartAsync();
             }
-            stream = await manager.StreamProvider!.CreateStreamAsync(manager.Files[media.Index], prebuffer: false, token);
+            var stream = await manager.StreamProvider!.CreateStreamAsync(manager.Files[media.Index], prebuffer: false, token);
+            // Ainda com a troca reservada: se o download terminar agora, a entrega já encontra quem está assistindo.
+            var one = new SemaphoreSlim(1, 1);
+            session.Read = async (offset, buffer, stop) =>
+            {
+                // O fluxo do torrent tem uma posição só; o player costuma pedir o começo e o fim ao mesmo tempo.
+                await one.WaitAsync(stop);
+                try
+                {
+                    if (stream.Position != offset) stream.Seek(offset, SeekOrigin.Begin);
+                    return await stream.ReadAsync(buffer, stop);
+                }
+                finally { one.Release(); }
+            };
+            session.Media = new MediaServer(Path.GetFileName(media.Path), media.Size, async (offset, buffer, stop) =>
+            {
+                while (true)
+                {
+                    if (session.Read is { } read)
+                        try
+                        {
+                            using var patience = CancellationTokenSource.CreateLinkedTokenSource(stop);
+                            patience.CancelAfter(TimeSpan.FromMinutes(2));
+                            if (await read(offset, buffer, patience.Token) is > 0 and var count) return count;
+                        }
+                        catch (Exception ex) when (!stop.IsCancellationRequested && ex is not OutOfMemoryException) { }
+                    // Entre o fim do download e a entrega no destino não há de onde ler: tenta de novo em seguida.
+                    await Task.Delay(300, stop);
+                }
+            });
+            return session.Media.Url;
         }
         catch (Exception ex) when (ex is TorrentException or InvalidOperationException) { throw new IOException("Não foi possível abrir o vídeo agora. " + ex.Message); }
         finally { session.Switching.Release(); }
-        var one = new SemaphoreSlim(1, 1);
-        session.Read = async (offset, buffer, stop) =>
-        {
-            // O fluxo do torrent tem uma posição só; o player costuma pedir o começo e o fim ao mesmo tempo.
-            await one.WaitAsync(stop);
-            try
-            {
-                if (stream.Position != offset) stream.Seek(offset, SeekOrigin.Begin);
-                return await stream.ReadAsync(buffer, stop);
-            }
-            finally { one.Release(); }
-        };
-        session.Media = new MediaServer(Path.GetFileName(media.Path), media.Size, async (offset, buffer, stop) =>
-        {
-            while (true)
-            {
-                if (session.Read is { } read)
-                    try
-                    {
-                        using var patience = CancellationTokenSource.CreateLinkedTokenSource(stop);
-                        patience.CancelAfter(TimeSpan.FromMinutes(2));
-                        if (await read(offset, buffer, patience.Token) is > 0 and var count) return count;
-                    }
-                    catch (Exception ex) when (!stop.IsCancellationRequested && ex is not OutOfMemoryException) { }
-                // Entre o fim do download e a entrega no destino não há de onde ler: tenta de novo em seguida.
-                await Task.Delay(300, stop);
-            }
-        });
-        return session.Media.Url;
     }
 
     private static void ServeFinal(Session session, string path) => session.Read = async (offset, buffer, stop) =>

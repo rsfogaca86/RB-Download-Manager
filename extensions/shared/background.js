@@ -493,16 +493,32 @@ async function capturePlayer(token, id, size, language, from, to) {
         if (!announced && tracks.video?.size && tracks.audio?.size) announce();
         if (track.held >= batch) flush(feed.kind);
     }
-    function flush(kind) {
-        const track = tracks[kind], all = new Uint8Array(track.held);
-        flushed = Date.now();
+    function join(parts, size) {
+        if (parts.length === 1) return parts[0];
+        const all = new Uint8Array(size);
         let at = 0;
-        for (const part of track.waiting) { all.set(part, at); at += part.length; }
+        for (const part of parts) { all.set(part, at); at += part.length; }
+        return all;
+    }
+    // Tudo o que já chegou, também o trecho pela metade: é o que o RBDM mostra. A entrega continua em trechos inteiros.
+    function arrived() {
+        let total = sent;
+        for (const track of Object.values(tracks)) total += track.held;
+        // O repetido e o que pertence a outro player não contam.
+        for (const feed of feeds) {
+            const track = tracks[feed.kind];
+            if (feed.on && track && !track.edge && feed.next > track.last && feed.next >= from && feed.next < limit) total += feed.have;
+        }
+        return total;
+    }
+    function flush(kind) {
+        const track = tracks[kind], all = join(track.waiting, track.held);
+        flushed = Date.now();
         track.waiting = [];
         track.held = 0;
         sent += all.length;
         // Em 4K um trecho sozinho passa de 9 MB, e a ponte recusa mensagens grandes.
-        for (at = 0; at < all.length; at += batch) {
+        for (let at = 0; at < all.length; at += batch) {
             const { buffer } = all.slice(at, at + batch);
             say("part", { track: kind, data: buffer }, [buffer]);
         }
@@ -518,11 +534,15 @@ async function capturePlayer(token, id, size, language, from, to) {
             length, heads: [tracks.video, tracks.audio].map(track => Array.from(track.head).join()).join("|"), voices: voices() });
     }
     function read(feed) {
-        const b = feed.rest;
-        let i = 0;
+        const b = join(feed.rest, feed.have);
+        let i = 0, whole = 0, next = -1;
         if (/mp4/.test(feed.mime)) {
             for (const box of boxes(b)) {
-                if (box.end > b.length) break;
+                if (box.end > b.length) {
+                    whole = box.end;
+                    if (feed.moof && feed.facts) next = readMoof(b, feed.moof, feed.facts).start;
+                    break;
+                }
                 if (box.type === "ftyp") feed.from = box.start;
                 else if (box.type === "moov") { const head = b.slice(feed.from ?? box.start, box.end); begin(feed, head, readMoov(head)); }
                 else if (box.type === "moof") { feed.moof = box; continue; }
@@ -540,7 +560,13 @@ async function capturePlayer(token, id, size, language, from, to) {
                     if (!inner || inner.end > b.length) break;
                     const head = b.slice(i, i = inner.end);
                     begin(feed, head, readHead(head));
-                } else if (item.end > b.length) break;
+                } else if (item.end > b.length) {
+                    // O tempo vem nos primeiros bytes. Se nem eles chegaram, lê de novo no próximo pedaço.
+                    if (b.length - item.body < 64) break;
+                    whole = item.end;
+                    if (item.type === 0x1F43B675 && feed.facts) next = readCluster(b, { body: item.body, end: b.length }, feed.facts).start;
+                    break;
+                }
                 else {
                     if (item.type === 0x1F43B675 && feed.facts) accept(feed, b.slice(i, item.end), readCluster(b, item, feed.facts));
                     i = item.end;
@@ -548,7 +574,10 @@ async function capturePlayer(token, id, size, language, from, to) {
                 if (over) return;
             }
         }
-        feed.rest = b.slice(i);
+        feed.have = b.length - i;
+        feed.rest = feed.have ? [b.slice(i)] : [];
+        feed.need = Math.max(0, whole - i);
+        feed.next = next;
     }
     function hook(w) {
         const { MediaSource: Source, SourceBuffer: Buffer, HTMLMediaElement: Media } = w;
@@ -563,7 +592,7 @@ async function capturePlayer(token, id, size, language, from, to) {
         Source.prototype.addSourceBuffer = function (mime) {
             const buffer = addSourceBuffer.call(this, mime), kind = /^(video|audio)\//.exec(mime)?.[1];
             if (kind) {
-                const feed = { source: this, buffer, mime, kind, rest: new Uint8Array(), on: false };
+                const feed = { source: this, buffer, mime, kind, rest: [], have: 0, need: 0, next: -1, on: false };
                 known.set(buffer, feed);
                 feeds.add(feed);
                 buffer.addEventListener("updateend", step);
@@ -577,15 +606,15 @@ async function capturePlayer(token, id, size, language, from, to) {
             if (over || !feed || Math.abs(feed.source.duration - (length ?? feed.source.duration)) > 2) return;
             fed = Date.now();
             const bytes = ArrayBuffer.isView(data) ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength) : new Uint8Array(data);
-            const rest = new Uint8Array(feed.rest.length + bytes.length);
-            rest.set(feed.rest);
-            rest.set(bytes, feed.rest.length);
-            feed.rest = rest;
+            feed.rest.push(bytes.slice());
+            feed.have += bytes.length;
+            // Um trecho de 4K passa de 9 MB e chega em centenas de pedaços: só junta quando ele está completo.
+            if (feed.have < feed.need) return;
             try { read(feed); } catch { stop("O player entregou o vídeo num formato que o RBDM ainda não conhece."); }
         };
         Buffer.prototype.abort = function () {
             const feed = known.get(this);
-            if (feed) feed.rest = new Uint8Array();
+            if (feed) Object.assign(feed, { rest: [], have: 0, need: 0, next: -1 });
             return abort.call(this);
         };
         Source.prototype.endOfStream = function (...reason) {
@@ -603,12 +632,15 @@ async function capturePlayer(token, id, size, language, from, to) {
         player.mute();
         player.setPlaybackQualityRange?.(picture.quality, picture.quality);
         player.loadVideoById({ videoId: id, startSeconds: Math.max(0, Math.floor(at - 1)), suggestedQuality: picture.quality });
+        // Pedida só antes, a qualidade às vezes se perde ao carregar, e o player começa em 360p.
+        player.setPlaybackQualityRange?.(picture.quality, picture.quality);
     }
     const seek = time => player.seekTo(Math.max(0, time), true);
     // Pede o vídeo de novo a partir do ponto que falta: o que já foi guardado continua valendo.
     function reload() {
         if (++loads > 8) return stop("O player não entregou " + size + "p até o fim. Tente de novo ou escolha outra resolução.");
-        setTimeout(() => { if (!over) load(front()); }, 0);
+        // A primeira vez na hora. As seguintes dão tempo de o player assentar: sem pausa, as oito acabavam em um segundo.
+        setTimeout(() => { if (!over) load(front()); }, loads < 2 ? 0 : 250 * loads);
     }
     const code = track => String(track?.getLanguageInfo?.().getId?.() ?? track?.id ?? "").split(".")[0];
     // Depois de um anúncio o player real volta ao idioma padrão. Devolve a faixa pedida quando ele diz estar em outra.
@@ -647,7 +679,7 @@ async function capturePlayer(token, id, size, language, from, to) {
         const waiting = document.hidden && !media?.readyState;
         if (now - told > 200) {
             told = now;
-            say("progress", { at: Math.max(0, done - from), ad, waiting });
+            say("progress", { at: Math.max(0, done - from), got: arrived(), ad, waiting });
         }
         // Entrega aos poucos: o RBDM recebe um fluxo contínuo, e não um bloco grande de vez em quando.
         if (now - flushed > 600 && sent - stored < batch) for (const kind of ["video", "audio"]) if (tracks[kind]?.held) flush(kind);
@@ -685,7 +717,7 @@ async function capturePlayer(token, id, size, language, from, to) {
             missing = false;
             if (++tries > 2 || ended) { tries = 0; reload(); } else seek(done - .3);
         } else if (!media.seeking && end < total - 1 && done > media.currentTime + 2.5 && now - hopped > 700 && now - fed > 60 &&
-            (done - reached > 5 || now - fed > 1500) && ![...feeds].some(feed => feed.on && feed.rest.length)) {
+            (done - reached > 5 || now - fed > 1500) && ![...feeds].some(feed => feed.on && feed.have)) {
             // Salta para onde termina o que chegou. Mais que isso gastaria a cota de pedidos do player, e ele pararia até a próxima.
             hopped = now;
             reached = done;
@@ -859,6 +891,8 @@ async function send(command, incognito) {
 
 // Os trechos de um vídeo vão todos por uma conexão só. Abrir a ponte a cada um custava 0,2 s e segurava a velocidade.
 const lines = new Map();
+// Downloads do YouTube em andamento e o último sinal de cada um.
+const capturing = new Map();
 function deliver(command) {
     const id = command.capture;
     let line = lines.get(id);
@@ -901,29 +935,36 @@ function clientName() {
 
 // O RBDM atualiza a pasta da extensão ao abrir (o manifesto por último). A cada minuto a extensão compara o disco com
 // a versão em uso e se recarrega sozinha: ninguém precisa abrir Navegadores nem clicar em Atualizar.
-async function followFolder() {
+// `tab`: a aba em que a pessoa acabou de abrir o menu, que reabre sozinho na versão nova. Devolve se vai recarregar.
+async function followFolder(tab) {
+    // Recarregar no meio perderia o download. O alarme tenta de novo no minuto seguinte.
+    if ([...capturing.values()].some(at => Date.now() - at < 60000)) return false;
     const current = api.runtime.getManifest().version;
     const self = await api.management?.getSelf?.().catch(() => null);
-    if (self && self.installType !== "development") return;
+    if (self && self.installType !== "development") return false;
     const onDisk = await (await fetch(api.runtime.getURL("manifest.json"), { cache: "no-store" })).json();
-    if (onDisk.version === current) return;
+    if (onDisk.version === current) return false;
     // Trava contra repetição, caso o navegador insista na cópia antiga.
     const { reloadedFor, reloadedAt = 0 } = await api.storage.local.get(["reloadedFor", "reloadedAt"]);
-    if (reloadedFor === onDisk.version && Date.now() - reloadedAt < 10 * 60 * 1000) return;
-    await api.storage.local.set({ reloadedFor: onDisk.version, reloadedAt: Date.now() });
+    if (reloadedFor === onDisk.version && Date.now() - reloadedAt < 10 * 60 * 1000) return false;
+    await api.storage.local.set({ reloadedFor: onDisk.version, reloadedAt: Date.now(), reopen: tab ?? null });
     api.runtime.reload();
+    return true;
 }
 
 // Depois de instalar ou atualizar, põe a versão nova nas abas do YouTube já abertas. O Firefox faz isso sozinho.
 const youtubePages = ["https://www.youtube.com/*", "https://m.youtube.com/*"];
 async function refreshTabs() {
     if (gecko) return;
+    const { reopen, reloadedAt = 0 } = await api.storage.local.get(["reopen", "reloadedAt"]);
+    await api.storage.local.remove("reopen");
     for (const tab of await api.tabs.query({ url: youtubePages })) {
         const target = { tabId: tab.id };
         try {
             // Até a 0.5.21 o script antigo não saía sozinho: a seta dele fica escondida.
             await api.scripting.insertCSS({ target, css: "#rbdm-video:not([data-rbdm]){display:none!important}" });
             await api.scripting.executeScript({ target, files: ["player-ui.js", "youtube.js"] });
+            if (tab.id === reopen && Date.now() - reloadedAt < 15000) await api.tabs.sendMessage(tab.id, { command: "openMenu" });
         } catch { /* Aba suspensa ou ainda carregando: recebe a versão nova ao abrir. */ }
     }
 }
@@ -1047,8 +1088,13 @@ api.runtime.onMessage.addListener((message, sender, respond) => {
             return false;
         }
         if (message.command === "pageFormats") {
-            pageFormats(sender.tab, id).then(respond);
+            // Logo depois de o RBDM se atualizar, a extensão ainda é a antiga por até um minuto. Troca antes de baixar.
+            followFolder(sender.tab.id).catch(() => false).then(leaving => { if (!leaving) pageFormats(sender.tab, id).then(respond); });
             return true;
+        }
+        if (/^[0-9a-f]{32}$/.test(message.capture)) {
+            if (["captureDone", "captureDrop"].includes(message.command) || message.over) capturing.delete(message.capture);
+            else capturing.set(message.capture, Date.now());
         }
         if (message.command === "captureStart") {
             const { token, size, language, from, to } = message;

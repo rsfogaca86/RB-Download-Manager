@@ -44,8 +44,32 @@ internal static class Program
         return 0;
     }
 
+    /// <summary>Vídeo 4K: 9 MB de uma vez a cada 1,8 s. A velocidade não pode piscar em zero, mas uma parada de verdade aparece.</summary>
+    private static void CheckSpeed()
+    {
+        var window = new SpeedWindow();
+        double now = 10;
+        for (; now < 14; now += .6) window.Add(now, 0);
+        if (window.Speed != 0) throw new Exception("Velocidade sem receber nada.");
+        long bytes = 0;
+        for (var tick = 0; tick < 40; tick++, now += .6)
+        {
+            if (tick % 3 == 0) bytes += 9_000_000;
+            window.Add(now, bytes);
+            if (window.Speed < 2_000_000 || tick > 6 && window.Speed is < 2_900_000 or > 6_100_000)
+                throw new Exception($"Velocidade {window.Speed:0} no instante {tick}.");
+        }
+        for (var tick = 0; tick < 7; tick++, now += .6) window.Add(now, bytes);
+        if (window.Speed != 0) throw new Exception("Download parado continua com velocidade.");
+        window.Add(now, 1000);
+        window.Add(now += .6, 601_000);
+        if (Math.Abs(window.Speed - 1_000_000) > 1) throw new Exception("Recomeço com velocidade antiga: " + window.Speed);
+        Console.WriteLine("Velocidade: trechos grandes sem cair a zero, parada e recomeço: OK.");
+    }
+
     private static async Task CheckAsync(Dashboard window, string root, string[] args)
     {
+        CheckSpeed();
         var flags = BindingFlags.Instance | BindingFlags.NonPublic;
         var tray = (NotifyIcon)typeof(Dashboard).GetField("tray", flags)!.GetValue(window)!;
         var version = typeof(Dashboard).Assembly.GetName().Version!.ToString(3);
@@ -386,9 +410,9 @@ internal static class Program
         var entry = Row()!.Entry;
         if (!await queue.CancelAsync(entry.Id) || Directory.EnumerateDirectories(Path.Combine(folders, "Torrents")).Any()) throw new Exception("Cancelar torrent.");
         // Com arquivo desmarcado faltam partes: a chave não aparece.
-        if (new TransferRow(entry with { State = TransferState.Completed, Output = content }, 0).ShareVisibility != System.Windows.Visibility.Collapsed) throw new Exception("Chave em torrent parcial.");
+        if (new TransferRow(entry with { State = TransferState.Completed, Output = content }).ShareVisibility != System.Windows.Visibility.Collapsed) throw new Exception("Chave em torrent parcial.");
         entry = entry with { Request = entry.Request with { Torrent = entry.Request.Torrent! with { Files = null } } };
-        var seeding = new TransferRow(entry with { State = TransferState.Completed, Seeding = true, Output = content, Swarm = new("", 2, 0, 3_145_728, 1_048_576, true) }, 0);
+        var seeding = new TransferRow(entry with { State = TransferState.Completed, Seeding = true, Output = content, Swarm = new("", 2, 0, 3_145_728, 1_048_576, true) });
         if (seeding is not { Status: "Completed", Sharing: true, Origin: "2 people connected · ↑ 1 MB/s · 3 MB uploaded", ActionText: "Show in folder", ShareVisibility: System.Windows.Visibility.Visible, SourceLabel: "2 connections" })
             throw new Exception("Compartilhando: " + seeding.Origin);
         Press((System.Windows.Controls.Button)Find<System.Windows.Controls.StackPanel>(window, "Categories").Children[0]);
@@ -653,7 +677,7 @@ internal static class Program
         TransferRow Sample(string name, TransferState state, long done, long? total, TorrentStats? swarm = null, string? error = null, bool seeding = false, ConnectionStats[]? connections = null, bool torrent = false) =>
             new(new Transfer(Guid.NewGuid(), new DownloadRequest(torrent ? "magnet:?xt=urn:btih:" + new string('a', 40) : "https://releases.exemplo.com/" + Uri.EscapeDataString(name), folder, name, Torrent: torrent ? magnet : null),
                 state, done, total, name, state == TransferState.Completed ? Path.Combine(folder, name) : null, error,
-                connections is null ? null : [new("releases.exemplo.com", done, 8, 0, 50, "Ativa")], connections, Added: DateTimeOffset.Now, Finished: DateTimeOffset.Now, Seeding: seeding) { Swarm = swarm }, 0);
+                connections is null ? null : [new("releases.exemplo.com", done, 8, 0, 50, "Ativa")], connections, Added: DateTimeOffset.Now, Finished: DateTimeOffset.Now, Seeding: seeding) { Swarm = swarm });
         TransferRow[] rows =
         [
             Sample("ubuntu-26.04-desktop-amd64.iso", TransferState.Running, 3900 * MB, 6100 * MB, connections: parts),

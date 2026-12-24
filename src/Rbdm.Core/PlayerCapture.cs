@@ -39,11 +39,27 @@ public static class PlayerCapture
 
     public static void Open(string id) => Directory.CreateDirectory(Home(id));
 
-    /// <summary>A página continua aberta, mas sem partes novas (um anúncio tocando, por exemplo).</summary>
-    public static void Touch(string id)
+    /// <summary>
+    /// A página continua aberta e conta quanto já recebeu, com o trecho que ainda está pela metade. Em 4K cada trecho
+    /// inteiro tem até 10 MB: só com eles o progresso andaria aos saltos.
+    /// </summary>
+    public static void Touch(string id, long arrived = 0)
     {
         EnsureWanted(id);
-        File.WriteAllText(Path.Combine(Home(id), Alive), "");
+        // Sempre o mesmo tamanho, numa gravação só: o RBDM lê ao mesmo tempo e nunca vê um número pela metade.
+        using var file = new FileStream(Path.Combine(Home(id), Alive), FileMode.OpenOrCreate, FileAccess.Write, FileShare.ReadWrite);
+        file.Write(System.Text.Encoding.ASCII.GetBytes(Math.Max(0, arrived).ToString("D19", CultureInfo.InvariantCulture)));
+    }
+
+    private static long Arrived(string id)
+    {
+        try
+        {
+            using var file = new FileStream(Path.Combine(Home(id), Alive), FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            var text = new byte[19];
+            return file.Read(text) == text.Length && long.TryParse(text, CultureInfo.InvariantCulture, out var size) ? size : 0;
+        }
+        catch (IOException) { return 0; }
     }
 
     /// <summary>As partes guardadas não servem e recomeçam: todas, ou só as de um dos players (0, 1 ou 2).</summary>
@@ -164,10 +180,11 @@ public static class PlayerCapture
             if (StopReason(id) is { } reason) throw new IOException(reason);
             if (!Directory.Exists(home)) throw new IOException("As partes do vídeo não existem mais. Baixe de novo pela página do vídeo.");
             var ready = File.Exists(Path.Combine(home, Ready));
-            long seen = Received(id, "video"), heard = Received(id, "audio"), now = seen + heard;
+            // Só o que está gravado vale para terminar. O avisado pela página serve para mostrar o andamento.
+            long seen = Received(id, "video"), heard = Received(id, "audio"), now = Math.Max(seen + heard, Arrived(id));
             if (now > before) add(now - before);
             before = now;
-            if (ready && seen > 0 && heard > 0 || seen == video && heard == audio) return now;
+            if (ready && seen > 0 && heard > 0 || seen == video && heard == audio) return seen + heard;
             report(Math.Max(video + audio, now + 1), now);
             var last = Directory.GetFiles(home).Append(home).Max(File.GetLastWriteTimeUtc);
             if (DateTime.UtcNow - last > Patience)

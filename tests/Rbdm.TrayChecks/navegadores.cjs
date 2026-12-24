@@ -395,6 +395,7 @@ async function chromium(family) {
     }
     await run(false, true, async (driver, find, saved, { worker, context, tab }) => {
         await withoutAccount(driver);
+        check(await worker.evaluate(() => capturing.size) === 0, "Download recusado ficou como em andamento e adiaria a troca de versão");
         // Página abrindo junto com a atualização: a segunda cópia substitui a primeira.
         await worker.evaluate(() => refreshTabs());
         await wait(2600);

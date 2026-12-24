@@ -215,6 +215,11 @@ static class StreamChecks
             PlayerCapture.Reset(live.Id);
             PlayerCapture.Append(live.Id, "video", 0, image[..5000]);
             await SeenAsync(live.Item, t => t.Received == 5000, "recomeço");
+            // O trecho ainda pela metade aparece no andamento, mas não conta como gravado.
+            PlayerCapture.Touch(live.Id, 5800);
+            await SeenAsync(live.Item, t => t.Received == 5800, "trecho pela metade no andamento");
+            PlayerCapture.Touch(live.Id, 10);
+            await SeenAsync(live.Item, t => t.Received == 5000, "o gravado vale mais que o avisado");
             queue.Pause(live.Item);
             await SeenAsync(live.Item, t => t.State == TransferState.Paused, "pausa");
             PlayerCapture.Append(live.Id, "video", 5000, image[5000..]);

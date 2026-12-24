@@ -7,6 +7,8 @@ using Microsoft.AspNetCore.Hosting.Server.Features;
 using MonoTorrent;
 using MonoTorrent.BEncoding;
 using MonoTorrent.Client;
+using MonoTorrent.PieceWriter;
+using ReusableTasks;
 using Rbdm.Core;
 
 /// <summary>Torrents num enxame que só existe neste computador: rastreador, semeador e o RBDM em 127.0.0.1.</summary>
@@ -55,6 +57,90 @@ internal static class TorrentChecks
         Console.WriteLine("Torrents: links magnet, hash e caminhos perigosos: OK.");
     }
 
+    /// <summary>
+    /// Disco lento e quatro fontes, que dividem os mesmos pedaços e os entregam fora de ordem: o torrent só pode ser entregue depois que o
+    /// último pedaço está gravado. Antes, ele saía com o fim ainda na memória e falhava, ou chegava com conteúdo errado.
+    /// Depois, cancelado no meio e baixado de novo: nada do que o motor conferiu para a pasta antiga vale para a nova.
+    /// </summary>
+    private static async Task SlowDiskAsync(string root, string announce)
+    {
+        var content = Path.Combine(root, "origem", "Disco lento");
+        Directory.CreateDirectory(content);
+        var random = new Random(11);
+        var files = Enumerable.Range(0, 6).ToDictionary(n => $"parte {n}.bin", _ => { var bytes = new byte[1_500_000]; random.NextBytes(bytes); return bytes; });
+        foreach (var (name, bytes) in files) File.WriteAllBytes(Path.Combine(content, name), bytes);
+        // Com um arquivo vazio, o motor confere o que há na pasta antes de baixar.
+        File.WriteAllBytes(Path.Combine(content, "vazio.txt"), []);
+        var torrents = new List<Torrent>();
+        foreach (var piece in new[] { 2 * 1024 * 1024, 128 * 1024 })
+        {
+            var creator = new TorrentCreator(TorrentType.V1Only) { PieceLength = piece };
+            creator.Announces.Add([announce]);
+            await creator.CreateAsync(new TorrentFileSource(content), Path.Combine(root, piece + ".torrent"));
+            torrents.Add(Torrent.Load(File.ReadAllBytes(Path.Combine(root, piece + ".torrent"))));
+        }
+        var seeders = new List<ClientEngine>();
+        TorrentService.Parts = Factories.Default.WithPieceWriterCreator(count => new SlowWriter(count));
+        try
+        {
+            for (var n = 0; n < 4; n++)
+            {
+                var engine = new ClientEngine(Local(root, "semeador" + n, n * 1024 * 1024));
+                seeders.Add(engine);
+                foreach (var torrent in torrents)
+                {
+                    var seed = await engine.AddAsync(torrent, Path.GetDirectoryName(content)!);
+                    await seed.HashCheckAsync(true);
+                    await UntilAsync(() => seed.State == MonoTorrent.Client.TorrentState.Seeding, "semeador do disco lento");
+                }
+            }
+            await using var queue = new DownloadQueue(Path.Combine(root, "estado"));
+            queue.ConfigureTorrents(0, 0);
+            var links = torrents.Select(torrent => queue.Torrents.Import(File.ReadAllBytes(Path.Combine(root, torrent.PieceLength + ".torrent"))).Magnet).ToArray();
+            for (var turn = 0; turn < 4; turn++)
+            {
+                var link = links[turn / 2];
+                if (turn >= 2)
+                {
+                    SlowWriter.Started = 0;
+                    var dropped = queue.AddTorrent(link, Path.Combine(root, "Torrents"));
+                    await UntilAsync(() => SlowWriter.Started > 80 * turn, "gravações em andamento");
+                    await queue.CancelAsync(dropped);
+                }
+                var done = await FinishedAsync(queue, queue.AddTorrent(link, Path.Combine(root, "Torrents")));
+                foreach (var (name, bytes) in files)
+                    Check(File.ReadAllBytes(Path.Combine(done.Output!, name)).SequenceEqual(bytes), "disco lento, conteúdo de " + name);
+            }
+        }
+        finally
+        {
+            TorrentService.Parts = null;
+            foreach (var engine in seeders) { await engine.StopAllAsync(TimeSpan.FromSeconds(2)); engine.Dispose(); }
+        }
+        Console.WriteLine("Torrents: disco lento e pedaços fora de ordem, entrega só depois de gravar, também depois de cancelar: OK.");
+    }
+
+    private sealed class SlowWriter(int count) : IPieceWriter
+    {
+        public static volatile int Started;
+        private readonly DiskWriter disk = new(count);
+        public int OpenFiles => disk.OpenFiles;
+        public int MaximumOpenFiles => disk.MaximumOpenFiles;
+        public ReusableTask CloseAsync(ITorrentManagerFile file) => disk.CloseAsync(file);
+        public ReusableTask<bool> ExistsAsync(ITorrentManagerFile file) => disk.ExistsAsync(file);
+        public ReusableTask FlushAsync(ITorrentManagerFile file) => disk.FlushAsync(file);
+        public ReusableTask MoveAsync(ITorrentManagerFile file, string path, bool overwrite) => disk.MoveAsync(file, path, overwrite);
+        public ReusableTask<int> ReadAsync(ITorrentManagerFile file, long offset, Memory<byte> buffer) => disk.ReadAsync(file, offset, buffer);
+        public ReusableTask SetMaximumOpenFilesAsync(int count) => disk.SetMaximumOpenFilesAsync(count);
+        public void Dispose() => disk.Dispose();
+        public async ReusableTask WriteAsync(ITorrentManagerFile file, long offset, ReadOnlyMemory<byte> buffer)
+        {
+            Interlocked.Increment(ref Started);
+            await Task.Delay(1200);
+            await disk.WriteAsync(file, offset, buffer);
+        }
+    }
+
     private static async Task SwarmAsync(string root)
     {
         // Rastreador mínimo: anota quem se anuncia e devolve os outros.
@@ -85,6 +171,8 @@ internal static class TorrentChecks
         });
         await tracker.StartAsync();
         var announce = tracker.Urls.Single() + "/announce";
+        await SlowDiskAsync(Path.Combine(root, "lento"), announce);
+        swarm.Clear();
 
         // Pacote com subpasta, arquivo vazio e um "vídeo" grande o bastante para pausar e assistir no meio.
         var content = Path.Combine(root, "Pacote de teste");
@@ -133,7 +221,7 @@ internal static class TorrentChecks
             await UntilAsync(() => Item(queue, id).State == Rbdm.Core.TransferState.Paused, "torrent pausado");
             var kept = Item(queue, id).Received;
             queue.Resume(id);
-            await UntilAsync(() => Item(queue, id) is { State: Rbdm.Core.TransferState.Running, Swarm.Phase: "", Received: > 0 }, "torrent retomado");
+            await UntilAsync(() => Item(queue, id) is { State: Rbdm.Core.TransferState.Running, Swarm: { Phase: "", Peers: > 0 }, Received: > 0 }, "torrent retomado");
             Check(Item(queue, id).Received >= kept, "partes prontas aproveitadas ao retomar");
 
             var url = await queue.WatchAsync(id, CancellationToken.None);
@@ -148,7 +236,14 @@ internal static class TorrentChecks
             Check(before == Rbdm.Core.TransferState.Running && url.StartsWith("http://127.0.0.1:"), "reprodução durante o download");
             Check((await player.GetAsync(new Uri(new Uri(url), "/outro"))).StatusCode == HttpStatusCode.NotFound, "endereço do player é secreto");
             // Lê o vídeo inteiro enquanto o download termina e o arquivo muda de lugar.
-            Check((await player.GetByteArrayAsync(url)).SequenceEqual(video), "vídeo inteiro pelo player");
+            byte[] watched;
+            try { watched = await player.GetByteArrayAsync(url); }
+            catch (HttpRequestException)
+            {
+                await Task.Delay(300);
+                throw new InvalidOperationException("Vídeo cortado: " + Item(queue, id));
+            }
+            Check(watched.SequenceEqual(video), "vídeo inteiro pelo player");
             var done = await FinishedAsync(queue, id);
             Check(done.Output == Path.Combine(downloads, "Pacote de teste"), "entrega na pasta Torrents");
             Check(File.ReadAllBytes(Path.Combine(done.Output!, "filme.mp4")).SequenceEqual(video) &&
