@@ -16,7 +16,7 @@ namespace Rbdm.Desktop;
 /// <summary>Player de vídeo, áudio e imagem aberto direto da lista. Os codecs vão dentro do RBDM.</summary>
 public partial class PlayerWindow : Window
 {
-    private const string PlayMark = "M6,3 L15,9 6,15 Z", PauseMark = "M6,3 V15 M12,3 V15", CheckMark = "M2,8 L6,12 14,4",
+    private const string PlayMark = "M9,6.5 L18.5,12 9,17.5 Z", PauseMark = "M7.5,6.5 H9.5 V17.5 H7.5 Z M14.5,6.5 H16.5 V17.5 H14.5 Z", CheckMark = "M2,8 L6,12 14,4",
         LoudMark = "M2,7 V11 H5 L9,14.5 V3.5 L5,7 Z M12,6.5 A4,4 0 0 1 12,11.5 M14,4 A7,7 0 0 1 14,14", MuteMark = "M2,7 V11 H5 L9,14.5 V3.5 L5,7 Z M12,7 L16,11 M16,7 L12,11",
         FullMark = "M11,3 H15 V7 M7,15 H3 V11 M15,3 L10.5,7.5 M3,15 L7.5,10.5", SmallMark = "M15,7.5 H10.5 V3 M3,10.5 H7.5 V15 M10.5,7.5 L15,3 M7.5,10.5 L3,15";
     private static double loudness = 80;
@@ -49,14 +49,54 @@ public partial class PlayerWindow : Window
         host.Wheeled += delta => { if (Item.Kind == MediaKind.Video) Volume.Value += delta > 0 ? 5 : -5; };
         Volume.Value = loudness;
         foreach (var (button, text) in new (Button, string)[] { (Previous, "Anterior (P)"), (Next, "Próximo (N)"), (Speed, "Velocidade"), (Tracks, "Áudio e legendas"), (Rotate, "Girar (R)"),
-            (Fit, "Ajustar à janela ou tamanho real (Z)"), (Full, "Tela cheia (F)"), (More, "Mais opções"), (Mute, "Sem som (M)"), (Play, "Reproduzir ou pausar (Espaço)") }) Label(button, Ui.T(text));
+            (Fit, "Ajustar à janela ou tamanho real (Z)"), (Full, "Tela cheia (F)"), (More, "Mais opções"), (Mute, "Sem som (M)"), (Play, "Reproduzir ou pausar (Espaço)"),
+            (Back, "Voltar 10 segundos (←)"), (Ahead, "Avançar 10 segundos (→)") }) Label(button, Ui.T(text));
         System.Windows.Automation.AutomationProperties.SetName(Position, Ui.T("Posição"));
         System.Windows.Automation.AutomationProperties.SetName(Volume, Ui.T("Volume"));
         Outside.Content = Ui.T("Abrir em outro programa");
         ShowVolume();
         timer.Tick += (_, _) => Tick();
         timer.Start();
-        SizeChanged += (_, _) => PlaceBar();
+        ShowPlay();
+        PeekTip.CustomPopupPlacementCallback = (tip, bar, _) => [new(new Point(bar.Width * peeked - tip.Width / 2, -tip.Height - 6), System.Windows.Controls.Primitives.PopupPrimaryAxis.Horizontal)];
+        Theater.SizeChanged += (_, _) => { if (IsFull) PlaceBar(); else Arrange(Theater.ActualWidth); };
+    }
+
+    /// <summary>Distribui os controles pela largura. O que não cabe sai por ordem de importância; velocidade e faixas passam para o menu, nada fica espremido.</summary>
+    private void Arrange(double width)
+    {
+        if (items.Count == 0 || width <= 0) return;
+        var image = Item.Kind == MediaKind.Image;
+        bool wide = width >= 980, roomy = width >= 680, medium = width >= 530, shallow = ActualHeight < 460;
+        static Visibility Show(bool on) => on ? Visibility.Visible : Visibility.Collapsed;
+        // Sem espaço para o nome, que já está no título da janela, o volume ocupa o lado esquerdo.
+        Names.Visibility = Show(wide || image);
+        // No áudio, o nome já aparece grande sob o mostrador.
+        Caption.Visibility = Show(Item.Kind != MediaKind.Audio);
+        var home = wide ? (Panel)Tools : LeftSide;
+        if (LoudRow.Parent != home)
+        {
+            ((Panel)LoudRow.Parent).Children.Remove(LoudRow);
+            home.Children.Insert(0, LoudRow);
+            // O ícone alinha com o tempo logo acima.
+            LoudRow.Margin = wide ? new Thickness(0, 0, 8, 0) : new Thickness(-9, 0, 0, 0);
+        }
+        Volume.Visibility = Show(medium);
+        Volume.Width = roomy ? 96 : 72;
+        Back.Visibility = Ahead.Visibility = Show(!image && medium);
+        Speed.Visibility = Tracks.Visibility = Show(!image && roomy);
+        Play.Width = Play.Height = shallow ? 44 : 54;
+        Bar.Padding = shallow ? new Thickness(14, 6, 14, 8) : new Thickness(20, 10, 20, 12);
+        // O mostrador de áudio acompanha a janela; em janela baixa, o nome vai para o lado.
+        double height = Theater.ActualHeight, across = Theater.ActualWidth;
+        var beside = height < 300;
+        Sound.Orientation = beside ? Orientation.Horizontal : Orientation.Vertical;
+        Dial.Width = Dial.Height = Math.Round(beside ? Math.Clamp(height - 32, 84, across * .34) : Math.Clamp(height - 150, 150, Math.Min(380, across * .6)));
+        SoundTitle.FontSize = beside ? 17 : Math.Clamp(across / 50, 19, 28);
+        SoundTitle.MaxHeight = SoundTitle.FontSize * 2.9;
+        SoundTitle.MaxWidth = beside ? Math.Max(120, across - Dial.Width - 96) : Math.Min(720, across - 48);
+        SoundTitle.TextAlignment = beside ? TextAlignment.Left : TextAlignment.Center;
+        SoundTitle.Margin = beside ? new Thickness(24, 0, 0, 0) : new Thickness(24, 24, 24, 0);
     }
 
     private static void Label(Button button, string text)
@@ -94,15 +134,18 @@ public partial class PlayerWindow : Window
         var item = Item;
         ended = false;
         Title = item.Title;
-        Caption.Text = items.Count > 1 ? string.Format(Ui.T("{0} · {1} de {2}"), item.Title, index + 1, items.Count) : item.Title;
+        Caption.Text = item.Title;
+        Order.Text = items.Count > 1 ? string.Format(Ui.T("{0} de {1}"), index + 1, items.Count) : "";
+        Order.Visibility = items.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
         Caption.ToolTip = item.Title;
         SoundTitle.Text = item.Title;
         Previous.IsEnabled = index > 0;
         Next.IsEnabled = index < items.Count - 1;
         Previous.Visibility = Next.Visibility = items.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
         var image = item.Kind == MediaKind.Image;
-        TimeRow.Visibility = Play.Visibility = LoudRow.Visibility = Speed.Visibility = Tracks.Visibility = image ? Visibility.Collapsed : Visibility.Visible;
+        TimeRow.Visibility = Play.Visibility = LoudRow.Visibility = image ? Visibility.Collapsed : Visibility.Visible;
         Rotate.Visibility = Fit.Visibility = image ? Visibility.Visible : Visibility.Collapsed;
+        if (IsFull) PlaceBar(); else Arrange(Theater.ActualWidth);
         Wait.Text = Ui.T(item.IsLive ? "Aguardando os primeiros trechos do torrent…" : "Abrindo…");
         Layer(Wait);
         Sync(0, 0);
@@ -258,6 +301,21 @@ public partial class PlayerWindow : Window
         Seek((long)(player.Length * e.NewValue / 1000));
     }
 
+    private double peeked;
+
+    /// <summary>O tempo sob o mouse, antes de clicar.</summary>
+    private void Peek(object sender, MouseEventArgs e)
+    {
+        if (player is not { Length: > 0 } made || Position.Template.FindName("PART_Track", Position) is not System.Windows.Controls.Primitives.Track track) return;
+        PeekTime.Text = Clock((long)(made.Length * Math.Clamp(track.ValueFromPoint(e.GetPosition(track)), 0, 1000) / 1000));
+        peeked = Math.Clamp(e.GetPosition(Position).X / Position.ActualWidth, 0, 1);
+        PeekTip.IsOpen = true;
+        // Mudar o deslocamento é o que faz a etiqueta se reposicionar.
+        PeekTip.HorizontalOffset = peeked;
+    }
+
+    private void PeekEnd(object sender, MouseEventArgs e) => PeekTip.IsOpen = false;
+
     private void Seek(long time)
     {
         if (player is not { Length: > 0 } made) return;
@@ -286,6 +344,8 @@ public partial class PlayerWindow : Window
 
     private void ShowPlay() => Play.Tag = Geometry.Parse(player?.IsPlaying == true && !ended && !Trouble.IsVisible ? PauseMark : PlayMark);
     private void PlayClick(object sender, RoutedEventArgs e) => Toggle();
+    private void BackClick(object sender, RoutedEventArgs e) => Seek((player?.Time ?? 0) - 10_000);
+    private void AheadClick(object sender, RoutedEventArgs e) => Seek((player?.Time ?? 0) + 10_000);
     private void PreviousClick(object sender, RoutedEventArgs e) => Step(-1);
     private void NextClick(object sender, RoutedEventArgs e) => Step(1);
 
@@ -313,8 +373,10 @@ public partial class PlayerWindow : Window
 
     private void ShowVolume(bool muted = false) => Mute.Tag = Geometry.Parse(muted || Volume.Value == 0 ? MuteMark : LoudMark);
 
-    private static ContextMenu Menu(Button from)
+    private ContextMenu Menu(Button from)
     {
+        // Em janela estreita o botão está recolhido e quem abre é o Mais opções.
+        if (!from.IsVisible) from = More;
         var menu = new ContextMenu { PlacementTarget = from, Placement = System.Windows.Controls.Primitives.PlacementMode.Top };
         return menu;
     }
@@ -366,6 +428,11 @@ public partial class PlayerWindow : Window
     internal ContextMenu MoreMenu()
     {
         var menu = Menu(More);
+        if (Item.Kind != MediaKind.Image && Speed.Visibility != Visibility.Visible)
+        {
+            Add(menu, Ui.T("Velocidade"), () => SpeedClick(this, new RoutedEventArgs()));
+            Add(menu, Ui.T("Áudio e legendas"), () => TracksClick(this, new RoutedEventArgs()));
+        }
         if (Item.Kind != MediaKind.Image) Add(menu, Ui.T("Repetir"), () => repeat = !repeat, repeat);
         Add(menu, Ui.T("Manter sobre as outras janelas"), () => Topmost = !Topmost, Topmost);
         menu.Items.Add(new Separator());
@@ -442,6 +509,8 @@ public partial class PlayerWindow : Window
             WindowState = WindowState.Maximized;
             BarPlace.Children.Remove(Bar);
             Float.Child = Bar;
+            // Solta sobre o vídeo, a barra vira um painel com cantos.
+            (Bar.CornerRadius, Bar.BorderThickness) = (new CornerRadius(16), new Thickness(1));
             moved = DateTime.UtcNow;
         }
         else
@@ -449,6 +518,7 @@ public partial class PlayerWindow : Window
             Float.IsOpen = false;
             Float.Child = null;
             Bar.Width = double.NaN;
+            (Bar.CornerRadius, Bar.BorderThickness) = (default, new Thickness(0, 1, 0, 0));
             BarPlace.Children.Add(Bar);
             (WindowStyle, ResizeMode) = (WindowStyle.SingleBorderWindow, ResizeMode.CanResize);
             WindowState = before;
@@ -456,16 +526,17 @@ public partial class PlayerWindow : Window
             Theater.Cursor = null;
         }
         Full.Tag = Geometry.Parse(on ? SmallMark : FullMark);
-        Dispatcher.BeginInvoke(PlaceBar, DispatcherPriority.Loaded);
+        Dispatcher.BeginInvoke(() => { if (IsFull) PlaceBar(); else Arrange(Theater.ActualWidth); }, DispatcherPriority.Loaded);
         Focus();
     }
 
     private void PlaceBar()
     {
         if (!IsFull) return;
-        Bar.Width = Theater.ActualWidth;
+        Bar.Width = Math.Min(1180, Theater.ActualWidth - 48);
+        Arrange(Bar.Width);
         Bar.Measure(new Size(Bar.Width, double.PositiveInfinity));
-        Float.VerticalOffset = (Theater.ActualHeight - Bar.DesiredSize.Height) / 2;
+        Float.VerticalOffset = (Theater.ActualHeight - Bar.DesiredSize.Height) / 2 - 24;
         Float.IsOpen = IsActive;
     }
 
@@ -476,12 +547,12 @@ public partial class PlayerWindow : Window
         var now = new Point(place.X, place.Y);
         if (now != cursor || Bar.IsMouseOver || Bar.IsKeyboardFocusWithin && player?.IsPlaying != true) (cursor, moved) = (now, DateTime.UtcNow);
         var show = IsActive && DateTime.UtcNow - moved < TimeSpan.FromSeconds(2.5);
-        if (Float.IsOpen != show) { Float.IsOpen = show; if (show) PlaceBar(); }
+        if (Float.IsOpen != show) { Float.IsOpen = show; if (show) PlaceBar(); else PeekTip.IsOpen = false; }
         host.HideCursor = !show && IsActive;
         Theater.Cursor = host.HideCursor ? Cursors.None : null;
     }
 
-    private void LostFront(object? sender, EventArgs e) => Float.IsOpen = false;
+    private void LostFront(object? sender, EventArgs e) => Float.IsOpen = PeekTip.IsOpen = false;
 
     // ---- Imagem ----------------------------------------------------------------------------------------------
 

@@ -46,6 +46,12 @@ public sealed class TransferRow(Transfer entry) : INotifyPropertyChanged
     /// <summary>Concluído com mídia, ou torrent com mídia ainda baixando.</summary>
     public bool CanPlay => Entry.State == TransferState.Completed ? !Missing && Playable is not (null or MediaKind.None) : IsTorrent && HasMedia == true && Entry.State == TransferState.Running;
     public System.Windows.Visibility WatchVisibility => Show(CanPlay);
+    /// <summary>O botão de reproduzir toma o lugar da porcentagem.</summary>
+    public System.Windows.Visibility BigPercentVisibility => Show(!CanPlay);
+    public bool IsPicture => Playable == MediaKind.Image;
+    public bool Done => Entry.State == TransferState.Completed;
+    /// <summary>Com o botão no lugar da porcentagem, ela vai para junto do tamanho.</summary>
+    public string AmountText => CanPlay && !Done && BigPercent != "—" ? $"{BigPercent}% · {Amount}" : Amount;
     public string PlayLabel => Entry.State != TransferState.Completed ? "Assistir" : Playable == MediaKind.Image ? "Ver imagem" : "Reproduzir";
     /// <summary>A chave Compartilhando aparece em todo torrent concluído por inteiro, ligada ou desligada.</summary>
     public System.Windows.Visibility ShareVisibility => Show(Entry.CanSeed && !Missing);

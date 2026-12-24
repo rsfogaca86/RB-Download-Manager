@@ -150,8 +150,9 @@ public sealed class RoundDial : FrameworkElement
         if (radius < 20) return;
         var center = new Point(ActualWidth / 2, ActualHeight / 2);
         var played = (Brush)FindResource("Thumb");
-        var ahead = (Brush)FindResource("RailLine");
+        var ahead = (Brush)FindResource("RailSelected");
         var done = Math.Clamp(Percent, 0, 100) / 100;
+        drawing.DrawEllipse((Brush)FindResource("Rail"), new Pen(ahead, 1), center, radius * .8, radius * .8);
         for (var i = 0; i < 60; i++)
         {
             var tall = i % 5 == 0;
@@ -160,8 +161,8 @@ public sealed class RoundDial : FrameworkElement
             drawing.Pop();
         }
         drawing.PushTransform(new RotateTransform(done * 360, center.X, center.Y));
-        drawing.DrawRoundedRectangle(played, null, new Rect(center.X - 1.5, center.Y - radius * .74, 3, radius * .74), 1.5, 1.5);
+        drawing.DrawRoundedRectangle(played, null, new Rect(center.X - 1.5, center.Y - radius * .7, 3, radius * .7), 1.5, 1.5);
         drawing.Pop();
-        drawing.DrawEllipse(played, null, center, 7, 7);
+        drawing.DrawEllipse(played, null, center, Math.Max(4, radius * .06), Math.Max(4, radius * .06));
     }
 }

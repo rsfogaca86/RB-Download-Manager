@@ -88,9 +88,10 @@ public sealed class DialBar : FrameworkElement
         // Medidas presas à grade de pixels, para todos os traços terem a mesma espessura.
         var dpi = VisualTreeHelper.GetDpi(this).DpiScaleX;
         double Snap(double value) => Math.Round(value * dpi) / dpi;
-        // Em janela estreita, um traço a cada 2%.
-        var count = width >= 250 ? 100 : 50;
-        var major = count / 10;
+        // Em régua estreita, um traço a cada 2%.
+        var count = width >= 640 ? 200 : width >= 250 ? 100 : 50;
+        // Régua larga: traços dobrados e um alto a cada 5%, para continuarem finos.
+        var major = count == 50 ? 5 : 10;
         var thick = Math.Max(1, Math.Floor(width / count * dpi * .45)) / dpi;
         var small = Snap(height * .7);
         var done = Math.Clamp((double)GetValue(ShownProperty), 0, 100) / 100;
@@ -111,6 +112,53 @@ public sealed class DialBar : FrameworkElement
 
     private static readonly Brush Glint = Freeze(new SolidColorBrush(Color.FromArgb(0xC8, 0xFF, 0xFF, 0xFF)));
     private static Brush Freeze(Brush brush) { brush.Freeze(); return brush; }
+}
+
+/// <summary>Aro de traços em volta do botão de reproduzir da lista: aceso até onde o arquivo já chegou.</summary>
+public sealed class TickRing : FrameworkElement
+{
+    private static DependencyProperty Add<T>(string name, T value) => DependencyProperty.Register(name, typeof(T), typeof(TickRing),
+        new FrameworkPropertyMetadata(value, FrameworkPropertyMetadataOptions.AffectsRender));
+    public static readonly DependencyProperty PercentProperty = Add("Percent", 0d);
+    public static readonly DependencyProperty FillProperty = Add<Brush?>("Fill", null);
+    public static readonly DependencyProperty TrackProperty = Add<Brush?>("Track", null);
+    public double Percent { get => (double)GetValue(PercentProperty); set => SetValue(PercentProperty, value); }
+    public Brush? Fill { get => (Brush?)GetValue(FillProperty); set => SetValue(FillProperty, value); }
+    public Brush? Track { get => (Brush?)GetValue(TrackProperty); set => SetValue(TrackProperty, value); }
+
+    protected override void OnRender(DrawingContext drawing)
+    {
+        const int count = 48;
+        var radius = Math.Min(ActualWidth, ActualHeight) / 2;
+        var center = new Point(ActualWidth / 2, ActualHeight / 2);
+        for (var i = 0; i < count; i++)
+        {
+            drawing.PushTransform(new RotateTransform(i * 360d / count, center.X, center.Y));
+            drawing.DrawRectangle(i < Percent / 100 * count ? Fill : Track, null, new Rect(center.X - .6, center.Y - radius, 1.2, 4));
+            drawing.Pop();
+        }
+    }
+}
+
+/// <summary>Metade de uma medida: o símbolo ocupa metade do disco em qualquer tamanho.</summary>
+public sealed class Half : System.Windows.Data.IValueConverter
+{
+    public static readonly Half Of = new();
+    public object Convert(object value, Type type, object parameter, System.Globalization.CultureInfo culture) => (double)value / 2;
+    public object ConvertBack(object value, Type type, object parameter, System.Globalization.CultureInfo culture) => throw new NotSupportedException();
+}
+
+/// <summary>Marca uma lista como estreita, para os cartões se reorganizarem em vez de espremer o conteúdo.</summary>
+public static class Narrow
+{
+    public static readonly DependencyProperty BelowProperty = DependencyProperty.RegisterAttached("Below", typeof(double), typeof(Narrow), new PropertyMetadata(0d, (target, e) =>
+    {
+        if (target is FrameworkElement element) element.SizeChanged += (_, _) => element.SetValue(OnProperty, element.ActualWidth < (double)element.GetValue(BelowProperty));
+    }));
+    public static readonly DependencyProperty OnProperty = DependencyProperty.RegisterAttached("On", typeof(bool), typeof(Narrow), new PropertyMetadata(false));
+    public static void SetBelow(DependencyObject target, double value) => target.SetValue(BelowProperty, value);
+    public static double GetBelow(DependencyObject target) => (double)target.GetValue(BelowProperty);
+    public static bool GetOn(DependencyObject target) => (bool)target.GetValue(OnProperty);
 }
 
 /// <summary>Chave liga e desliga. Só anima quando as animações do Windows estão ativas.</summary>

@@ -932,6 +932,8 @@ public partial class Dashboard : Window
         }
         foreach (var row in rows.Values) row.Update(row.Entry, clock.Elapsed.TotalSeconds);
         Refresh();
+        // Tema e idioma trocados juntos deixavam botões com a largura do texto anterior.
+        TransferList.Items.Refresh();
     }
 
     /// <summary>

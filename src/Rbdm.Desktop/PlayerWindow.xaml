@@ -1,6 +1,6 @@
 <Window x:Class="Rbdm.Desktop.PlayerWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="clr-namespace:Rbdm.Desktop" Title="RBDM"
-        Style="{StaticResource {x:Type Window}}" Background="{StaticResource Stage}" Width="1120" Height="720" MinWidth="620" MinHeight="380"
+        Style="{StaticResource {x:Type Window}}" Background="{StaticResource Stage}" Width="1120" Height="720" MinWidth="440" MinHeight="320"
         WindowStartupLocation="CenterScreen" UseLayoutRounding="True" Typography.NumeralAlignment="Tabular" PreviewKeyDown="Keys" Closing="OnClosing" Deactivated="LostFront" MouseWheel="Wheel">
   <!-- O player é sempre escuro, nos dois temas: a imagem é a parte clara. -->
   <Window.Resources>
@@ -22,6 +22,52 @@
         </Grid>
         <ControlTemplate.Triggers>
           <Trigger Property="Content" Value="{x:Null}"><Setter TargetName="Words" Property="Visibility" Value="Collapsed"/></Trigger>
+          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Veil" Property="Opacity" Value=".09"/><Setter Property="Foreground" Value="{DynamicResource RailStrong}"/></Trigger>
+          <Trigger Property="IsPressed" Value="True"><Setter TargetName="Veil" Property="Opacity" Value=".17"/></Trigger>
+          <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".35"/></Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate></Setter.Value></Setter>
+    </Style>
+    <Style x:Key="DiscFocus"><Setter Property="Control.Template"><Setter.Value><ControlTemplate>
+      <Ellipse Margin="-4" Stroke="{DynamicResource Thumb}" StrokeThickness="2"/>
+    </ControlTemplate></Setter.Value></Setter></Style>
+    <!-- Reproduzir e pausar: o disco de latão no centro da barra, o único botão cheio do player. -->
+    <Style x:Key="Disc" TargetType="Button">
+      <Setter Property="Width" Value="54"/><Setter Property="Height" Value="54"/><Setter Property="Margin" Value="10,0"/><Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="FocusVisualStyle" Value="{StaticResource DiscFocus}"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+        <Grid x:Name="Whole" RenderTransformOrigin=".5,.5">
+          <Ellipse Fill="{DynamicResource Thumb}" Margin="4,5,4,1" Opacity=".7"><Ellipse.Effect><DropShadowEffect Color="#000000" BlurRadius="14" ShadowDepth="4" Direction="270" Opacity=".55"/></Ellipse.Effect></Ellipse>
+          <Ellipse Fill="{DynamicResource Thumb}"/>
+          <Ellipse StrokeThickness="1"><Ellipse.Stroke><LinearGradientBrush StartPoint="0,0" EndPoint="0,1"><GradientStop Color="#C0FFFFFF"/><GradientStop Color="#00FFFFFF" Offset=".5"/></LinearGradientBrush></Ellipse.Stroke></Ellipse>
+          <Ellipse x:Name="Veil" Fill="#FFFFFF" Opacity="0"/>
+          <Viewbox Width="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}, Converter={x:Static local:Half.Of}}">
+            <Path Width="24" Height="24" Data="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}" Fill="{DynamicResource ThumbInk}" Stroke="{DynamicResource ThumbInk}" StrokeThickness="1.8" StrokeLineJoin="Round"/>
+          </Viewbox>
+        </Grid>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsMouseOver" Value="True">
+            <Trigger.EnterActions><BeginStoryboard><Storyboard><DoubleAnimation Storyboard.TargetName="Veil" Storyboard.TargetProperty="Opacity" To=".24" Duration="0:0:.14"/></Storyboard></BeginStoryboard></Trigger.EnterActions>
+            <Trigger.ExitActions><BeginStoryboard><Storyboard><DoubleAnimation Storyboard.TargetName="Veil" Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:.2"/></Storyboard></BeginStoryboard></Trigger.ExitActions>
+          </Trigger>
+          <Trigger Property="IsPressed" Value="True"><Setter TargetName="Whole" Property="RenderTransform"><Setter.Value><ScaleTransform ScaleX=".95" ScaleY=".95"/></Setter.Value></Setter></Trigger>
+          <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Whole" Property="Opacity" Value=".4"/></Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate></Setter.Value></Setter>
+    </Style>
+    <!-- Dez segundos para trás ou para a frente. A seta espelha; o número, não. -->
+    <Style x:Key="Jump" TargetType="Button">
+      <Setter Property="Foreground" Value="{DynamicResource RailInk}"/><Setter Property="Cursor" Value="Hand"/><Setter Property="Width" Value="42"/><Setter Property="Height" Value="42"/>
+      <Setter Property="FocusVisualStyle" Value="{StaticResource PlayerFocus}"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+        <Grid>
+          <Border x:Name="Veil" Background="{DynamicResource RailStrong}" CornerRadius="8" Opacity="0"/>
+          <Path x:Name="Turn" Width="26" Height="26" HorizontalAlignment="Center" VerticalAlignment="Center" RenderTransformOrigin=".5,.5" Data="M13,4 A9.5,9.5 0 1 1 4.9,8.6 M16,1 L12.8,4 16,7" Stroke="{TemplateBinding Foreground}" StrokeThickness="1.6"
+                StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+          <TextBlock Text="10" FontSize="10" FontWeight="Bold" Foreground="{TemplateBinding Foreground}" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,1,0,0"/>
+        </Grid>
+        <ControlTemplate.Triggers>
+          <Trigger Property="Tag" Value="ahead"><Setter TargetName="Turn" Property="RenderTransform"><Setter.Value><ScaleTransform ScaleX="-1"/></Setter.Value></Setter></Trigger>
           <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Veil" Property="Opacity" Value=".09"/><Setter Property="Foreground" Value="{DynamicResource RailStrong}"/></Trigger>
           <Trigger Property="IsPressed" Value="True"><Setter TargetName="Veil" Property="Opacity" Value=".17"/></Trigger>
           <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".35"/></Trigger>
@@ -69,24 +115,34 @@
   </Window.Resources>
   <DockPanel Background="{StaticResource Stage}">
     <Grid x:Name="BarPlace" DockPanel.Dock="Bottom">
-      <Border x:Name="Bar" Background="{DynamicResource Rail}" Padding="18,10,18,10">
+      <Border x:Name="Bar" Background="{DynamicResource Rail}" BorderBrush="{DynamicResource RailLine}" BorderThickness="0,1,0,0" Padding="20,10,20,12">
         <StackPanel>
-          <DockPanel x:Name="TimeRow" Margin="0,0,0,4">
+          <DockPanel x:Name="TimeRow" Margin="0,0,0,6">
             <TextBlock x:Name="Now" DockPanel.Dock="Left" Style="{StaticResource Clock}" Text="0:00"/>
             <TextBlock x:Name="Whole" DockPanel.Dock="Right" Style="{StaticResource Clock}" TextAlignment="Right" Text="0:00"/>
-            <Slider x:Name="Position" Style="{StaticResource Seek}" Margin="8,0" ValueChanged="Sought" SmallChange="10" LargeChange="50"/>
+            <Slider x:Name="Position" Style="{StaticResource Seek}" Margin="8,0" ValueChanged="Sought" SmallChange="10" LargeChange="50" MouseMove="Peek" MouseLeave="PeekEnd"/>
           </DockPanel>
-          <DockPanel LastChildFill="True">
-            <StackPanel DockPanel.Dock="Left" Orientation="Horizontal">
-              <Button x:Name="Previous" Style="{StaticResource Tool}" Click="PreviousClick" Tag="M13,3.5 L6,9 13,14.5 Z M4,3.5 V14.5"/>
-              <Button x:Name="Play" Click="PlayClick" Style="{StaticResource Tool}" Tag="M6,3 L15,9 6,15 Z"/>
-              <Button x:Name="Next" Style="{StaticResource Tool}" Click="NextClick" Tag="M5,3.5 L12,9 5,14.5 Z M14,3.5 V14.5"/>
-              <StackPanel x:Name="LoudRow" Orientation="Horizontal" Margin="8,0,0,0">
-                <Button x:Name="Mute" Style="{StaticResource Tool}" Click="MuteClick"/>
-                <Slider x:Name="Volume" Style="{StaticResource Loud}" Width="96" Maximum="100" Value="80" ValueChanged="VolumeMoved"/>
+          <!-- Os lados dividem a sobra por igual: o disco fica sempre no centro. Quem se move com a largura está em Arrange. -->
+          <Grid>
+            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/><ColumnDefinition/></Grid.ColumnDefinitions>
+            <Grid x:Name="LeftSide">
+              <StackPanel x:Name="Names" VerticalAlignment="Center" Margin="0,0,18,0">
+                <TextBlock x:Name="Caption" Foreground="{DynamicResource RailStrong}" FontSize="14.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                <TextBlock x:Name="Order" Foreground="{DynamicResource RailMuted}" FontSize="12.5" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
               </StackPanel>
+            </Grid>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+              <Button x:Name="Previous" Style="{StaticResource Tool}" Click="PreviousClick" Tag="M13,3.5 L6,9 13,14.5 Z M4,3.5 V14.5"/>
+              <Button x:Name="Back" Style="{StaticResource Jump}" Click="BackClick"/>
+              <Button x:Name="Play" Click="PlayClick" Style="{StaticResource Disc}"/>
+              <Button x:Name="Ahead" Style="{StaticResource Jump}" Click="AheadClick" Tag="ahead"/>
+              <Button x:Name="Next" Style="{StaticResource Tool}" Click="NextClick" Tag="M5,3.5 L12,9 5,14.5 Z M14,3.5 V14.5"/>
             </StackPanel>
-            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+            <StackPanel x:Name="Tools" Grid.Column="2" Margin="0,0,-9,0" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+              <StackPanel x:Name="LoudRow" Orientation="Horizontal" HorizontalAlignment="Left" Margin="0,0,8,0">
+                <Button x:Name="Mute" Style="{StaticResource Tool}" Click="MuteClick"/>
+                <Slider x:Name="Volume" Style="{StaticResource Loud}" Width="96" Maximum="100" Value="80" ValueChanged="VolumeMoved" VerticalAlignment="Center"/>
+              </StackPanel>
               <Button x:Name="Speed" Style="{StaticResource Tool}" Click="SpeedClick" Content="1×" Tag="M3,13 A7,7 0 1 1 15,13 M9,10 L12,6"/>
               <Button x:Name="Tracks" Style="{StaticResource Tool}" Click="TracksClick" Tag="M2.5,3.5 H15.5 V14.5 H2.5 Z M5.5,8 H8 M10,8 H12.5 M5.5,11 H10"/>
               <Button x:Name="Rotate" Style="{StaticResource Tool}" Click="RotateClick" Tag="M14.5,9 A5.5,5.5 0 1 1 11.8,4.3 M9.5,2.2 L12.2,4.4 9.9,7"/>
@@ -94,8 +150,7 @@
               <Button x:Name="Full" Style="{StaticResource Tool}" Click="FullClick" Tag="M11,3 H15 V7 M7,15 H3 V11 M15,3 L10.5,7.5 M3,15 L7.5,10.5"/>
               <Button x:Name="More" Style="{StaticResource Tool}" Click="MoreClick" Tag="M9,3.9 V4.1 M9,8.9 V9.1 M9,13.9 V14.1"/>
             </StackPanel>
-            <TextBlock x:Name="Caption" Foreground="{DynamicResource RailStrong}" FontWeight="SemiBold" TextAlignment="Center" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="16,0"/>
-          </DockPanel>
+          </Grid>
         </StackPanel>
       </Border>
     </Grid>
@@ -107,14 +162,20 @@
       <StackPanel x:Name="Sound" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center">
         <local:RoundDial x:Name="Dial" Width="236" Height="236"/>
         <TextBlock x:Name="SoundTitle" Foreground="{DynamicResource RailStrong}" FontFamily="{StaticResource Display}" FontSize="22" FontWeight="SemiBold" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="560" MaxHeight="64"
-                   TextTrimming="CharacterEllipsis" Margin="0,26,0,0"/>
+                   TextTrimming="CharacterEllipsis" Margin="24,24,24,0" VerticalAlignment="Center"/>
       </StackPanel>
-      <StackPanel x:Name="Trouble" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="460">
+      <StackPanel x:Name="Trouble" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="460" Margin="24,0">
         <TextBlock x:Name="TroubleText" Foreground="{DynamicResource RailStrong}" FontSize="16" TextAlignment="Center" TextWrapping="Wrap" AutomationProperties.LiveSetting="Assertive"/>
         <Button x:Name="Outside" Click="OutsideClick" HorizontalAlignment="Center" Margin="0,18,0,0" Background="{DynamicResource Thumb}" Foreground="{DynamicResource ThumbInk}" FocusVisualStyle="{StaticResource PlayerFocus}"/>
       </StackPanel>
       <TextBlock x:Name="Wait" Visibility="Collapsed" Foreground="{DynamicResource RailInk}" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="15"/>
       <Popup x:Name="Float" AllowsTransparency="True" PlacementTarget="{Binding ElementName=Theater}" Placement="Center" StaysOpen="True" PopupAnimation="Fade"/>
+      <!-- Tempo sob o mouse na barra. Em janela própria, para passar por cima do vídeo. -->
+      <Popup x:Name="PeekTip" AllowsTransparency="True" PlacementTarget="{Binding ElementName=Position}" Placement="Custom" StaysOpen="True" IsHitTestVisible="False">
+        <Border Background="{DynamicResource Rail}" BorderBrush="{DynamicResource RailLine}" BorderThickness="1" CornerRadius="6" Padding="9,4">
+          <TextBlock x:Name="PeekTime" Foreground="{DynamicResource RailStrong}" FontSize="13" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular"/>
+        </Border>
+      </Popup>
     </Grid>
   </DockPanel>
 </Window>

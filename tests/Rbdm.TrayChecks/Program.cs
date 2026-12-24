@@ -619,6 +619,7 @@ internal static class Program
             Ui.Language(language);
         }
         if (!((System.Windows.UIElement)window.FindName("Sound")).IsVisible) throw new Exception("Mostrador de áudio.");
+        await SizesAsync(window);
         window.Open([new("capa.png", Path.Combine(folder, "capa.png"), MediaKind.Image)], 0);
         await UntilAsync(() => window.ShowsPicture);
         File.WriteAllBytes(Path.Combine(folder, "quebrado.mp4"), new byte[5000]);
@@ -658,6 +659,47 @@ internal static class Program
         window.Close();
         File.Delete(wave);
         Console.WriteLine("Player: áudio, imagem, ordem da pasta, arquivo quebrado e arquivo solto ao fechar: OK.");
+    }
+
+    /// <summary>Em qualquer largura, os controles do player ficam inteiros e sem se tocar, e o que sai da barra vai para o menu.</summary>
+    private static async Task SizesAsync(PlayerWindow window)
+    {
+        System.Windows.FrameworkElement Part(string name) => (System.Windows.FrameworkElement)window.FindName(name);
+        var speed = (System.Windows.Controls.Button)Part("Speed");
+        speed.Content = "0,75×";
+        var bar = Part("Bar");
+        string[] names = ["Mute", "Volume", "Names", "Previous", "Back", "Play", "Ahead", "Next", "Speed", "Tracks", "Full", "More"];
+        foreach (var width in new[] { 440, 500, 546, 620, 694, 700, 860, 994, 1010, 1120, 1700 })
+            foreach (var height in new[] { 320, 720 })
+            {
+                (window.Width, window.Height) = (width, height);
+                await Task.Delay(60);
+                window.UpdateLayout();
+                var parts = names.Select(name => (name, part: Part(name))).Where(item => item.part.IsVisible)
+                    .Select(item => (item.name, area: item.part.TransformToAncestor(bar).TransformBounds(new System.Windows.Rect(item.part.RenderSize)))).OrderBy(item => item.area.Left).ToArray();
+                if (parts[0].area.Left < 0 || parts[^1].area.Right > bar.ActualWidth) throw new Exception($"Player com {width}: controle cortado.");
+                for (var i = 1; i < parts.Length; i++)
+                    if (parts[i].area.Left < parts[i - 1].area.Right - .5) throw new Exception($"Player com {width}: {parts[i - 1].name} sobre {parts[i].name}.");
+                var play = parts.Single(item => item.name == "Play").area;
+                if (Math.Abs(play.Left + play.Width / 2 - bar.ActualWidth / 2) > 1) throw new Exception($"Player com {width}: reproduzir fora do centro.");
+                var sound = Part("Sound");
+                if (sound.ActualHeight > Part("Theater").ActualHeight || sound.ActualWidth > Part("Theater").ActualWidth) throw new Exception($"Player com {width}x{height}: mostrador cortado.");
+                if (speed.IsVisible == window.MoreMenu().Items.OfType<System.Windows.Controls.MenuItem>().Any(item => item.Header is System.Windows.Controls.TextBlock { Text: "Speed" }))
+                    throw new Exception($"Player com {width}: velocidade fora da barra e do menu.");
+            }
+        speed.Content = "1×";
+        // Etiqueta do tempo: centrada no ponto apontado e logo acima da barra.
+        var tip = (System.Windows.Controls.Primitives.Popup)Part("PeekTip");
+        typeof(PlayerWindow).GetField("peeked", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(window, .5);
+        ((System.Windows.Controls.TextBlock)Part("PeekTime")).Text = "1:23";
+        tip.IsOpen = true;
+        await Task.Delay(80);
+        var label = (System.Windows.FrameworkElement)tip.Child;
+        var position = Part("Position");
+        System.Windows.Point at = label.PointToScreen(new(label.ActualWidth / 2, label.ActualHeight)), top = position.PointToScreen(new(position.ActualWidth / 2, 0));
+        tip.IsOpen = false;
+        if (Math.Abs(at.X - top.X) > 2 || at.Y > top.Y || top.Y - at.Y > 16) throw new Exception($"Etiqueta do tempo em {at}, barra em {top}.");
+        Console.WriteLine("Player de 440 a 1700 de largura: nada cortado nem sobreposto, reproduzir no centro e etiqueta do tempo: OK.");
     }
 
     /// <summary>Temas, chave Compartilhando, menu do botão direito e lista de conexões, com dados de exemplo. Pode salvar imagens.</summary>
@@ -717,6 +759,22 @@ internal static class Program
                 Pill(rows[3]) != Shade("Muted") || !Off(rows[3]).IsVisible || Parts<SwitchButton>(Line(rows[1])).Single().IsVisible || Parts<SwitchButton>(Line(rows[5])).Single().IsVisible)
                 throw new Exception("Chave Compartilhando no tema " + theme);
         }
+        // Reproduzir: o disco toma o lugar da porcentagem; em lista estreita, o nome ganha a largura e a régua desce.
+        rows[5].Playable = MediaKind.Video;
+        foreach (var width in new[] { 970, 1240 })
+        {
+            window.Width = width;
+            await Task.Delay(150);
+            var card = Line(rows[5]);
+            var disc = Parts<System.Windows.Controls.Button>(card).Single(button => button.ToolTip as string == "Play");
+            var name = Parts<System.Windows.Controls.TextBlock>(card).Single(text => text.Text == rows[5].Title);
+            var bar = Parts<DialBar>(Line(rows[0])).Single();
+            var below = bar.TranslatePoint(default, Line(rows[0])).Y > 60;
+            if (!disc.IsVisible || System.Windows.Automation.AutomationProperties.GetName(disc) != "Play" || below != (width == 970) || width == 970 && bar.ActualWidth < 500 ||
+                Parts<System.Windows.Controls.Button>(Line(rows[4])).Any(button => button.IsVisible && button.ToolTip as string == "Play") || name.ActualWidth < 100)
+                throw new Exception($"Lista com {width}: disco {disc.IsVisible}, régua {bar.ActualWidth} {below}.");
+        }
+        rows[5].Playable = MediaKind.None;
         string Menu(TransferRow row) => string.Join("|", window.MenuFor(row).Items.OfType<System.Windows.Controls.MenuItem>().Select(item => item.Header + (item.IsEnabled ? "" : "*")));
         if (Menu(rows[1]) != "Pause|Find more sources|Copy magnet link|Cancel download…" ||
             Menu(rows[2]) != "Show in folder|Send to phone…|Find more sources|Turn sharing off|Copy magnet link|Remove from list…" ||

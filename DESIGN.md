@@ -59,6 +59,13 @@ Segoe UI Variable, com Segoe UI de reserva, e algarismos tabulares. A porcentage
 
 Tudo respeita a opção do Windows que desliga animações e `prefers-reduced-motion`. As animações contínuas param quando a janela vai para a bandeja e rodam a 20 quadros por segundo.
 
+## Reproduzir e tamanhos
+
+- **Na lista:** um disco com triângulo cheio e aro de 48 traços ocupa o lugar da porcentagem nos itens que tocam. Em torrent baixando, o aro mostra o andamento e a porcentagem vai para junto do tamanho. Em imagens, o símbolo é uma foto.
+- **No player:** o disco de latão fica sempre no centro da barra e é o único botão cheio. A barra de tempo mostra o momento sob o mouse. Em tela cheia, a barra vira um painel de até 1180 px, com cantos de 16 px.
+- **Largura:** nada encolhe até espremer. Abaixo de 820 px de lista, o nome ganha a linha inteira e a régua desce; em concluídos, a régua sai e o tamanho sobe para a linha do estado. No player, saem nesta ordem: nome (já está no título), velocidade e faixas (vão para Mais opções), saltos de 10 s e régua de volume.
+- **Altura:** o mostrador de áudio cresce com a janela e, em janela baixa, fica ao lado do nome.
+
 ## Não fazer
 
 Texto com degradê, vidro decorativo, brilho sem deslocamento, faixa colorida na lateral de cartões, título pequeno acima do título, ícone de seta com degradê.

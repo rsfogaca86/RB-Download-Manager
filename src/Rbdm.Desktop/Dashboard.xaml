@@ -101,6 +101,49 @@
       <Setter Property="CornerRadius" Value="5"/><Setter Property="Padding" Value="7,1,7,2"/><Setter Property="Margin" Value="9,0,0,0"/>
       <Setter Property="VerticalAlignment" Value="Center"/><Setter Property="DockPanel.Dock" Value="Right"/>
     </Style>
+    <Style x:Key="PlayFocus"><Setter Property="Control.Template"><Setter.Value><ControlTemplate>
+      <Ellipse Margin="-3" Stroke="{DynamicResource Accent}" StrokeThickness="2"/>
+    </ControlTemplate></Setter.Value></Setter></Style>
+    <!-- Reproduzir: disco com o aro de traços do mostrador. Em imagens, o símbolo é uma foto. -->
+    <Style x:Key="PlayDisc" TargetType="Button">
+      <Setter Property="Width" Value="54"/><Setter Property="Height" Value="54"/><Setter Property="Cursor" Value="Hand"/><Setter Property="FocusVisualStyle" Value="{StaticResource PlayFocus}"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+        <Grid x:Name="Whole" Background="Transparent" RenderTransformOrigin=".5,.5">
+          <local:TickRing x:Name="Marks" Percent="{Binding Percent}" Fill="{DynamicResource Accent}" Track="{DynamicResource Track}" Opacity=".6"/>
+          <Ellipse Margin="7" Fill="{DynamicResource PrimarySheet}"/>
+          <Ellipse Margin="7" StrokeThickness="1" Opacity=".55"><Ellipse.Stroke><LinearGradientBrush StartPoint="0,0" EndPoint="0,1"><GradientStop Color="#A0FFFFFF"/><GradientStop Color="#00FFFFFF" Offset=".5"/></LinearGradientBrush></Ellipse.Stroke></Ellipse>
+          <Ellipse x:Name="Veil" Margin="7" Fill="#FFFFFF" Opacity="0"/>
+          <Path x:Name="Mark" Width="24" Height="24" Data="M9,6.5 L18.5,12 9,17.5 Z" Fill="{DynamicResource OnAccent}" Stroke="{DynamicResource OnAccent}" StrokeThickness="1.6" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+        </Grid>
+        <ControlTemplate.Triggers>
+          <DataTrigger Binding="{Binding IsPicture}" Value="True">
+            <Setter TargetName="Mark" Property="Data" Value="M5.5,6.5 H18.5 V17.5 H5.5 Z M6,15.5 L9.6,11.8 12.4,14.6 14.4,12.8 18,16 M14.9,9.6 V9.7"/><Setter TargetName="Mark" Property="Fill" Value="{x:Null}"/>
+          </DataTrigger>
+          <Trigger Property="IsMouseOver" Value="True">
+            <Trigger.EnterActions><BeginStoryboard><Storyboard><DoubleAnimation Storyboard.TargetName="Veil" Storyboard.TargetProperty="Opacity" To=".18" Duration="0:0:.14"/><DoubleAnimation Storyboard.TargetName="Marks" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:.14"/></Storyboard></BeginStoryboard></Trigger.EnterActions>
+            <Trigger.ExitActions><BeginStoryboard><Storyboard><DoubleAnimation Storyboard.TargetName="Veil" Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:.2"/><DoubleAnimation Storyboard.TargetName="Marks" Storyboard.TargetProperty="Opacity" To=".6" Duration="0:0:.2"/></Storyboard></BeginStoryboard></Trigger.ExitActions>
+          </Trigger>
+          <Trigger Property="IsPressed" Value="True"><Setter TargetName="Whole" Property="RenderTransform"><Setter.Value><ScaleTransform ScaleX=".95" ScaleY=".95"/></Setter.Value></Setter></Trigger>
+          <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Whole" Property="Opacity" Value=".5"/></Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate></Setter.Value></Setter>
+    </Style>
+    <!-- Lista estreita: o nome ocupa a largura da régua, que desce para uma linha própria. -->
+    <Style x:Key="NameArea" TargetType="StackPanel" BasedOn="{StaticResource Veil}"><Setter Property="Grid.Column" Value="1"/>
+      <Style.Triggers><DataTrigger Binding="{Binding (local:Narrow.On), RelativeSource={RelativeSource AncestorType=ListBox}}" Value="True"><Setter Property="Grid.ColumnSpan" Value="2"/></DataTrigger></Style.Triggers>
+    </Style>
+    <Style x:Key="GaugeArea" TargetType="StackPanel" BasedOn="{StaticResource Veil}"><Setter Property="Grid.Column" Value="2"/><Setter Property="Margin" Value="0,2,20,0"/>
+      <Style.Triggers>
+        <DataTrigger Binding="{Binding (local:Narrow.On), RelativeSource={RelativeSource AncestorType=ListBox}}" Value="True">
+          <Setter Property="Grid.Row" Value="1"/><Setter Property="Grid.Column" Value="1"/><Setter Property="Grid.ColumnSpan" Value="3"/><Setter Property="Margin" Value="0,12,6,2"/>
+        </DataTrigger>
+        <!-- Concluído: a régua cheia não informa nada, e o tamanho sobe para a linha do estado. -->
+        <MultiDataTrigger><MultiDataTrigger.Conditions><Condition Binding="{Binding (local:Narrow.On), RelativeSource={RelativeSource AncestorType=ListBox}}" Value="True"/><Condition Binding="{Binding Done}" Value="True"/></MultiDataTrigger.Conditions><Setter Property="Visibility" Value="Collapsed"/></MultiDataTrigger>
+      </Style.Triggers>
+    </Style>
+    <Style x:Key="NarrowSize" TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed"/><Setter Property="Foreground" Value="{DynamicResource Muted}"/><Setter Property="FontSize" Value="13"/><Setter Property="Margin" Value="0,0,9,0"/>
+      <Style.Triggers><MultiDataTrigger><MultiDataTrigger.Conditions><Condition Binding="{Binding (local:Narrow.On), RelativeSource={RelativeSource AncestorType=ListBox}}" Value="True"/><Condition Binding="{Binding Done}" Value="True"/></MultiDataTrigger.Conditions><Setter Property="Visibility" Value="Visible"/></MultiDataTrigger></Style.Triggers>
+    </Style>
     <Style x:Key="SourcesToggle" TargetType="ToggleButton">
       <Setter Property="Cursor" Value="Hand"/>
       <Setter Property="FocusVisualStyle" Value="{StaticResource Focus}"/>
@@ -269,7 +312,7 @@
         </StackPanel>
       </DockPanel>
       <Grid>
-        <ListBox x:Name="TransferList" HorizontalContentAlignment="Stretch" Margin="-8,0,-16,0" Padding="0"
+        <ListBox x:Name="TransferList" local:Narrow.Below="820" HorizontalContentAlignment="Stretch" Margin="-8,0,-16,0" Padding="0"
                  ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.CanContentScroll="True" ContextMenuOpening="OpenRowMenu" PreviewKeyDown="PlayFromKeyboard"
                  VirtualizingPanel.ScrollUnit="Pixel" AutomationProperties.Name="{DynamicResource Ui.Downloads}">
           <ListBox.ItemContainerStyle>
@@ -305,13 +348,16 @@
               <StackPanel>
                 <Grid Margin="16,16,12,0">
                   <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="76"/><ColumnDefinition Width="1.05*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="76"/><ColumnDefinition Width="1.5*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/>
                   </Grid.ColumnDefinitions>
-                  <Grid Style="{StaticResource Veil}"><TextBlock HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,18,0" FontFamily="{StaticResource Display}" FontSize="28" FontWeight="SemiBold">
+                  <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                  <Button Style="{StaticResource PlayDisc}" Click="WatchTorrent" Visibility="{Binding WatchVisibility}" ToolTip="{Binding WatchText}" AutomationProperties.Name="{Binding WatchText}"
+                          HorizontalAlignment="Left" VerticalAlignment="Center" Margin="2,-5,0,-5"/>
+                  <Grid Style="{StaticResource Veil}" Visibility="{Binding BigPercentVisibility}"><TextBlock HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,18,0" FontFamily="{StaticResource Display}" FontSize="28" FontWeight="SemiBold">
                     <TextBlock.Style><Style TargetType="TextBlock"><Style.Triggers><DataTrigger Binding="{Binding HasError}" Value="True"><Setter Property="Foreground" Value="{DynamicResource Bad}"/></DataTrigger></Style.Triggers></Style></TextBlock.Style>
                     <Run Text="{Binding BigPercent,Mode=OneWay}"/><InlineUIContainer BaselineAlignment="Baseline"><TextBlock Text="%" FontSize="14" Foreground="{DynamicResource Muted}" Margin="1,0,0,0" Visibility="{Binding PercentVisibility}"/></InlineUIContainer>
                   </TextBlock></Grid>
-                  <StackPanel Grid.Column="1" Margin="0,0,24,0" VerticalAlignment="Center" Style="{StaticResource Veil}">
+                  <StackPanel Margin="0,0,24,0" VerticalAlignment="Center" Style="{StaticResource NameArea}">
                     <DockPanel HorizontalAlignment="Left">
                       <Border Style="{StaticResource Chip}" Visibility="{Binding MissingVisibility}" Background="{DynamicResource BadSoft}" ToolTip="{DynamicResource Ui.FileGone}">
                         <TextBlock Text="{DynamicResource Ui.Deleted}" Foreground="{DynamicResource Bad}" FontSize="11.5" FontWeight="SemiBold"/>
@@ -328,13 +374,14 @@
                     </DockPanel>
                     <DockPanel Margin="0,5,0,0">
                       <TextBlock Text="{Binding Status}" Style="{StaticResource ToneText}" FontSize="13" Margin="0,0,9,0"/>
+                      <TextBlock Text="{Binding Amount}" Style="{StaticResource NarrowSize}"/>
                       <TextBlock Text="{Binding Origin}" ToolTip="{Binding Origin}" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource Muted}" FontSize="13"/>
                     </DockPanel>
                   </StackPanel>
-                  <StackPanel Grid.Column="2" Margin="0,2,20,0" VerticalAlignment="Center" Style="{StaticResource Veil}">
+                  <StackPanel VerticalAlignment="Center" Style="{StaticResource GaugeArea}">
                     <local:DialBar Percent="{Binding Percent}" Active="{Binding Moving}" Height="18" Style="{StaticResource RowDial}"/>
                     <Grid Margin="0,6,0,0" TextElement.FontSize="13" TextElement.Foreground="{DynamicResource Muted}">
-                      <TextBlock Text="{Binding Amount}" ToolTip="{Binding ProgressText}" TextTrimming="CharacterEllipsis" HorizontalAlignment="Left"/>
+                      <TextBlock Text="{Binding AmountText}" ToolTip="{Binding ProgressText}" TextTrimming="CharacterEllipsis" HorizontalAlignment="Left"/>
                       <TextBlock Text="{Binding LiveRate}" HorizontalAlignment="Right"/>
                     </Grid>
                   </StackPanel>
@@ -352,8 +399,11 @@
                   <ToggleButton DockPanel.Dock="Right" x:Name="Toggle" Style="{StaticResource SourcesToggle}" IsChecked="{Binding Expanded,Mode=TwoWay}"
                                 AutomationProperties.Name="{Binding SourceLabel}"/>
                   <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                    <Button Content="{Binding WatchText}" Click="WatchTorrent" Visibility="{Binding WatchVisibility}" Style="{StaticResource Small}"/>
-                    <Button Content="{Binding MagnetText}" Click="CopyMagnet" Visibility="{Binding TorrentVisibility}" Style="{StaticResource Small}" ToolTip="{DynamicResource Ui.CopyMagnetTip}"/>
+                    <Button Content="{Binding MagnetText}" Click="CopyMagnet" ToolTip="{DynamicResource Ui.CopyMagnetTip}">
+                      <!-- Em lista estreita, só pelo menu do item: a pasta precisa do lugar. -->
+                      <Button.Style><Style TargetType="Button" BasedOn="{StaticResource Small}"><Setter Property="Visibility" Value="{Binding TorrentVisibility}"/>
+                        <Style.Triggers><DataTrigger Binding="{Binding (local:Narrow.On), RelativeSource={RelativeSource AncestorType=ListBox}}" Value="True"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers></Style></Button.Style>
+                    </Button>
                     <local:SwitchButton Style="{StaticResource Switch}" IsChecked="{Binding Sharing,Mode=OneWay}" Content="{Binding ShareText}" Click="ToggleShare" ToolTip="{Binding ShareTip}"
                                         Visibility="{Binding ShareVisibility}" AutomationProperties.Name="{Binding ShareText}" Margin="6,0,8,0"/>
                   </StackPanel>

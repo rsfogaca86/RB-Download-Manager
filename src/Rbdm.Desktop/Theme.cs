@@ -69,8 +69,8 @@ internal static class Theme
     {
         var handle = new WindowInteropHelper(window).Handle;
         if (handle == IntPtr.Zero) return;
-        // Na janela principal, a barra de título continua o azul-noite do menu; nas demais, a cor da própria janela.
-        var main = window is Dashboard;
+        // Na janela principal e no player, a barra de título continua azul-noite; nas demais, a cor da própria janela.
+        var main = window is Dashboard or PlayerWindow;
         var mode = main || IsDark ? 1 : 0;
         _ = DwmSetWindowAttribute(handle, 20, ref mode, sizeof(int));
         // Cor da barra e do texto: Windows 11. Versões anteriores ignoram e ficam com o modo claro ou escuro.
