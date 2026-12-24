@@ -120,6 +120,78 @@ internal static class TorrentChecks
         Console.WriteLine("Torrents: disco lento e pedaços fora de ordem, entrega só depois de gravar, também depois de cancelar: OK.");
     }
 
+    /// <summary>
+    /// Link magnet com os códigos v1 e v2, compartilhado por quem só fala v1. Quando as duas listas do torrent diferem, o
+    /// motor recusava em silêncio e a busca não acabava; quando são iguais, o download ficava em "Verificando" para sempre.
+    /// </summary>
+    private static async Task HybridAsync(string root, string announce)
+    {
+        var random = new Random(23);
+        var state = Path.Combine(root, "estado");
+        foreach (var kind in new[] { "listas iguais", "preenchimento no fim", "outra ordem" })
+        {
+            var content = Path.Combine(root, "origem", kind);
+            Directory.CreateDirectory(Path.Combine(content, "a"));
+            var files = new Dictionary<string, byte[]> { ["a.txt"] = new byte[70_000], ["a/x.bin"] = new byte[900_000], ["b.bin"] = new byte[200_000] };
+            foreach (var (name, bytes) in files)
+            {
+                random.NextBytes(bytes);
+                File.WriteAllBytes(Path.Combine(content, name), bytes);
+            }
+            const int piece = 65536;
+            var made = await new TorrentCreator(TorrentType.V1V2Hybrid) { PieceLength = piece }.CreateAsync(new TorrentFileSource(content));
+            var info = (BEncodedDictionary)made["info"];
+            var list = (BEncodedList)info["files"];
+            BEncodedDictionary Filler(int size) => new() { ["attr"] = (BEncodedString)"p", ["length"] = (BEncodedNumber)size,
+                ["path"] = new BEncodedList { (BEncodedString)".pad", (BEncodedString)size.ToString() } };
+            string[] order = kind == "outra ordem" ? ["b.bin", "a/x.bin", "a.txt"] : ["a.txt", "a/x.bin", "b.bin"];
+            if (kind != "listas iguais")
+            {
+                // Refaz a parte v1 como outros programas fazem.
+                list.Clear();
+                using var joined = new MemoryStream();
+                foreach (var name in order)
+                {
+                    list.Add(new BEncodedDictionary { ["length"] = (BEncodedNumber)files[name].Length,
+                        ["path"] = new BEncodedList(name.Split('/').Select(part => (BEncodedValue)(BEncodedString)part)) });
+                    joined.Write(files[name]);
+                    var rest = piece - files[name].Length % piece;
+                    if (name == order[^1] && kind != "preenchimento no fim") continue;
+                    list.Add(Filler(rest));
+                    joined.Write(new byte[rest]);
+                }
+                info["pieces"] = new BEncodedString(joined.ToArray().Chunk(piece).SelectMany(System.Security.Cryptography.SHA1.HashData).ToArray());
+            }
+            var raw = info.Encode();
+            var both = new InfoHashes(InfoHash.FromMemory(System.Security.Cryptography.SHA1.HashData(raw)), InfoHash.FromMemory(System.Security.Cryptography.SHA256.HashData(raw)));
+            made["announce"] = (BEncodedString)announce;
+            var data = made.Encode();
+            var refused = false;
+            try { Torrent.Load(data); } catch (Exception) { refused = true; }
+            Check(refused == (kind != "listas iguais"), "o motor sozinho, com " + kind);
+
+            using var engine = new ClientEngine(Local(root, "semeador " + kind, 0));
+            var opened = HybridTorrents.Open(data);
+            Check(!opened.InfoHashes.IsHybrid && opened.InfoHashes.V1 == both.V1, "híbrido usado pela parte v1");
+            var seed = await engine.AddAsync(opened, Path.GetDirectoryName(content)!);
+            await seed.HashCheckAsync(true);
+            await UntilAsync(() => seed.State == MonoTorrent.Client.TorrentState.Seeding, "semeador híbrido");
+            await using (var queue = new DownloadQueue(state))
+            {
+                queue.ConfigureTorrents(0, 0);
+                var magnet = TorrentLinks.Build(both, kind, [announce]);
+                Check(magnet.Contains("btih") && magnet.Contains("btmh"), "link com os dois códigos");
+                var done = await FinishedAsync(queue, queue.AddTorrent(magnet, Path.Combine(root, "Torrents")));
+                foreach (var (name, bytes) in files)
+                    Check(File.ReadAllBytes(Path.Combine(done.Output!, name)).SequenceEqual(bytes), $"híbrido, {kind}, conteúdo de {name}");
+                Check(Directory.EnumerateFiles(done.Output!, "*", SearchOption.AllDirectories).Count() == files.Count, "sem arquivos de preenchimento");
+                Check(TorrentLinks.HashOf(queue.ShareLink(done.Id)) == TorrentLinks.HashOf(magnet), "mesmo torrent ao compartilhar");
+            }
+            await engine.StopAllAsync(TimeSpan.FromSeconds(2));
+        }
+        Console.WriteLine("Torrents: link v1+v2 com listas iguais, com preenchimento e em outra ordem: OK.");
+    }
+
     private sealed class SlowWriter(int count) : IPieceWriter
     {
         public static volatile int Started;
@@ -172,6 +244,8 @@ internal static class TorrentChecks
         await tracker.StartAsync();
         var announce = tracker.Urls.Single() + "/announce";
         await SlowDiskAsync(Path.Combine(root, "lento"), announce);
+        swarm.Clear();
+        await HybridAsync(Path.Combine(root, "hibrido"), announce);
         swarm.Clear();
 
         // Pacote com subpasta, arquivo vazio e um "vídeo" grande o bastante para pausar e assistir no meio.

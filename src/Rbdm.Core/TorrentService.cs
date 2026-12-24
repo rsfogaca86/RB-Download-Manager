@@ -222,7 +222,7 @@ public sealed class TorrentService : IAsyncDisposable
     {
         try
         {
-            var torrent = Torrent.Load(data);
+            var torrent = HybridTorrents.Open(data);
             return torrent.Files.Count > 0 ? torrent : throw new InvalidDataException("O torrent não tem arquivos.");
         }
         catch (Exception ex) when (ex is not (IOException or OutOfMemoryException))
@@ -247,7 +247,7 @@ public sealed class TorrentService : IAsyncDisposable
         try
         {
             if (Known(hash) is { } found) return found;
-            var link = TorrentLinks.Parse(magnet)!;
+            var link = HybridTorrents.Simplify(TorrentLinks.Parse(magnet)!);
             // Um link com rastreador próprio pode ser de torrent privado: não é anunciado em rastreadores públicos.
             if (link.AnnounceUrls.Count == 0 && !LocalOnly)
                 link = new MagnetLink(link.InfoHashes, link.Name, PublicTrackers, link.Webseeds, link.Size);
@@ -260,7 +260,7 @@ public sealed class TorrentService : IAsyncDisposable
                 using var round = CancellationTokenSource.CreateLinkedTokenSource(token);
                 round.CancelAfter(MetadataRound);
                 if (session is not null) lock (session) session.Restart = round.Cancel;
-                try { return Import((await current.DownloadMetadataAsync(link, round.Token)).ToArray()); }
+                try { return Import(await HybridTorrents.FetchAsync(current, link, round.Token)); }
                 catch (OperationCanceledException) when (!token.IsCancellationRequested) { }
                 finally { if (session is not null) lock (session) session.Restart = null; }
             }
