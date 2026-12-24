@@ -743,7 +743,7 @@ public partial class Dashboard : Window
         ShareIcon = "M8,10 V2 M5,5 L8,2 11,5 M3,9 V13.5 H13 V9", LinkIcon = "M6.5,9.5 L9.5,6.5 M7,5 L9,3 A2.8,2.8 0 0 1 13,7 L11,9 M9,11 L7,13 A2.8,2.8 0 0 1 3,9 L5,7",
         CloseIcon = "M4,4 L12,12 M12,4 L4,12", PhoneIcon = "M4.5,1.5 H11.5 V14.5 H4.5 Z M7.3,12.3 H8.7", ShowIcon = "M2,8 C4,4.8 6,3.6 8,3.6 C10,3.6 12,4.8 14,8 C12,11.2 10,12.4 8,12.4 C6,12.4 4,11.2 2,8 M10,8 A2,2 0 1 1 6,8 A2,2 0 1 1 10,8", HideIcon = "M2,8 C4,4.8 6,3.6 8,3.6 C10,3.6 12,4.8 14,8 C12,11.2 10,12.4 8,12.4 C6,12.4 4,11.2 2,8 M3,13.5 L13,2.5", TrashIcon = "M3,4.5 H13 M6,4.5 V3 H10 V4.5 M4.2,4.5 L5,13.5 H11 L11.8,4.5";
 
-    /// <summary>Menu do botão direito, da tecla de menu e do botão de mais opções. Ocultar só existe no clique direito.</summary>
+    /// <summary>Menu do botão direito, da tecla de menu e do botão de mais opções. No de mais opções, Ocultar só aparece em torrents.</summary>
     internal ContextMenu MenuFor(TransferRow row, bool rightClick = false)
     {
         var menu = new ContextMenu { DataContext = row };
@@ -780,7 +780,7 @@ public partial class Dashboard : Window
             });
         }
         menu.Items.Add(new Separator());
-        if (rightClick) Add(row.Veiled ? "Mostrar item" : "Ocultar item", row.Veiled ? ShowIcon : HideIcon, () => RunAction(() => queue.SetHidden(!row.Veiled, row.Entry.Id)));
+        if (rightClick || row.IsTorrent) Add(row.Veiled ? "Mostrar item" : "Ocultar item", row.Veiled ? ShowIcon : HideIcon, () => RunAction(() => queue.SetHidden(!row.Veiled, row.Entry.Id)));
         if (row.Unfinished) Add("Cancelar download…", CloseIcon, () => CancelTransfer(proxy, none), row.CanAct);
         else Add("Remover da lista…", TrashIcon, () => Remove(proxy, none));
         ((MenuItem)menu.Items[^1]!).SetResourceReference(ForegroundProperty, "Bad");

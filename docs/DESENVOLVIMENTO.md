@@ -58,7 +58,7 @@ Com Edge e `playwright-core` disponíveis, rode `node tests/Rbdm.TrayChecks/medi
 
 ## Torrents
 
-`TorrentService` usa o MonoTorrent 3.0.2, só com TCP (a biblioteca não tem uTP). A fila trata o torrent como um download comum, em vagas separadas das HTTP.
+`TorrentService` usa o MonoTorrent 3.0.2. A biblioteca só faz TCP; `PeerTransport` e `UtpSocket` acrescentam uTP (BEP 29), na mesma porta UDP da DHT. Cada fonte é tentada por TCP e, 0,3 s depois, por uTP; fica a primeira que responder. A fila trata o torrent como um download comum, em vagas separadas das HTTP.
 
 - **Entrada:** `magnet.js` captura o clique em magnets; `background.js` baixa o `.torrent` com a sessão do site e manda o conteúdo pela ponte, no limite de 24 MB por mensagem. Também entram por argumento do executável, colagem, lote e arrastar.
 - **Dados:** ficam em `.rbdm-{id}/data` e vão para o destino no final. Nomes do torrent passam por validação para nunca sair da pasta. Os arquivos recebem a marca de origem da internet do Windows.
@@ -76,7 +76,7 @@ Testes: `Rbdm.Checks --torrent` (enxame local, sem internet), `node tests/Rbdm.T
 - **Player:** `PlayerWindow` e `PlayerEngine` usam LibVLCSharp com o LibVLC de `libvlc/` (só módulos de leitura; `PlayerSkip`, no csproj, retira codificadores e módulos GPL). Imagens abrem pelo Windows e, se ele não souber (WebP, AVIF, HEIC), pelo FFmpeg do RBDM. A posição de cada mídia fica em `player.json`, com o caminho em hash.
 - **Celular:** `PhoneShare` abre uma porta no endereço da rede local só enquanto a janela está aberta, com caminho aleatório de 128 bits, e entrega um único arquivo, com retomada.
 - **Ordem da lista:** `CardDrag` move o cartão com o mouse e `DownloadQueue.Move` grava só ao soltar. Esc devolve a ordem. Alt + seta faz o mesmo pelo teclado. A ordem da lista é a ordem em que a fila começa.
-- **Ocultos:** `Transfer.Hidden`. O item continua na lista, na busca, nas contagens e nos comandos de todos; o conteúdo do cartão fica borrado (estilo `Veil`) e os botões, nítidos. O aviso de conclusão do Windows não aparece, porque mostraria o nome.
+- **Ocultos:** `Transfer.Hidden`. O item continua na lista, na busca, nas contagens e nos comandos de todos; o conteúdo do cartão fica borrado (estilo `Veil`) e os botões, nítidos. A barra de progresso também fica nítida até o download terminar (`GaugeVeiled`). O aviso de conclusão do Windows não aparece, porque mostraria o nome.
 - **Idioma inicial:** o instalador detecta o do Windows e grava a escolha em `%LOCALAPPDATA%\RBDM\idioma.txt`. Sem `settings.json`, o app usa esse arquivo ou o idioma do Windows; fora de português e espanhol, inglês.
 - **Guia:** `docs/LEIA-ME.html` e `docs/guia/`. As telas vêm de `RBDM_RENDER_LOOK` no `Rbdm.TrayChecks`; `RBDM_MEDIA` aponta uma pasta de amostras para testar formatos.
 

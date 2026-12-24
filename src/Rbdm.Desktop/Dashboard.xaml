@@ -9,6 +9,9 @@
     <Style x:Key="Veil" TargetType="FrameworkElement"><Style.Triggers><DataTrigger Binding="{Binding Veiled}" Value="True">
       <Setter Property="Effect" Value="{StaticResource VeilBlur}"/><Setter Property="IsHitTestVisible" Value="False"/>
     </DataTrigger></Style.Triggers></Style>
+    <Style x:Key="GaugeVeil" TargetType="FrameworkElement"><Style.Triggers><DataTrigger Binding="{Binding GaugeVeiled}" Value="True">
+      <Setter Property="Effect" Value="{StaticResource VeilBlur}"/>
+    </DataTrigger></Style.Triggers></Style>
     <Style x:Key="RailFocus"><Setter Property="Control.Template"><Setter.Value><ControlTemplate>
       <Rectangle RadiusX="8" RadiusY="8" Stroke="{DynamicResource Logo}" StrokeThickness="2"/>
     </ControlTemplate></Setter.Value></Setter></Style>
@@ -132,7 +135,7 @@
     <Style x:Key="NameArea" TargetType="StackPanel" BasedOn="{StaticResource Veil}"><Setter Property="Grid.Column" Value="1"/>
       <Style.Triggers><DataTrigger Binding="{Binding (local:Narrow.On), RelativeSource={RelativeSource AncestorType=ListBox}}" Value="True"><Setter Property="Grid.ColumnSpan" Value="2"/></DataTrigger></Style.Triggers>
     </Style>
-    <Style x:Key="GaugeArea" TargetType="StackPanel" BasedOn="{StaticResource Veil}"><Setter Property="Grid.Column" Value="2"/><Setter Property="Margin" Value="0,2,20,0"/>
+    <Style x:Key="GaugeArea" TargetType="StackPanel"><Setter Property="Grid.Column" Value="2"/><Setter Property="Margin" Value="0,2,20,0"/>
       <Style.Triggers>
         <DataTrigger Binding="{Binding (local:Narrow.On), RelativeSource={RelativeSource AncestorType=ListBox}}" Value="True">
           <Setter Property="Grid.Row" Value="1"/><Setter Property="Grid.Column" Value="1"/><Setter Property="Grid.ColumnSpan" Value="3"/><Setter Property="Margin" Value="0,12,6,2"/>
@@ -379,8 +382,9 @@
                     </DockPanel>
                   </StackPanel>
                   <StackPanel VerticalAlignment="Center" Style="{StaticResource GaugeArea}">
-                    <local:DialBar Percent="{Binding Percent}" Active="{Binding Moving}" Height="18" Style="{StaticResource RowDial}"/>
-                    <Grid Margin="0,6,0,0" TextElement.FontSize="13" TextElement.Foreground="{DynamicResource Muted}">
+                    <!-- Oculto e ainda baixando: só a barra continua nítida. -->
+                    <Grid Style="{StaticResource GaugeVeil}"><local:DialBar Percent="{Binding Percent}" Active="{Binding Moving}" Height="18" Style="{StaticResource RowDial}"/></Grid>
+                    <Grid Style="{StaticResource Veil}" Margin="0,6,0,0" TextElement.FontSize="13" TextElement.Foreground="{DynamicResource Muted}">
                       <TextBlock Text="{Binding AmountText}" ToolTip="{Binding ProgressText}" TextTrimming="CharacterEllipsis" HorizontalAlignment="Left"/>
                       <TextBlock Text="{Binding LiveRate}" HorizontalAlignment="Right"/>
                     </Grid>

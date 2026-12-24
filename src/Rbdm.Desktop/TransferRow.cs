@@ -173,6 +173,8 @@ public sealed class TransferRow(Transfer entry) : INotifyPropertyChanged
     public event PropertyChangedEventHandler? PropertyChanged;
     /// <summary>Item oculto: continua na lista, com o conteúdo borrado.</summary>
     public bool Veiled => Entry.Hidden;
+    /// <summary>Oculto e ainda por terminar: a barra de progresso fica nítida.</summary>
+    public bool GaugeVeiled => Veiled && !Unfinished;
     /// <summary>Nome da linha para leitores de tela, sem revelar um item oculto.</summary>
     public string SpokenTitle => Veiled ? Ui.T("Item oculto") : Title;
     public string Title => Entry.Output is { } output ? System.IO.Path.GetFileName(output) : Entry.DisplayName;

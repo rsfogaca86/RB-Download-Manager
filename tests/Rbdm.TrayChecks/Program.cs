@@ -463,7 +463,7 @@ internal static class Program
             Walk(list.ItemContainerGenerator.ContainerFromItem(row), false);
             return (parts, title);
         }
-        if (Option("Hide item", false) is not null || Option("Show item") is not null || Option("Hide item") is not { } hide) throw new Exception("Ocultar item deve estar só no clique direito.");
+        if (Option("Hide item", false) is null != !one.IsTorrent || Option("Show item") is not null || Option("Hide item") is not { } hide) throw new Exception("Ocultar item: no clique direito e, em torrents, também no menu de mais opções.");
         if (Blurred(one) != (0, false)) throw new Exception("Item à mostra borrado.");
         Choose(hide);
         if (list.Items.Count != total || Count() != total.ToString() || (string)button.Content != "Show all") throw new Exception("O item oculto saiu da lista: " + list.Items.Count);
@@ -776,10 +776,30 @@ internal static class Program
         }
         rows[5].Playable = MediaKind.None;
         string Menu(TransferRow row) => string.Join("|", window.MenuFor(row).Items.OfType<System.Windows.Controls.MenuItem>().Select(item => item.Header + (item.IsEnabled ? "" : "*")));
-        if (Menu(rows[1]) != "Pause|Find more sources|Copy magnet link|Cancel download…" ||
-            Menu(rows[2]) != "Show in folder|Send to phone…|Find more sources|Turn sharing off|Copy magnet link|Remove from list…" ||
-            Menu(rows[3]) != "Show in folder|Send to phone…|Find more sources*|Turn sharing on|Copy magnet link|Remove from list…" ||
+        if (Menu(rows[1]) != "Pause|Find more sources|Copy magnet link|Hide item|Cancel download…" ||
+            Menu(rows[2]) != "Show in folder|Send to phone…|Find more sources|Turn sharing off|Copy magnet link|Hide item|Remove from list…" ||
+            Menu(rows[3]) != "Show in folder|Send to phone…|Find more sources*|Turn sharing on|Copy magnet link|Hide item|Remove from list…" ||
             Menu(rows[4]) != "Resume|Copy download link|Cancel download…") throw new Exception("Menus: " + string.Join(" // ", rows.Select(Menu)));
+        // Oculto: só a barra de quem ainda não terminou continua nítida; nome, tamanho e velocidade ficam borrados.
+        foreach (var row in rows) row.Update(row.Entry with { Hidden = true }, 1);
+        if (!Menu(rows[1]).Contains("Show item")) throw new Exception("Menu do torrent oculto: " + Menu(rows[1]));
+        foreach (var width in new[] { 970, 1240 })
+        {
+            window.Width = width;
+            await Task.Delay(150);
+            foreach (var row in rows)
+            {
+                bool Veiled(System.Windows.DependencyObject part)
+                {
+                    for (var at = part; at != Line(row); at = System.Windows.Media.VisualTreeHelper.GetParent(at))
+                        if (at is System.Windows.UIElement { Effect: System.Windows.Media.Effects.BlurEffect }) return true;
+                    return false;
+                }
+                var texts = Parts<System.Windows.Controls.TextBlock>(Line(row)).Where(text => text.IsVisible && (text.Text == row.Title || text.Text == row.AmountText || text.Text != "" && text.Text == row.LiveRate)).ToArray();
+                if (Veiled(Parts<DialBar>(Line(row)).Single()) == row.Unfinished || texts.Length < 1 || !texts.All(Veiled)) throw new Exception($"Item oculto com {width}: {row.Title} {row.Status}.");
+            }
+        }
+        foreach (var row in rows) row.Update(row.Entry with { Hidden = false }, 1);
         rows[1].Expanded = true;
         await Task.Delay(300);
         var table = Parts<System.Windows.Controls.ListBox>(Line(rows[1])).Single();

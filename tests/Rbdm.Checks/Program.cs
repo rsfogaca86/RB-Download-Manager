@@ -7,7 +7,7 @@ using Rbdm.Core;
 
 if (args is ["--torrent", .. var torrentArgs])
 {
-    if (torrentArgs is [var publicLink]) await TorrentChecks.PublicAsync(publicLink);
+    if (torrentArgs is [var publicLink, .. var way]) await TorrentChecks.PublicAsync(publicLink, way is ["--so-utp"]);
     else await TorrentChecks.RunAsync();
     return;
 }

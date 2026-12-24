@@ -49,7 +49,7 @@ Dê dois cliques num vídeo, áudio ou imagem da lista para abrir. Para mandar a
 
 Arraste um download com o mouse para mudar a ordem da lista (ou Alt + seta para cima ou para baixo). A fila começa por quem está mais acima.
 
-**Ocultar todos** (Ctrl + H) borra os itens, que continuam na lista. Para um só, clique nele com o botão direito e escolha **Ocultar item**. Não é uma senha: os arquivos continuam na pasta e quem usa o computador pode mostrá-los de novo.
+**Ocultar todos** (Ctrl + H) borra os itens, que continuam na lista. Para um só, clique nele com o botão direito e escolha **Ocultar item**; em torrents, a opção também está no menu de três pontos. Enquanto o download não termina, a barra de progresso continua visível. Não é uma senha: os arquivos continuam na pasta e quem usa o computador pode mostrá-los de novo.
 
 ## Baixar
 

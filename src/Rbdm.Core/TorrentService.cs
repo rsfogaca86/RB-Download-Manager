@@ -166,7 +166,7 @@ public sealed class TorrentService : IAsyncDisposable
                 WebSeedDelay = TimeSpan.FromSeconds(10)
             };
             lock (gate) (settings.MaximumDownloadRate, settings.MaximumUploadRate) = (Rate(downloadLimit), Rate(uploadLimit));
-            return engine = new ClientEngine(settings.ToSettings(), Parts ?? new Factories());
+            return engine = new ClientEngine(settings.ToSettings(), new PeerTransport().Apply(Parts ?? new Factories()));
         }
         finally { starting.Release(); }
     }

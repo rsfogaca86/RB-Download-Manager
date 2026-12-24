@@ -18,6 +18,7 @@ internal static class TorrentChecks
 
     public static async Task RunAsync()
     {
+        Check(PeerTransport.Steady, "troca de fontes sem a fila que derruba o programa");
         Links();
         TorrentService.LocalOnly = true;
         var root = Path.Combine(Path.GetTempPath(), "rbdm-torrent-" + Guid.NewGuid().ToString("N"));
@@ -192,6 +193,131 @@ internal static class TorrentChecks
         Console.WriteLine("Torrents: link v1+v2 com listas iguais, com preenchimento e em outra ordem: OK.");
     }
 
+    /// <summary>uTP direto, nos dois sentidos ao mesmo tempo: limpo, perdendo pacotes, com leitor lento, IPv6, fechamento e lixo na porta.</summary>
+    internal static async Task UtpLinkAsync()
+    {
+        foreach (var (address, loss, mb) in new[] { (IPAddress.Loopback, 0, 40), (IPAddress.Loopback, 5, 3), (IPAddress.IPv6Loopback, 1, 4) })
+        {
+            UtpSocket left = new(), right = new();
+            left.Open(new(address, 0));
+            right.Open(new(address, 0));
+            var garbage = 0;
+            right.Other += (data, _) => { if (data.Length == 7) garbage++; };
+            var arrived = new TaskCompletionSource<UtpConnection>(TaskCreationOptions.RunContinuationsAsynchronously);
+            right.Accepted += connection => arrived.TrySetResult(connection);
+            var chance = new Random(5);
+            UtpSocket.Lose = loss == 0 ? null : () => { lock (chance) return chance.Next(100) < loss; };
+            try
+            {
+                var clock = Stopwatch.StartNew();
+                var one = left.Connect(right.Local!)!;
+                await one.ConnectAsync().WaitAsync(TimeSpan.FromSeconds(8));
+                await left.SendAsync(new byte[7], right.Local!);
+                byte[] go = new byte[mb * 1_000_000 + 13], back = new byte[go.Length / 3];
+                new Random(1).NextBytes(go);
+                new Random(2).NextBytes(back);
+                var sending = WriteAsync(one, go, 2080);
+                var two = await arrived.Task.WaitAsync(TimeSpan.FromSeconds(8));
+                var reply = WriteAsync(two, back, 16397);
+                var far = ReadAsync(two, go.Length, slow: true);
+                var near = ReadAsync(one, back.Length, slow: false);
+                await Task.WhenAll(sending, reply, far, near).WaitAsync(TimeSpan.FromSeconds(50));
+                Check((await far).SequenceEqual(go) && (await near).SequenceEqual(back), $"uTP com perda de {loss}%: conteúdo idêntico");
+                Console.WriteLine($"  uTP {address}, perda {loss}%: {(go.Length + back.Length) / 1e6 / clock.Elapsed.TotalSeconds:0.0} MB/s");
+                UtpSocket.Lose = null;
+                await Task.Delay(100);
+                one.Dispose();
+                Check(await two.ReceiveAsync(new byte[10]).AsTask().WaitAsync(TimeSpan.FromSeconds(3)) == 0, "uTP: fim percebido pelo outro lado");
+                two.Dispose();
+                Check(left.Connections.IsEmpty && right.Connections.IsEmpty && (garbage == 1 || loss > 0), "uTP: nada fica aberto e o resto vai para a DHT");
+            }
+            finally
+            {
+                UtpSocket.Lose = null;
+                left.Close();
+                right.Close();
+            }
+        }
+        // Ninguém do outro lado: desiste sozinho.
+        var alone = new UtpSocket();
+        alone.Open(new(IPAddress.Loopback, 0));
+        var nobody = alone.Connect(new(IPAddress.Loopback, 9))!;
+        Check(await FailsWithSocketAsync(nobody.ConnectAsync()), "uTP: sem resposta, desiste");
+        Check(alone.Connections.IsEmpty, "uTP: desistência não deixa conexão");
+        alone.Close();
+        Console.WriteLine("Torrents: uTP com perda de pacotes, IPv6, leitor lento, fechamento e porta dividida com a DHT: OK.");
+
+        static async Task WriteAsync(UtpConnection to, byte[] data, int step)
+        {
+            for (var at = 0; at < data.Length;)
+            {
+                var sent = await to.SendAsync(data.AsMemory(at, Math.Min(step, data.Length - at)));
+                if (sent == 0) throw new IOException("uTP fechou no envio.");
+                at += sent;
+            }
+        }
+        static async Task<byte[]> ReadAsync(UtpConnection from, int size, bool slow)
+        {
+            var data = new byte[size];
+            var paused = !slow;
+            for (var at = 0; at < size;)
+            {
+                var got = await from.ReceiveAsync(data.AsMemory(at, Math.Min(5000, size - at)));
+                if (got == 0) throw new IOException($"uTP fechou em {at} de {size}.");
+                at += got;
+                // Para de ler no meio até a janela encher: o outro lado precisa esperar e voltar.
+                if (paused || at < size / 2) continue;
+                paused = true;
+                await Task.Delay(700);
+            }
+            return data;
+        }
+        static async Task<bool> FailsWithSocketAsync(Task task)
+        {
+            try { await task.WaitAsync(TimeSpan.FromSeconds(9)); return false; }
+            catch (System.Net.Sockets.SocketException) { return true; }
+        }
+    }
+
+    /// <summary>Torrent inteiro só por uTP, com perda de pacotes, entre dois motores como os do RBDM.</summary>
+    private static async Task UtpSwarmAsync(string root, string announce)
+    {
+        var content = Path.Combine(root, "origem", "Só UDP");
+        Directory.CreateDirectory(content);
+        var bytes = new byte[12_000_000];
+        new Random(31).NextBytes(bytes);
+        File.WriteAllBytes(Path.Combine(content, "a.bin"), bytes);
+        File.WriteAllBytes(Path.Combine(content, "b.bin"), bytes[..50_000]);
+        var creator = new TorrentCreator(TorrentType.V1Only) { PieceLength = 128 * 1024 };
+        creator.Announces.Add([announce]);
+        var torrent = Torrent.Load(await creator.CreateAsync(new TorrentFileSource(content)));
+        PeerTransport.UtpOnly = true;
+        var chance = new Random(8);
+        UtpSocket.Lose = () => { lock (chance) return chance.Next(100) < 1; };
+        try
+        {
+            using var engine = new ClientEngine(Local(root, "semeador", 0), new PeerTransport().Apply(new Factories()));
+            var seed = await engine.AddAsync(torrent, Path.GetDirectoryName(content)!);
+            await seed.HashCheckAsync(true);
+            await UntilAsync(() => seed.State == MonoTorrent.Client.TorrentState.Seeding, "semeador uTP");
+            var before = PeerTransport.Opened;
+            await using (var queue = new DownloadQueue(Path.Combine(root, "estado")))
+            {
+                queue.ConfigureTorrents(0, 0);
+                var done = await FinishedAsync(queue, queue.AddTorrent(TorrentLinks.Build(torrent.InfoHashes, "Só UDP", [announce]), Path.Combine(root, "Torrents")));
+                Check(File.ReadAllBytes(Path.Combine(done.Output!, "a.bin")).SequenceEqual(bytes), "torrent idêntico só por uTP");
+            }
+            Check(PeerTransport.Opened > before, "conexões uTP usadas");
+            await engine.StopAllAsync(TimeSpan.FromSeconds(2));
+        }
+        finally
+        {
+            UtpSocket.Lose = null;
+            PeerTransport.UtpOnly = false;
+        }
+        Console.WriteLine("Torrents: link magnet e download inteiros só por uTP, com perda de pacotes: OK.");
+    }
+
     private sealed class SlowWriter(int count) : IPieceWriter
     {
         public static volatile int Started;
@@ -246,6 +372,9 @@ internal static class TorrentChecks
         await SlowDiskAsync(Path.Combine(root, "lento"), announce);
         swarm.Clear();
         await HybridAsync(Path.Combine(root, "hibrido"), announce);
+        swarm.Clear();
+        await UtpLinkAsync();
+        await UtpSwarmAsync(Path.Combine(root, "utp"), announce);
         swarm.Clear();
 
         // Pacote com subpasta, arquivo vazio e um "vídeo" grande o bastante para pausar e assistir no meio.
@@ -455,8 +584,9 @@ internal static class TorrentChecks
     }
 
     /// <summary>Uso manual: baixa um torrent público e legal para conferir DHT e rastreadores reais.</summary>
-    public static async Task PublicAsync(string link)
+    public static async Task PublicAsync(string link, bool utpOnly = false)
     {
+        PeerTransport.UtpOnly = utpOnly;
         var searched = false;
         var root = Path.Combine(Path.GetTempPath(), "rbdm-torrent-real-" + Guid.NewGuid().ToString("N"));
         await using (var queue = new DownloadQueue(Path.Combine(root, "estado")))
@@ -473,7 +603,7 @@ internal static class TorrentChecks
             {
                 await Task.Delay(5000);
                 var item = Item(queue, id);
-                Console.WriteLine($"{clock.Elapsed.TotalSeconds,4:0}s {item.State} {item.FileName} {item.Received / 1e6:0.0}/{item.Total / 1e6:0.0} MB conexões={item.Swarm?.Peers} seeds={item.Swarm?.Seeds} em espera={item.Swarm?.Waiting} {item.Swarm?.Phase} {item.Error}");
+                Console.WriteLine($"{clock.Elapsed.TotalSeconds,4:0}s {item.State} {item.FileName} {item.Received / 1e6:0.0}/{item.Total / 1e6:0.0} MB conexões={item.Swarm?.Peers} seeds={item.Swarm?.Seeds} em espera={item.Swarm?.Waiting} uTP={PeerTransport.Opened} {item.Swarm?.Phase} {item.Error}");
                 if (item.State is Rbdm.Core.TransferState.Completed or Rbdm.Core.TransferState.Failed) break;
                 if (searched || clock.Elapsed < TimeSpan.FromSeconds(15) || item.Swarm is not { Peers: > 0 }) continue;
                 searched = true;
